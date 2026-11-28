@@ -1847,8 +1847,7 @@ void MainWindow::onUiTimer() {
   // GPS_RAW: the receiver's fix and satellites; "no GPS" until one arrives, and
   // the FC's own GPS_UNTRUSTED verdict (from FAILSAFE_STATUS) is added to it.
   {
-    const bool gpsFresh =
-        s.lastGpsMs != 0 && (nowMs - s.lastGpsMs) < kTelemetryStaleMs;
+    const bool gpsFresh = gpsstatus::isFresh(s.lastGpsMs, nowMs);
     const uint8_t fsFlags = fsFresh ? s.failsafe.flags : uint8_t(0);
     m_motorWidget->setGps(gpsstatus::statusLine(gpsFresh, s.gps, fsFlags),
                           gpsstatus::isAlarm(gpsFresh, s.gps, fsFlags));

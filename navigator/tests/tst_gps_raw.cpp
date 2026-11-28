@@ -62,6 +62,10 @@ private slots:
   void aFixTheReceiverDoesNotClaimIsNotShownAsOne();
   void theFcVerdictIsAddedAndAlarms();
   void unknownFixTypeIsItsNumber();
+  void staleAfterThreeSecondsNotOne();
+  void aTruncatedFrameIsDropped();
+  void aTailOfZerosStillDecodes();
+  void fixLostThenSilence();
 };
 
 void TstGpsRaw::everyFieldArrives() {
@@ -167,6 +171,75 @@ void TstGpsRaw::unknownFixTypeIsItsNumber() {
   d.navFlags = 1;
   QVERIFY(!gpsstatus::hasPosition(d)); // never taken as a fix
   QVERIFY(gpsstatus::isAlarm(true, d, 0));
+}
+
+void TstGpsRaw::staleAfterThreeSecondsNotOne() {
+  using gpsstatus::isFresh;
+  QVERIFY(!isFresh(0, 5000));       // none yet
+  QVERIFY(isFresh(10000, 10000));   // just arrived
+  QVERIFY(isFresh(10000, 11000));   // a 1 Hz receiver, one frame later: still fresh
+  QVERIFY(isFresh(10000, 12999));
+  QVERIFY(!isFresh(10000, 13000));  // two frames missed
+  QVERIFY(!isFresh(10000, 9000));   // clock went backwards: not fresh
+}
+
+void TstGpsRaw::aTruncatedFrameIsDropped() {
+  const QByteArray whole = gpsFrame(NAVLINK_GPS_FIX_TYPE_FIX_3D, 14, 1);
+  int calls = 0;
+  NavlinkRouter r;
+  r.onGpsRaw = [&](const GpsRawData &) { ++calls; };
+  // Cut anywhere inside the frame: no callback, and the next whole frame still
+  // gets through (the parser resyncs).
+  for (int keep : {1, 5, 10, int(whole.size()) / 2, int(whole.size()) - 1}) {
+    r.feed(whole.left(keep));
+  }
+  QCOMPARE(calls, 0);
+  r.feed(whole);
+  QVERIFY(calls >= 1);
+}
+
+void TstGpsRaw::aTailOfZerosStillDecodes() {
+  // An all-default report encodes with its trailing zeros cut off (spec 5.6);
+  // it still decodes, with those fields zero.
+  navlink_gps_raw_t m{};
+  m.fix_type = NAVLINK_GPS_FIX_TYPE_NO_FIX;
+  uint8_t buf[NAVLINK_MAX_FRAME];
+  const size_t n = navlink_gps_raw_encode(buf, &m, 0, 1, 1);
+  int calls = 0;
+  GpsRawData g;
+  g.sats = 99;
+  NavlinkRouter r;
+  r.onGpsRaw = [&](const GpsRawData &d) {
+    ++calls;
+    g = d;
+  };
+  r.feed(QByteArray(reinterpret_cast<const char *>(buf), int(n)));
+  QCOMPARE(calls, 1);
+  QCOMPARE(int(g.sats), 0);
+  QCOMPARE(int(g.latE7), 0);
+}
+
+void TstGpsRaw::fixLostThenSilence() {
+  NavlinkRouter r;
+  GpsRawData g;
+  r.onGpsRaw = [&](const GpsRawData &d) { g = d; };
+  // A good fix, shown plainly and not an alarm.
+  r.feed(gpsFrame(NAVLINK_GPS_FIX_TYPE_FIX_3D, 14, 1));
+  QVERIFY(!gpsstatus::isAlarm(true, g, 0));
+  QVERIFY(gpsstatus::hasPosition(g));
+  // The fix is lost: the receiver still reports, and now it is an alarm.
+  r.feed(gpsFrame(NAVLINK_GPS_FIX_TYPE_NO_FIX, 3, 0));
+  QVERIFY(!gpsstatus::hasPosition(g));
+  QVERIFY(gpsstatus::isAlarm(true, g, 0));
+  QCOMPARE(gpsstatus::statusLine(true, g, 0), QStringLiteral("no fix, 3 sats"));
+  // Then the reports stop: after the timeout it reads "no GPS", not the last
+  // line frozen, and it is no longer an alarm.
+  const long long last = 20000;
+  QVERIFY(gpsstatus::isFresh(last, last + 2000));
+  QVERIFY(!gpsstatus::isFresh(last, last + 3000));
+  QCOMPARE(gpsstatus::statusLine(gpsstatus::isFresh(last, last + 3000), g, 0),
+           QStringLiteral("no GPS"));
+  QVERIFY(!gpsstatus::isAlarm(false, g, 0));
 }
 
 QTEST_MAIN(TstGpsRaw)
