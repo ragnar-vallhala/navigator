@@ -20,6 +20,7 @@
 #include "WheelGuard.h"
 #ifdef NAVIGATOR_HAS_SITL
 #include "../vsim/SimPaths.h"
+#include "../vsim/SimWorker.h"
 #endif
 #include <QApplication>
 #include <QSurfaceFormat>
@@ -69,10 +70,16 @@ int main(int argc, char *argv[]) {
   vsim::sweepStaleWorldTmp(vsim::worldTmpDir(), 600);
 #endif
 
-  MainWindow w;
-  w.show();
-
-  const int rc = app.exec();
+  int rc = 0;
+  {
+    MainWindow w;
+    w.show();
+    rc = app.exec();
+  } // the window (and any simulator worker it owns) is gone here
+#ifdef NAVIGATOR_HAS_SITL
+  // Then the engine's own threads, before the process tears the module down.
+  vsim::SimWorker::shutdownEngine();
+#endif
   Logger::shutdown();
   return rc;
 }

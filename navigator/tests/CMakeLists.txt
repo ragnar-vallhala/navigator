@@ -751,6 +751,24 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
   endif()
 endif()
 
+# ---- Engine shutdown at exit: once, after the workers stop (stub api) ----------------
+if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
+  navigator_test(tst_sim_shutdown
+      tst_sim_shutdown.cpp
+      ${SRC}/vsim/SitlModule.cpp ${SRC}/vsim/SitlModule.h
+      ${SRC}/vsim/VfsDir.cpp ${SRC}/vsim/VfsDir.h
+      ${SRC}/vsim/SimWorker.cpp ${SRC}/vsim/SimWorker.h
+      ${SRC}/vsim/procgen/TreeColliderWindow.cpp
+      ${SRC}/protocol/CommandCodec.cpp ${SRC}/protocol/CommandCodec.h
+      ${SRC}/core/crc.cpp)
+  target_include_directories(tst_sim_shutdown PRIVATE
+      ${SRC}/vsim ${SRC}/ui/widgets ${VAYU_SITL_SDK})
+  target_link_libraries(tst_sim_shutdown PRIVATE navlink_codec)
+  if(WIN32)
+    target_link_libraries(tst_sim_shutdown PRIVATE winmm)
+  endif()
+endif()
+
 # ---- Simulator Stop -> Start twice against the real engine ------------------
 # Spawn pose, Start commands ACK OK, a single RC feeder, a steady arm state.
 # Needs the engine module like tst_sitl_engine; skips, saying why, without one.

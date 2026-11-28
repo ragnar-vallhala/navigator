@@ -42,6 +42,7 @@ namespace {
 // SitlModule::available().
 std::function<void(const vsim::procgen::ColliderWindow &)> g_treeSink; // test seam
 std::function<void(uint32_t, const void *, size_t)> g_ctlSink;          // test seam
+std::atomic<int> g_steppingWorkers{0}; // workers inside runEngine()
 inline const vayu_sitl_api_t *sitl() { return SitlModule::instance().api(); }
 } // namespace
 
@@ -706,8 +707,24 @@ void SimWorker::run() {
   stop_flag_.store(false, std::memory_order_release);
   if (attach_only_)
     runAttach(); // mirror an external sim's pose FIFO
-  else
+  else {
+    g_steppingWorkers.fetch_add(1);
     runEngine(); // drive the in-process RTOS engine
+    g_steppingWorkers.fetch_sub(1);
+  }
+}
+
+bool SimWorker::shutdownEngine() {
+  if (g_steppingWorkers.load() > 0) {
+    qWarning("[sitl] engine not stopped at exit: a worker is still stepping");
+    return false;
+  }
+  SitlModule::shutdownIfLoaded();
+  return true;
+}
+
+void SimWorker::setSteppingForTest(int workers) {
+  g_steppingWorkers.store(workers);
 }
 
 // Viewer-only mode: read an EXISTING pose FIFO published by an external sim
