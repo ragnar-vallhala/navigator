@@ -165,6 +165,10 @@ public:
   // carries the drag with it.
   void sendAtmosphere(float propRadius);
 
+  // Tests only: run the queued engine ops now, on the calling thread, as the
+  // worker loop would. The engine api (SitlModule::setApiForTest) is a stub.
+  void runQueuedForTest();
+
   // Push environment + aerodynamics (VSIM_CTL_SET_WORLD).
   void sendWorld(const WorldConfig &w);
 

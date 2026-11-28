@@ -51,6 +51,10 @@ public:
 
   // Human-readable reason the load failed, for the UI and the log. Empty when
   // the module loaded.
+  // Tests only: stand in for the loaded module with a stub vtable (null clears
+  // it). Lets a test see which engine calls a SimWorker call makes.
+  void setApiForTest(const vayu_sitl_api_t *api) { api_ = api; }
+
   QString error() const { return error_; }
 
   // Absolute path of the module actually loaded; empty if none was.
