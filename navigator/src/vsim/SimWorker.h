@@ -169,6 +169,14 @@ public:
   // worker loop would. The engine api (SitlModule::setApiForTest) is a stub.
   void runQueuedForTest();
 
+  // At process exit, after every worker is gone: stop the engine's own threads
+  // (SitlModule::shutdownIfLoaded). The engine's stop_and_join must not run
+  // while a worker is still stepping, so with one running this does nothing,
+  // logs it, and returns false. Never call it on a simulator Stop: the engine
+  // cannot be restarted afterwards.
+  static bool shutdownEngine();
+  static void setSteppingForTest(int workers); // tests only
+
   // Push environment + aerodynamics (VSIM_CTL_SET_WORLD).
   void sendWorld(const WorldConfig &w);
 

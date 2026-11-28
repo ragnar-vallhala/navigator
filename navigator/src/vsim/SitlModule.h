@@ -51,9 +51,20 @@ public:
 
   // Human-readable reason the load failed, for the UI and the log. Empty when
   // the module loaded.
+  // At process exit: stop the engine's own threads (the RC feeder and the UART2
+  // reader) and wait for them, so they do not run on into a torn-down process.
+  // Final: the engine cannot be restarted afterwards, so call it once the last
+  // SimWorker has stopped, never on a simulator Stop (Stop then Start reuses
+  // the same engine). Does nothing when no module was ever loaded (it does not
+  // load one), when the module predates the call (ABI < 6), or on a second call.
+  static void shutdownIfLoaded();
+
   // Tests only: stand in for the loaded module with a stub vtable (null clears
   // it). Lets a test see which engine calls a SimWorker call makes.
-  void setApiForTest(const vayu_sitl_api_t *api) { api_ = api; }
+  void setApiForTest(const vayu_sitl_api_t *api) {
+    api_ = api;
+    stopped_ = false;
+  }
 
   QString error() const { return error_; }
 
@@ -95,6 +106,7 @@ private:
   SitlModule();
 
   const vayu_sitl_api_t *api_ = nullptr;
+  bool stopped_ = false; // stop_and_join has run
   QString error_;
   QString path_;
   QString buildId_;

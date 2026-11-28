@@ -17,6 +17,7 @@
 #include "SitlModule.h"
 
 #include <QCoreApplication>
+#include <atomic>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -177,7 +178,23 @@ bool SitlModule::send(const QByteArray &frame) const {
   return true;
 }
 
+namespace {
+std::atomic<SitlModule *> g_loaded{nullptr}; // set once an instance exists
+}
+
 SitlModule &SitlModule::instance() {
   static SitlModule inst;
+  g_loaded.store(&inst, std::memory_order_release);
   return inst;
+}
+
+void SitlModule::shutdownIfLoaded() {
+  SitlModule *m = g_loaded.load(std::memory_order_acquire);
+  if (!m || !m->api_ || m->stopped_)
+    return;
+#if VAYU_SITL_ABI_VERSION >= 6
+  m->stopped_ = true;
+  if (m->api_->stop_and_join)
+    m->api_->stop_and_join();
+#endif
 }
