@@ -45,6 +45,9 @@ std::function<void(uint32_t, const void *, size_t)> g_ctlSink;          // test 
 inline const vayu_sitl_api_t *sitl() { return SitlModule::instance().api(); }
 } // namespace
 
+static_assert(VSIM_PROTO_VERSION >= 4,
+              "air_density_ratio is a pose field from proto v4");
+
 namespace vsim {
 
 SimWorker::SimWorker(QObject *parent) : QThread(parent) {
@@ -71,6 +74,16 @@ void SimWorker::enqueue(std::function<void()> op) {
     return; // mirroring someone else's sim — no ctl channel
   std::lock_guard<std::mutex> lk(cmd_mtx_);
   cmds_.push_back(std::move(op));
+}
+
+void SimWorker::runQueuedForTest() {
+  std::vector<std::function<void()>> batch;
+  {
+    std::lock_guard<std::mutex> lk(cmd_mtx_);
+    batch.swap(cmds_);
+  }
+  for (auto &op : batch)
+    op();
 }
 
 SimSnapshot SimWorker::snapshot() const {
@@ -662,6 +675,10 @@ void SimWorker::emitFromFrame(const void *bytes) {
       (static_cast<uint64_t>(frame->tick_hi) << 32) | frame->tick_lo;
   snap.wind_w = Vec3(frame->wind_w[0], frame->wind_w[1], frame->wind_w[2]);
   snap.airspeed = frame->airspeed;
+  // Not under an ABI guard like sendAtmosphere: this reads the pose frame the
+  // pinned header defines, and a frame without the field never reaches here (the
+  // attach path skips frames older than VSIM_PROTO_VERSION or shorter than the
+  // struct; the in-process path reads into a full struct).
   snap.air_density_ratio = frame->air_density_ratio;
   snap.ge_factor = frame->ge_factor;
   snap.batt_voltage = frame->batt_voltage;
