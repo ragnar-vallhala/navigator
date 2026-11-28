@@ -842,6 +842,12 @@ navigator_test(tst_failsafe_decode
     ${SRC}/protocol/NavlinkRouter.cpp)
 target_link_libraries(tst_failsafe_decode PRIVATE navlink_codec)
 
+# ---- Body drag from the prop radius (Aero.h) --------------------------------
+navigator_test(tst_aero
+    tst_aero.cpp
+)
+target_include_directories(tst_aero PRIVATE ${SRC}/vsim)
+
 # ---- GPS_RAW: decode through the router and the status text ----------------
 navigator_test(tst_gps_raw
     tst_gps_raw.cpp

@@ -16,6 +16,7 @@
  */
 #include "SimWorker.h"
 
+#include "Aero.h"
 #include "CrashStatus.h"
 #include "procgen/TreeColliderWindow.h"
 #include "SitlModule.h" // runtime-loaded SITL engine (boot/run_step/get_pose/config)
@@ -158,6 +159,25 @@ void SimWorker::sendGeometry(const GeometryConfig &g) {
   }
   enqueue([body] { sitl()->set_geometry(&body); });
   emit logLine("rtos engine: geometry pushed");
+  sendAtmosphere(g.propRadius); // the body drag follows the airframe's size
+}
+
+void SimWorker::sendAtmosphere(float propRadius) {
+#if VAYU_SITL_ABI_VERSION >= 5
+  // Density stays the ISA from the sim origin (the engine's default); only the
+  // body drag is set, per axis, from the airframe.
+  vsim_ctl_atmos_t body{};
+  const std::array<float, 3> cda = bodyCdA(propRadius);
+  for (int i = 0; i < 3; ++i)
+    body.cd_a[i] = cda[size_t(i)];
+  enqueue([body] { sitl()->set_atmos(&body); });
+  emit logLine(QString("rtos engine: body drag pushed (CdA %1 %2 %3 m^2)")
+                   .arg(double(cda[0]), 0, 'f', 4)
+                   .arg(double(cda[1]), 0, 'f', 4)
+                   .arg(double(cda[2]), 0, 'f', 4));
+#else
+  Q_UNUSED(propRadius);
+#endif
 }
 
 void SimWorker::sendFaults(const std::array<bool, 4> &motorKill,
@@ -642,6 +662,7 @@ void SimWorker::emitFromFrame(const void *bytes) {
       (static_cast<uint64_t>(frame->tick_hi) << 32) | frame->tick_lo;
   snap.wind_w = Vec3(frame->wind_w[0], frame->wind_w[1], frame->wind_w[2]);
   snap.airspeed = frame->airspeed;
+  snap.air_density_ratio = frame->air_density_ratio;
   snap.ge_factor = frame->ge_factor;
   snap.batt_voltage = frame->batt_voltage;
   snap.batt_current = frame->batt_current;
