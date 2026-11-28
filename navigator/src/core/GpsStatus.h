@@ -68,6 +68,18 @@ inline bool isAlarm(bool fresh, const GpsRawData &d, uint8_t failsafeFlags) {
   return !hasPosition(d) || (failsafeFlags & NAVLINK_FAILSAFE_FLAGS_GPS_UNTRUSTED);
 }
 
+// How long after the last GPS_RAW the report stops counting as current. The
+// frame comes at the receiver's rate, which is often 1 Hz, so the general 1 s
+// telemetry limit would flip "no GPS" on and off between two good frames; three
+// seconds spans two missed ones.
+constexpr long long kStaleMs = 3000;
+
+// A GPS_RAW arrived within kStaleMs of `nowMs` (lastMs 0 = none yet). A clock
+// that went backwards counts as stale, never as fresh.
+inline bool isFresh(long long lastMs, long long nowMs) {
+  return lastMs != 0 && nowMs >= lastMs && (nowMs - lastMs) < kStaleMs;
+}
+
 // One line for the status area.
 //   fresh         : a GPS_RAW arrived recently (false until the first one).
 //   failsafeFlags : FAILSAFE_STATUS.flags (0 if none was received).
