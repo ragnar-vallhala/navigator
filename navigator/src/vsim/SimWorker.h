@@ -56,6 +56,7 @@ struct SimSnapshot {
   Vec3 wind_w = {0, 0, 0};    // instantaneous world wind [m/s] NED
   float airspeed = 0.0f;      // ‖v_rel‖ [m/s]
   float ge_factor = 1.0f;     // ground-effect multiplier
+  float air_density_ratio = 1.0f; // live rho / rho_0 (pose proto v4)
   float batt_voltage = 0.0f;  // [V]
   float batt_current = 0.0f;  // [A]
   float batt_mah_used = 0.0f; // [mAh]
@@ -159,6 +160,10 @@ public:
   // mesh/scale/com fields of `g` stay GCS-side; only mass, the inertia
   // tensor, and the 4-motor params cross the wire.
   void sendGeometry(const GeometryConfig &g);
+  // Body drag (VSIM_CTL_SET_ATMOS) for an airframe of this prop radius [m].
+  // sendGeometry calls it, so every geometry push (start, edit, re-assert)
+  // carries the drag with it.
+  void sendAtmosphere(float propRadius);
 
   // Push environment + aerodynamics (VSIM_CTL_SET_WORLD).
   void sendWorld(const WorldConfig &w);

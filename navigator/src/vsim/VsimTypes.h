@@ -129,7 +129,7 @@ struct WorldConfig {
   float gravity = 9.81f;       // m/s^2
   float ground_z = 0.0f;       // NED z of ground [m]
   float restitution = 0.0f;    // bounce factor [0,1]
-  float linear_drag = 0.10f;   // N per (m/s)
+  float linear_drag = 0.01f;   // N per (m/s); body drag is SET_ATMOS (Aero.h)
   float angular_drag = 0.005f; // N*m per (rad/s)
   // Ground-contact righting: how hard/fast a tipped airframe topples to level.
   float ground_right_gain = 40.0f; // rad/s² per sin(tilt)
