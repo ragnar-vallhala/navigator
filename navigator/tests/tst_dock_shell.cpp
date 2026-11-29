@@ -190,8 +190,24 @@ private slots:
                                                    .arg(QString::fromLatin1(cls),
                                                         got.name())));
       } else if (cls == "ads::CDockWidgetTab") {
+        // An area can hold several panels as tabs (Fly tabs IMU with
+        // Preflight): only the area's current tab wears the active look. A
+        // lone tab must be the active one.
+        const bool active = w->property("activeTab").toBool();
+        int siblings = 0;
+        for (QWidget *p = w->parentWidget(); p; p = p->parentWidget()) {
+          if (QByteArray(p->metaObject()->className()) == "ads::CDockAreaWidget") {
+            for (QWidget *t : p->findChildren<QWidget *>())
+              if (QByteArray(t->metaObject()->className()) == "ads::CDockWidgetTab")
+                ++siblings;
+            break;
+          }
+        }
+        if (siblings <= 1)
+          QVERIFY(active);
+        if (!active)
+          continue; // an inactive tab of a tabbed area: not styled as active
         tabs++;
-        QVERIFY(w->property("activeTab").toBool()); // one panel per area here
         QCOMPARE(pixelAt(w, QPoint(w->width() - 3, 2)), Theme::kSurfaceAlt);
         const auto labels = w->findChildren<QLabel *>();
         QVERIFY(!labels.isEmpty());
