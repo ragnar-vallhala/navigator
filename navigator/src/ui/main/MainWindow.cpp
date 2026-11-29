@@ -404,6 +404,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
               sendToFc(data);
           });
 
+  m_mapWidget = new MapWidget(this);
+  m_preflightWidget = new PreflightWidget(this);
+
   // Build Kernel Observability (vaios perf telemetry)
   m_perfWidget = new PerfWidget(this);
   connect(m_perfWidget, &PerfWidget::backToHomeRequested, this,
@@ -646,6 +649,8 @@ void MainWindow::setupDockHost() {
   m_dock->addPanel(dockpanel::kControlLoop, m_controlLoopWidget);
   m_dock->addPanel(dockpanel::kGyroNotch, m_gyroNotchWidget);
   m_dock->addPanel(dockpanel::kPerf, m_perfWidget);
+  m_dock->addPanel(dockpanel::kMap, m_mapWidget);
+  m_dock->addPanel(dockpanel::kPreflight, m_preflightWidget);
   m_dock->addPanel(dockpanel::kParams, new params::ParamsPanel(m_params, this));
 #ifdef NAVIGATOR_HAS_SITL
   m_dock->addPanel(dockpanel::kSim, m_simulatorWidget); // the whole page
@@ -1844,6 +1849,9 @@ void MainWindow::onUiTimer() {
     m_failsafeSeen = false;
     m_motorWidget->setFailsafe(tr("unknown"), false);
   }
+  // Preflight checklist: judged from the same snapshot. While replaying a log
+  // it still shows the recorded vehicle's checks against the replay clock.
+  m_preflightWidget->setChecks(preflight::evaluate(s, nowMs));
   // GPS_RAW: the receiver's fix and satellites; "no GPS" until one arrives, and
   // the FC's own GPS_UNTRUSTED verdict (from FAILSAFE_STATUS) is added to it.
   {
@@ -1851,6 +1859,28 @@ void MainWindow::onUiTimer() {
     const uint8_t fsFlags = fsFresh ? s.failsafe.flags : uint8_t(0);
     m_motorWidget->setGps(gpsstatus::statusLine(gpsFresh, s.gps, fsFlags),
                           gpsstatus::isAlarm(gpsFresh, s.gps, fsFlags));
+    // The map shows the receiver's own position, and only while it is fresh
+    // and usable: no fix means no marker, never a stale one. The heading is
+    // the GPS course over the ground (north-referenced), and is left unknown
+    // when too slow to mean anything.
+    if (m_mapWidget) {
+      const QString line =
+          gpsstatus::statusLine(gpsFresh, s.gps, fsFlags);
+      if (gpsFresh && gpsstatus::hasPosition(s.gps)) {
+        const double vn = s.gps.velNedMmS[0] / 1000.0;
+        const double ve = s.gps.velNedMmS[1] / 1000.0;
+        double course = -1.0;
+        if (std::hypot(vn, ve) >= 1.0) {
+          course = std::atan2(ve, vn) * 180.0 / 3.14159265358979323846;
+          if (course < 0.0)
+            course += 360.0;
+        }
+        m_mapWidget->setVehicle(s.gps.latE7 / 1e7, s.gps.lonE7 / 1e7, course,
+                                line);
+      } else {
+        m_mapWidget->clearVehicle(line);
+      }
+    }
   }
 
   // Sparse pills + arm state — edge-guarded so we only restyle on change.
@@ -1879,6 +1909,11 @@ void MainWindow::onUiTimer() {
       if (m_toolbar)
         m_toolbar->setArmState(m_armed);
       m_chime.play(m_armed ? ChimeAudio::Kind::Arm : ChimeAudio::Kind::Disarm);
+      // Home is where the vehicle armed, if the receiver had a position then.
+      if (m_armed && m_mapWidget &&
+          gpsstatus::isFresh(s.lastGpsMs, nowMs) &&
+          gpsstatus::hasPosition(s.gps))
+        m_mapWidget->setHome(s.gps.latE7 / 1e7, s.gps.lonE7 / 1e7);
       if (m_armed)
         Notify::ok(this, tr("Armed"));
       else

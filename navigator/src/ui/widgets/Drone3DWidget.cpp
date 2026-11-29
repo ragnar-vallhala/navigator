@@ -99,7 +99,7 @@ void Drone3DScene::tick() {
 }
 
 Drone3DWidget::Drone3DWidget(QWidget *parent) : QOpenGLWidget(parent) {
-  setMinimumSize(260, 260);
+  setMinimumSize(200, 140);
   // Gentle prop spin so the airframe reads as "live", as in the mockup.
   m_spinTimer = new QTimer(this);
   m_spinTimer->setInterval(33); // ~30 fps
@@ -137,7 +137,7 @@ void Drone3DWidget::paintEvent(QPaintEvent *) {
 
 Drone3DDockedWidget::Drone3DDockedWidget(QWidget *parent)
     : GlPaintHost(parent) {
-  setMinimumSize(260, 260);
+  setMinimumSize(200, 140);
   m_spinTimer = new QTimer(this);
   m_spinTimer->setInterval(33); // ~30 fps
   connect(m_spinTimer, &QTimer::timeout, this, [this] {

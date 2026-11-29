@@ -184,14 +184,44 @@ private slots:
         continue;
       if (cls == "ads::CDockWidget" || cls == "ads::CDockAreaWidget") {
         (cls == "ads::CDockWidget" ? docks : areas)++;
+        if (cls == "ads::CDockAreaWidget") {
+          // Every area has exactly one active tab, however many it holds:
+          // none active or two active is a regression.
+          int inArea = 0, activeInArea = 0;
+          for (QWidget *t : w->findChildren<QWidget *>())
+            if (QByteArray(t->metaObject()->className()) == "ads::CDockWidgetTab" &&
+                t->isVisible()) {
+              ++inArea;
+              if (t->property("activeTab").toBool())
+                ++activeInArea;
+            }
+          QVERIFY(inArea > 0);
+          QCOMPARE(activeInArea, 1);
+        }
         // bottom-right corner: clear of any text, inside the panel
         const QColor got = pixelAt(w, QPoint(w->width() - 3, w->height() - 3));
         QVERIFY2(got == Theme::kBg, qPrintable(QStringLiteral("%1 is %2")
                                                    .arg(QString::fromLatin1(cls),
                                                         got.name())));
       } else if (cls == "ads::CDockWidgetTab") {
+        // An area can hold several panels as tabs (Fly tabs IMU with
+        // Preflight): only the area's current tab wears the active look. A
+        // lone tab must be the active one.
+        const bool active = w->property("activeTab").toBool();
+        int siblings = 0;
+        for (QWidget *p = w->parentWidget(); p; p = p->parentWidget()) {
+          if (QByteArray(p->metaObject()->className()) == "ads::CDockAreaWidget") {
+            for (QWidget *t : p->findChildren<QWidget *>())
+              if (QByteArray(t->metaObject()->className()) == "ads::CDockWidgetTab")
+                ++siblings;
+            break;
+          }
+        }
+        if (siblings <= 1)
+          QVERIFY(active);
+        if (!active)
+          continue; // an inactive tab of a tabbed area: not styled as active
         tabs++;
-        QVERIFY(w->property("activeTab").toBool()); // one panel per area here
         QCOMPARE(pixelAt(w, QPoint(w->width() - 3, 2)), Theme::kSurfaceAlt);
         const auto labels = w->findChildren<QLabel *>();
         QVERIFY(!labels.isEmpty());
@@ -234,8 +264,10 @@ private slots:
 
   void panelIdsAreTheAgreedOnes() {
     const QStringList want = {"view3d", "imu",         "logs",       "rc",
-                              "packets", "calibration", "motors",    "control_loop",
-                              "gyro_notch", "params", "perf",    "sim",       "settings"};
+                              "packets", "calibration", "motors",    "map",
+                              "preflight",
+                              "control_loop", "gyro_notch", "params", "perf",
+                              "sim",     "settings"};
     QCOMPARE(allIds(), want);
     QCOMPARE(QSet<QString>(want.begin(), want.end()).size(), want.size());
     for (const auto &p : DockShell::panelInfos())
@@ -253,7 +285,7 @@ private slots:
 
     const QStringList ids = allIds();
     QMap<QString, QStringList> want = {
-        {"Fly", {"view3d", "imu", "logs"}},
+        {"Fly", {"view3d", "imu", "preflight", "map", "logs"}},
         {"Tune", {"control_loop", "gyro_notch", "motors", "calibration", "logs"}},
         {"Debug link", {"packets", "logs", "perf", "rc"}},
         {"Sim", {"sim", "logs"}},
@@ -543,7 +575,7 @@ private slots:
     auto *b = f.shell->workspaces()->backend();
     auto t = [&](const char *id) { return b->viewAction(id)->text(); };
     const QStringList want = {
-        "&Flight: " + QStringList{t("view3d"), t("rc"), t("motors")}.join(", "),
+        "&Flight: " + QStringList{t("view3d"), t("rc"), t("motors"), t("map"), t("preflight")}.join(", "),
         "&Sensors: " + t("imu"),
         "&Tuning: " + QStringList{t("calibration"), t("control_loop"), t("gyro_notch"), t("params")}.join(", "),
         "&Debug: " + QStringList{t("logs"), t("packets"), t("perf")}.join(", "),

@@ -1,0 +1,133 @@
+/*
+ * Copyright (C) 2026 NAVRobotec Pvt Ltd
+ * Author: Ragnar Vallhala
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+#pragma once
+
+// MapWidget.h — flight map: slippy tiles with the vehicle, its track and home
+// on top. Layers: Street (OpenStreetMap), Terrain (OpenTopoMap), Satellite
+// (Esri World Imagery); see core/MapLayers.h.
+//
+//   * The vehicle position is the receiver's own (GPS_RAW); with no usable fix
+//     the map says so and shows no marker, it never invents a position.
+//   * Tiles come from tile.openstreetmap.org by default, following the OSM tile
+//     usage policy: an identifying User-Agent, at most two connections, a disk
+//     cache that honours the server's expiry, nothing prefetched, and the
+//     attribution always drawn. NAVIGATOR_MAP_TILE_URL ({z}/{x}/{y}) points the
+//     panel at another server. The "Online tiles" switch turns every request
+//     off; the map then draws a grid with the vehicle and track only.
+//   * Drag pans (and stops following), the wheel zooms about the cursor.
+
+#include <QCache>
+#include <QHash>
+#include <QList>
+#include <QPixmap>
+#include <QPointF>
+#include <QSet>
+#include <QString>
+#include <QVector>
+#include <QWidget>
+
+class QNetworkAccessManager;
+class QNetworkReply;
+class QToolButton;
+
+class MapWidget : public QWidget {
+  Q_OBJECT
+public:
+  explicit MapWidget(QWidget *parent = nullptr);
+  ~MapWidget() override;
+
+  // A usable position from the receiver. headingDeg < 0 means unknown.
+  void setVehicle(double latDeg, double lonDeg, double headingDeg,
+                  const QString &status);
+  // No usable position: drop the marker and say why ("no GPS", "no fix", ...).
+  void clearVehicle(const QString &why);
+  void setHome(double latDeg, double lonDeg);
+  void clearHome();
+  void clearTrack();
+
+  bool followVehicle() const { return m_follow; }
+  bool onlineTiles() const { return m_online; }
+  int zoom() const { return m_zoom; }
+  int trackPointCount() const { return m_track.size(); }
+
+  // The street layer's template ({z},{x},{y}): NAVIGATOR_MAP_TILE_URL or OSM.
+  static QString tileUrlTemplate();
+
+  int baseLayer() const { return m_base; }
+  void setBaseLayer(int index);
+
+protected:
+  void paintEvent(QPaintEvent *) override;
+  void mousePressEvent(QMouseEvent *e) override;
+  void mouseMoveEvent(QMouseEvent *e) override;
+  void mouseReleaseEvent(QMouseEvent *e) override;
+  void mouseDoubleClickEvent(QMouseEvent *e) override;
+  void wheelEvent(QWheelEvent *e) override;
+
+private:
+  // The layer is the index into the base layers, part of the tile key.
+  struct Tile {
+    int layer, z, x, y;
+  };
+  static quint64 keyOf(int layer, int z, int x, int y);
+  QString layerUrl(int layer) const;
+  int maxZoom() const;
+  QString attributionText() const;
+  void drawLayer(QPainter &p, int layer);
+
+  QPointF centerWorld() const;
+  QPointF worldToScreen(const QPointF &w) const;
+  void setCenterWorld(const QPointF &w);
+  void zoomTo(int zoom, const QPointF &anchorScreen);
+  void setFollow(bool on);
+  void setOnline(bool on);
+  const QPixmap *tileFor(int layer, int z, int x, int y);
+  void drawTiles(QPainter &p);
+  void drawTrackAndMarkers(QPainter &p);
+  void drawOverlay(QPainter &p);
+  void request(int layer, int z, int x, int y);
+  void pump();
+  void onReply(QNetworkReply *r);
+
+  QNetworkAccessManager *m_net = nullptr;
+  QCache<quint64, QPixmap> m_tiles{512};
+  QSet<quint64> m_inFlight;
+  QHash<quint64, qint64> m_failedAtMs; // retry no sooner than kRetryMs later
+  QList<Tile> m_queue;                 // wanted, not yet requested
+  int m_active = 0;
+  int m_failures = 0;
+  QString m_lastError;
+
+  double m_centerLon = 0.0, m_centerLat = 20.0;
+  int m_zoom = 2;
+  bool m_follow = true;
+  bool m_online = true;
+  int m_base = 0; // index into maplayers::baseLayers()
+  bool m_dragging = false;
+  QPointF m_dragLast;
+
+  bool m_haveVehicle = false;
+  double m_vLat = 0.0, m_vLon = 0.0, m_vHeading = -1.0;
+  QString m_status = QStringLiteral("no GPS");
+  bool m_haveHome = false;
+  double m_homeLat = 0.0, m_homeLon = 0.0;
+  QVector<QPointF> m_track; // (lon, lat)
+
+  QToolButton *m_followBtn = nullptr;
+  QToolButton *m_onlineBtn = nullptr;
+  QToolButton *m_layerBtn = nullptr;
+};
