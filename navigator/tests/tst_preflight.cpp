@@ -169,6 +169,32 @@ private slots:
     QCOMPARE(verdict(evaluate(v, kNow)), Verdict::Caution);
   }
 
+  void gpsThatWentSilentIsLostNotAbsent() {
+    VehicleState v = healthy();
+    // seen earlier in the session, now stale: a warning, not "no GPS"
+    v.lastGpsMs = kNow - 10000;
+    v.gps.fixType = NAVLINK_GPS_FIX_TYPE_FIX_3D;
+    v.gps.navFlags = 1;
+    v.gps.sats = 9;
+    const QVector<Check> c = evaluate(v, kNow);
+    for (const Check &k : c)
+      if (k.id == QLatin1String("gps")) {
+        QCOMPARE(k.status, Status::Warn);
+        QVERIFY2(k.detail.contains(QLatin1String("lost")),
+                 qPrintable(k.detail));
+        QVERIFY2(k.detail.contains(QLatin1String("10 s")),
+                 qPrintable(k.detail));
+        QVERIFY(!k.required);
+      }
+    QCOMPARE(verdict(c), Verdict::Caution); // worth a look, does not block
+    // a clock that went backwards is also lost, never fresh
+    v.lastGpsMs = kNow + 5000;
+    QCOMPARE(statusOf(v, "gps"), Status::Warn);
+    // never seen: still the quiet info row of a craft without GPS
+    v.lastGpsMs = 0;
+    QCOMPARE(statusOf(v, "gps"), Status::Info);
+  }
+
   void fcRefusalIsTheLastWord() {
     VehicleState v = healthy();
     v.failsafe.armRefusal = NAVLINK_ARM_REFUSAL_THROTTLE_NOT_MIN;

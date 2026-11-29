@@ -184,6 +184,20 @@ private slots:
         continue;
       if (cls == "ads::CDockWidget" || cls == "ads::CDockAreaWidget") {
         (cls == "ads::CDockWidget" ? docks : areas)++;
+        if (cls == "ads::CDockAreaWidget") {
+          // Every area has exactly one active tab, however many it holds:
+          // none active or two active is a regression.
+          int inArea = 0, activeInArea = 0;
+          for (QWidget *t : w->findChildren<QWidget *>())
+            if (QByteArray(t->metaObject()->className()) == "ads::CDockWidgetTab" &&
+                t->isVisible()) {
+              ++inArea;
+              if (t->property("activeTab").toBool())
+                ++activeInArea;
+            }
+          QVERIFY(inArea > 0);
+          QCOMPARE(activeInArea, 1);
+        }
         // bottom-right corner: clear of any text, inside the panel
         const QColor got = pixelAt(w, QPoint(w->width() - 3, w->height() - 3));
         QVERIFY2(got == Theme::kBg, qPrintable(QStringLiteral("%1 is %2")

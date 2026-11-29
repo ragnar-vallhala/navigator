@@ -211,8 +211,19 @@ inline Check checkRc(const VehicleState &v, qint64 now) {
 inline Check checkGps(const VehicleState &v, qint64 now) {
   const QString n = QStringLiteral("GPS");
   const bool gf = gpsstatus::isFresh(v.lastGpsMs, now);
-  if (!gf)
-    return make("gps", n, Status::Info, QStringLiteral("no GPS"), false);
+  if (!gf) {
+    // Never heard from: a craft without GPS, nothing to say. Heard from and
+    // now silent: a receiver that went away, which a pilot about to fly a
+    // GPS-using mode must not read as "no GPS" (fine).
+    if (v.lastGpsMs == 0)
+      return make("gps", n, Status::Info, QStringLiteral("no GPS"), false);
+    const qint64 ago = now >= v.lastGpsMs ? (now - v.lastGpsMs) / 1000 : -1;
+    return make("gps", n, Status::Warn,
+                ago >= 0
+                    ? QStringLiteral("GPS lost, last report %1 s ago").arg(ago)
+                    : QStringLiteral("GPS lost"),
+                false);
+  }
   const QString d = gpsstatus::statusLine(true, v.gps, v.failsafe.flags);
   if (!gpsstatus::hasPosition(v.gps))
     return make("gps", n, Status::Fail, d, false);
