@@ -67,7 +67,7 @@ void AttitudeScene::tick() {
 }
 
 AttitudeWidget::AttitudeWidget(QWidget *parent) : QOpenGLWidget(parent) {
-  setMinimumSize(260, 260);
+  setMinimumSize(200, 140);
   // Smoothing/repaint clock: ease the displayed attitude toward the latest
   // target and repaint at ~30 Hz, decoupled from the (bursty) packet rate.
   m_smoothTimer = new QTimer(this);
@@ -115,7 +115,7 @@ void AttitudeWidget::paintGL() {
 
 AttitudeDockedWidget::AttitudeDockedWidget(QWidget *parent)
     : GlPaintHost(parent) {
-  setMinimumSize(260, 260);
+  setMinimumSize(200, 140);
   m_smoothTimer = new QTimer(this);
   m_smoothTimer->setInterval(33); // ~30 fps
   connect(m_smoothTimer, &QTimer::timeout, this, [this] {

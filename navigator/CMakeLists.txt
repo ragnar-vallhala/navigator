@@ -138,6 +138,8 @@ set(GCS_SOURCES
     src/ui/widgets/Drone3DWidget.cpp
     src/ui/widgets/ControlLoopPlot.cpp
     src/ui/widgets/GyroNotchWidget.cpp
+    src/ui/widgets/MapWidget.cpp
+    src/ui/widgets/PreflightWidget.cpp
     src/ui/widgets/PerfWidget.cpp
     src/ui/widgets/ShortcutsEditorDialog.cpp
     src/ui/widgets/CommandPalette.cpp
@@ -222,6 +224,9 @@ set(GCS_HEADERS
     src/ui/widgets/MotorStatusWidget.h
     src/ui/widgets/Drone3DWidget.h
     src/ui/widgets/ControlLoopPlot.h
+    src/ui/widgets/MapWidget.h
+    src/ui/widgets/PreflightWidget.h
+    src/core/Preflight.h
     src/ui/widgets/PerfWidget.h
     src/ui/widgets/ShortcutsEditorDialog.h
     src/ui/widgets/CommandPalette.h

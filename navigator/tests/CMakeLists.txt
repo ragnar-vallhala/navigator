@@ -57,6 +57,11 @@ navigator_test(tst_failsafe_status tst_failsafe_status.cpp)
 target_include_directories(tst_failsafe_status PRIVATE ${SRC}/core)
 target_link_libraries(tst_failsafe_status PRIVATE navlink_codec)
 
+# ---- Preflight checks: silence is unknown, FC refusal is the last word ----
+navigator_test(tst_preflight tst_preflight.cpp)
+target_include_directories(tst_preflight PRIVATE ${SRC}/core)
+target_link_libraries(tst_preflight PRIVATE navlink_codec)
+
 # ---- Battery calibration: fit, band, 16-byte file, dialog ------------------
 navigator_test(tst_battery_calib
     tst_battery_calib.cpp
@@ -883,6 +888,12 @@ navigator_test(tst_aero
     tst_aero.cpp
 )
 target_include_directories(tst_aero PRIVATE ${SRC}/vsim)
+
+# ---- Web Mercator maths of the map panel ------------------------------------
+navigator_test(tst_web_mercator
+    tst_web_mercator.cpp
+)
+target_include_directories(tst_web_mercator PRIVATE ${SRC}/core)
 
 # ---- GPS_RAW: decode through the router and the status text ----------------
 navigator_test(tst_gps_raw

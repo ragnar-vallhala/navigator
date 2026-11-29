@@ -1,0 +1,617 @@
+/*
+ * Copyright (C) 2026 NAVRobotec Pvt Ltd
+ * Author: Ragnar Vallhala
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+#include "MapWidget.h"
+
+#include "../../core/MapLayers.h"
+#include "../../core/WebMercator.h"
+
+#include <QActionGroup>
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QHBoxLayout>
+#include <QImage>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QNetworkAccessManager>
+#include <QNetworkDiskCache>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QPainter>
+#include <QPainterPath>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QToolButton>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <QWheelEvent>
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace {
+constexpr int kMaxConnections = 2; // OSM tile usage policy
+constexpr qint64 kRetryMs = 30000; // a failed tile waits this long
+constexpr int kMaxTrackPoints = 20000;
+constexpr double kTrackStepM = 2.0; // a new track point after this much travel
+constexpr int kFixZoom = 16;        // first fix zooms in to about street level
+} // namespace
+
+QString MapWidget::tileUrlTemplate() {
+  const QString env = qEnvironmentVariable("NAVIGATOR_MAP_TILE_URL");
+  if (!env.isEmpty() && maplayers::templateValid(env.toStdString()))
+    return env;
+  return QString::fromLatin1(maplayers::baseLayers()[0].url);
+}
+
+quint64 MapWidget::keyOf(int layer, int z, int x, int y) {
+  return (quint64(z) << 56) | (quint64(layer) << 48) | (quint64(x) << 28) |
+         quint64(y);
+}
+
+QString MapWidget::layerUrl(int layer) const {
+  if (layer == 0)
+    return tileUrlTemplate();
+  return QString::fromLatin1(maplayers::baseLayers()[size_t(layer)].url);
+}
+
+int MapWidget::maxZoom() const {
+  return std::min(webmerc::kMaxZoom,
+                  maplayers::baseLayers()[size_t(m_base)].maxZoom);
+}
+
+QString MapWidget::attributionText() const {
+  return QString::fromUtf8(maplayers::baseLayers()[size_t(m_base)].attribution);
+}
+
+MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
+  setMinimumSize(240, 180);
+  setMouseTracking(false);
+  setFocusPolicy(Qt::StrongFocus);
+
+  m_net = new QNetworkAccessManager(this);
+  auto *cache = new QNetworkDiskCache(m_net);
+  cache->setCacheDirectory(
+      QStandardPaths::writableLocation(QStandardPaths::CacheLocation) +
+      QStringLiteral("/maptiles"));
+  cache->setMaximumCacheSize(256LL * 1024 * 1024);
+  m_net->setCache(cache);
+  connect(m_net, &QNetworkAccessManager::finished, this, &MapWidget::onReply);
+
+  QSettings st;
+  m_online = st.value(QStringLiteral("map/online"), true).toBool();
+  m_base = maplayers::baseIndexOf(
+      st.value(QStringLiteral("map/base")).toString().toStdString());
+  m_zoom = std::min(m_zoom, maxZoom());
+
+  auto *bar = new QHBoxLayout;
+  bar->setContentsMargins(6, 6, 6, 6);
+  bar->setSpacing(4);
+  bar->addStretch(1);
+  const auto mk = [this, bar](const QString &text, const QString &tip,
+                              bool checkable) {
+    auto *b = new QToolButton(this);
+    b->setText(text);
+    b->setToolTip(tip);
+    b->setCheckable(checkable);
+    b->setAutoRaise(false);
+    b->setFocusPolicy(Qt::NoFocus);
+    b->setFixedHeight(26); // the minus sign's fallback glyph made it taller
+    bar->addWidget(b);
+    return b;
+  };
+  m_followBtn = mk(tr("Follow"), tr("Keep the vehicle centred"), true);
+  m_followBtn->setChecked(m_follow);
+  connect(m_followBtn, &QToolButton::toggled, this, &MapWidget::setFollow);
+  m_onlineBtn = mk(tr("Online tiles"),
+                   tr("Load map tiles from the internet. Off: no network "
+                      "requests, grid only."),
+                   true);
+  m_onlineBtn->setChecked(m_online);
+  connect(m_onlineBtn, &QToolButton::toggled, this, &MapWidget::setOnline);
+
+  // Base layer: one of Street / Terrain / Satellite.
+  m_layerBtn = mk(QString(), tr("Map type"), false);
+  m_layerBtn->setPopupMode(QToolButton::InstantPopup);
+  // The style's own drop-down arrow sat on top of the last letter; the arrow is
+  // part of the text instead.
+  m_layerBtn->setStyleSheet(
+      QStringLiteral("QToolButton::menu-indicator { image: none; width: 0; }"));
+  auto *menu = new QMenu(m_layerBtn);
+  auto *group = new QActionGroup(menu);
+  group->setExclusive(true);
+  const auto &layers = maplayers::baseLayers();
+  for (size_t i = 0; i < layers.size(); ++i) {
+    QAction *a = menu->addAction(QString::fromUtf8(layers[i].name));
+    a->setCheckable(true);
+    a->setChecked(int(i) == m_base);
+    group->addAction(a);
+    connect(a, &QAction::triggered, this, [this, i] { setBaseLayer(int(i)); });
+  }
+  m_layerBtn->setMenu(menu);
+  m_layerBtn->setText(QStringLiteral("%1 \u25BE")
+                          .arg(QString::fromUtf8(layers[size_t(m_base)].name)));
+
+  auto *zin = mk(QStringLiteral("+"), tr("Zoom in"), false);
+  connect(zin, &QToolButton::clicked, this,
+          [this] { zoomTo(m_zoom + 1, rect().center()); });
+  auto *zout = mk(QStringLiteral("−"), tr("Zoom out"), false);
+  connect(zout, &QToolButton::clicked, this,
+          [this] { zoomTo(m_zoom - 1, rect().center()); });
+  auto *clr = mk(tr("Clear track"), tr("Forget the flown track"), false);
+  connect(clr, &QToolButton::clicked, this, &MapWidget::clearTrack);
+
+  auto *outer = new QVBoxLayout(this);
+  outer->setContentsMargins(0, 0, 0, 0);
+  outer->addLayout(bar);
+  outer->addStretch(1);
+}
+
+MapWidget::~MapWidget() = default;
+
+// ---------------------------------------------------------------------------
+// Data in
+// ---------------------------------------------------------------------------
+
+void MapWidget::setVehicle(double latDeg, double lonDeg, double headingDeg,
+                           const QString &status) {
+  const bool first = !m_haveVehicle;
+  m_haveVehicle = true;
+  m_vLat = webmerc::clampLat(latDeg);
+  m_vLon = webmerc::wrapLon(lonDeg);
+  m_vHeading = headingDeg;
+  m_status = status;
+
+  if (m_track.isEmpty()) {
+    m_track.append(QPointF(m_vLon, m_vLat));
+  } else {
+    const QPointF &l = m_track.last();
+    const webmerc::PointD d =
+        webmerc::offsetMeters(l.y(), l.x(), m_vLat, m_vLon);
+    if (std::hypot(d.x, d.y) >= kTrackStepM) {
+      m_track.append(QPointF(m_vLon, m_vLat));
+      if (m_track.size() > kMaxTrackPoints)
+        m_track.remove(0, m_track.size() - kMaxTrackPoints * 9 / 10);
+    }
+  }
+
+  if (first && m_zoom < kFixZoom - 2)
+    m_zoom = kFixZoom; // the first fix: leave the world view
+  if (m_follow || first) {
+    m_centerLon = m_vLon;
+    m_centerLat = m_vLat;
+  }
+  update();
+}
+
+void MapWidget::clearVehicle(const QString &why) {
+  if (!m_haveVehicle && m_status == why)
+    return;
+  m_haveVehicle = false;
+  m_status = why;
+  update();
+}
+
+void MapWidget::setHome(double latDeg, double lonDeg) {
+  m_haveHome = true;
+  m_homeLat = webmerc::clampLat(latDeg);
+  m_homeLon = webmerc::wrapLon(lonDeg);
+  update();
+}
+
+void MapWidget::clearHome() {
+  m_haveHome = false;
+  update();
+}
+
+void MapWidget::clearTrack() {
+  m_track.clear();
+  if (m_haveVehicle)
+    m_track.append(QPointF(m_vLon, m_vLat));
+  update();
+}
+
+// ---------------------------------------------------------------------------
+// View geometry
+// ---------------------------------------------------------------------------
+
+QPointF MapWidget::centerWorld() const {
+  const webmerc::PointD c =
+      webmerc::lonLatToWorld(m_centerLon, m_centerLat, m_zoom);
+  return {c.x, c.y};
+}
+
+QPointF MapWidget::worldToScreen(const QPointF &w) const {
+  const QPointF c = centerWorld();
+  const double size = webmerc::worldSize(m_zoom);
+  double dx = w.x() - c.x();
+  // The world repeats east-west: take the copy nearest the centre.
+  if (dx > size / 2)
+    dx -= size;
+  else if (dx < -size / 2)
+    dx += size;
+  return {width() / 2.0 + dx, height() / 2.0 + (w.y() - c.y())};
+}
+
+void MapWidget::setCenterWorld(const QPointF &w) {
+  const double size = webmerc::worldSize(m_zoom);
+  const webmerc::LonLat ll =
+      webmerc::worldToLonLat(w.x(), std::clamp(w.y(), 0.0, size), m_zoom);
+  m_centerLon = ll.lonDeg;
+  m_centerLat = webmerc::clampLat(ll.latDeg);
+}
+
+void MapWidget::zoomTo(int zoom, const QPointF &anchor) {
+  zoom = std::clamp(zoom, webmerc::kMinZoom, maxZoom());
+  if (zoom == m_zoom)
+    return;
+  // Keep the geographic point under `anchor` under it (the centre when
+  // following, so the vehicle stays put).
+  const QPointF a = (m_follow && m_haveVehicle)
+                        ? QPointF(width() / 2.0, height() / 2.0)
+                        : anchor;
+  const QPointF c = centerWorld();
+  const webmerc::LonLat under =
+      webmerc::worldToLonLat(c.x() + (a.x() - width() / 2.0),
+                             c.y() + (a.y() - height() / 2.0), m_zoom);
+  m_zoom = zoom;
+  const webmerc::PointD w =
+      webmerc::lonLatToWorld(under.lonDeg, under.latDeg, m_zoom);
+  setCenterWorld(
+      QPointF(w.x - (a.x() - width() / 2.0), w.y - (a.y() - height() / 2.0)));
+  update();
+}
+
+void MapWidget::setFollow(bool on) {
+  m_follow = on;
+  if (m_followBtn && m_followBtn->isChecked() != on) {
+    const QSignalBlocker b(m_followBtn);
+    m_followBtn->setChecked(on);
+  }
+  if (on && m_haveVehicle) {
+    m_centerLon = m_vLon;
+    m_centerLat = m_vLat;
+  }
+  update();
+}
+
+void MapWidget::setOnline(bool on) {
+  m_online = on;
+  QSettings().setValue(QStringLiteral("map/online"), on);
+  if (!on) {
+    m_queue.clear(); // requests already in flight finish; nothing new starts
+  } else {
+    m_failedAtMs.clear();
+    m_failures = 0;
+  }
+  update();
+}
+
+void MapWidget::setBaseLayer(int index) {
+  const int n = int(maplayers::baseLayers().size());
+  m_base = std::clamp(index, 0, n - 1);
+  QSettings().setValue(
+      QStringLiteral("map/base"),
+      QString::fromLatin1(maplayers::baseLayers()[size_t(m_base)].id));
+  if (m_layerBtn)
+    m_layerBtn->setText(QStringLiteral("%1 \u25BE")
+                            .arg(QString::fromUtf8(
+                                maplayers::baseLayers()[size_t(m_base)].name)));
+  if (m_zoom > maxZoom()) // this provider has no tiles that deep
+    zoomTo(maxZoom(), QPointF(width() / 2.0, height() / 2.0));
+  m_failures = 0;
+  update();
+}
+
+// ---------------------------------------------------------------------------
+// Tiles
+// ---------------------------------------------------------------------------
+
+const QPixmap *MapWidget::tileFor(int layer, int z, int x, int y) {
+  return m_tiles.object(keyOf(layer, z, x, y));
+}
+
+void MapWidget::request(int layer, int z, int x, int y) {
+  if (!m_online || !webmerc::tileYValid(y, z))
+    return;
+  const quint64 k = keyOf(layer, z, x, y);
+  if (m_tiles.contains(k) || m_inFlight.contains(k))
+    return;
+  const auto f = m_failedAtMs.constFind(k);
+  if (f != m_failedAtMs.constEnd() &&
+      QDateTime::currentMSecsSinceEpoch() - f.value() < kRetryMs)
+    return;
+  m_inFlight.insert(k);
+  m_queue.append({layer, z, x, y});
+}
+
+void MapWidget::pump() {
+  while (m_active < kMaxConnections && !m_queue.isEmpty()) {
+    const Tile t = m_queue.takeFirst();
+    const QString url = QString::fromStdString(
+        maplayers::expand(layerUrl(t.layer).toStdString(), t.z, t.x, t.y));
+    QNetworkRequest req{QUrl(url)};
+    req.setHeader(QNetworkRequest::UserAgentHeader,
+                  QStringLiteral("Navigator/%1 (+https://github.com/"
+                                 "ragnar-vallhala/navigator)")
+                      .arg(QCoreApplication::applicationVersion().isEmpty()
+                               ? QStringLiteral("dev")
+                               : QCoreApplication::applicationVersion()));
+    req.setAttribute(QNetworkRequest::CacheLoadControlAttribute,
+                     QNetworkRequest::PreferCache);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                     QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setTransferTimeout(15000);
+    QNetworkReply *r = m_net->get(req);
+    r->setProperty("tileKey",
+                   QVariant::fromValue<quint64>(keyOf(t.layer, t.z, t.x, t.y)));
+    ++m_active;
+  }
+}
+
+void MapWidget::onReply(QNetworkReply *r) {
+  r->deleteLater();
+  --m_active;
+  const quint64 k = r->property("tileKey").toULongLong();
+  m_inFlight.remove(k);
+  bool ok = r->error() == QNetworkReply::NoError;
+  QImage img;
+  if (ok)
+    ok = img.loadFromData(r->readAll());
+  if (ok) {
+    m_tiles.insert(k, new QPixmap(QPixmap::fromImage(img)));
+    m_failures = 0;
+    m_lastError.clear();
+  } else {
+    ++m_failures;
+    m_lastError = r->errorString();
+    m_failedAtMs.insert(k, QDateTime::currentMSecsSinceEpoch());
+  }
+  pump();
+  update();
+}
+
+// ---------------------------------------------------------------------------
+// Painting
+// ---------------------------------------------------------------------------
+
+void MapWidget::drawTiles(QPainter &p) {
+  // Tiles that scrolled out of view while queued are not worth fetching.
+  for (const Tile &t : std::as_const(m_queue))
+    m_inFlight.remove(keyOf(t.layer, t.z, t.x, t.y));
+  m_queue.clear();
+  p.fillRect(rect(), palette().window());
+  drawLayer(p, m_base);
+  pump();
+}
+
+void MapWidget::drawLayer(QPainter &p, int layer) {
+
+  const int n = webmerc::tileCount(m_zoom);
+  const QPointF c = centerWorld();
+  const double left = c.x() - width() / 2.0, top = c.y() - height() / 2.0;
+  const int ts = webmerc::kTileSize;
+  const int x0 = int(std::floor(left / ts)),
+            x1 = int(std::floor((left + width()) / ts));
+  const int y0 = std::max(0, int(std::floor(top / ts)));
+  const int y1 = std::min(n - 1, int(std::floor((top + height()) / ts)));
+
+  QPen grid(QColor(128, 128, 128, 70));
+  for (int ty = y0; ty <= y1; ++ty) {
+    for (int tx = x0; tx <= x1; ++tx) {
+      const int wx = webmerc::wrapTileX(tx, m_zoom);
+      const QRectF dst(tx * ts - left, ty * ts - top, ts, ts);
+      const QPixmap *pm = tileFor(layer, m_zoom, wx, ty);
+      if (pm) {
+        p.drawPixmap(dst, *pm, QRectF(pm->rect()));
+        continue;
+      }
+      request(layer, m_zoom, wx, ty);
+      // Meanwhile show the blurry parent, if one is cached.
+      bool drew = false;
+      for (int dz = 1; dz <= 3 && m_zoom - dz >= 0 && !drew; ++dz) {
+        const QPixmap *par = tileFor(layer, m_zoom - dz, wx >> dz, ty >> dz);
+        if (!par)
+          continue;
+        const int sub = ts >> dz;
+        const QRectF src((wx & ((1 << dz) - 1)) * sub,
+                         (ty & ((1 << dz) - 1)) * sub, sub, sub);
+        p.drawPixmap(dst, *par, src);
+        drew = true;
+      }
+      if (!drew) {
+        p.setPen(grid);
+        p.drawRect(dst);
+      }
+    }
+  }
+}
+
+void MapWidget::drawTrackAndMarkers(QPainter &p) {
+  p.setRenderHint(QPainter::Antialiasing, true);
+
+  if (m_track.size() > 1) {
+    QPainterPath path;
+    for (int i = 0; i < m_track.size(); ++i) {
+      const webmerc::PointD w =
+          webmerc::lonLatToWorld(m_track[i].x(), m_track[i].y(), m_zoom);
+      const QPointF s = worldToScreen({w.x, w.y});
+      // A wrap across the antimeridian starts a new sub-path.
+      if (i == 0 || std::abs(s.x() - path.currentPosition().x()) > width())
+        path.moveTo(s);
+      else
+        path.lineTo(s);
+    }
+    QPen tp(QColor(255, 140, 0), 2.5);
+    tp.setJoinStyle(Qt::RoundJoin);
+    tp.setCapStyle(Qt::RoundCap);
+    p.setPen(tp);
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(path);
+  }
+
+  if (m_haveHome) {
+    const webmerc::PointD w =
+        webmerc::lonLatToWorld(m_homeLon, m_homeLat, m_zoom);
+    const QPointF s = worldToScreen({w.x, w.y});
+    p.setPen(QPen(Qt::white, 2));
+    p.setBrush(QColor(40, 170, 80));
+    p.drawEllipse(s, 9, 9);
+    p.setPen(Qt::white);
+    QFont f = p.font();
+    f.setBold(true);
+    p.setFont(f);
+    p.drawText(QRectF(s.x() - 9, s.y() - 9, 18, 18), Qt::AlignCenter,
+               QStringLiteral("H"));
+  }
+
+  if (m_haveVehicle) {
+    const webmerc::PointD w = webmerc::lonLatToWorld(m_vLon, m_vLat, m_zoom);
+    const QPointF s = worldToScreen({w.x, w.y});
+    p.save();
+    p.translate(s);
+    if (m_vHeading >= 0.0)
+      p.rotate(m_vHeading); // 0 deg = north = up on screen
+    QPainterPath tri;
+    if (m_vHeading >= 0.0) {
+      tri.moveTo(0, -14);
+      tri.lineTo(9, 10);
+      tri.lineTo(0, 5);
+      tri.lineTo(-9, 10);
+      tri.closeSubpath();
+    } else {
+      tri.addEllipse(QPointF(0, 0), 8, 8); // heading unknown: a dot
+    }
+    p.setPen(QPen(Qt::white, 2));
+    p.setBrush(QColor(0, 150, 255));
+    p.drawPath(tri);
+    p.restore();
+  }
+}
+
+void MapWidget::drawOverlay(QPainter &p) {
+  p.setRenderHint(QPainter::Antialiasing, false);
+  const QFontMetrics fm(p.font());
+  const auto label = [&](const QString &t, const QPoint &topLeft, bool alarm) {
+    const QRect r =
+        fm.boundingRect(t).adjusted(-6, -3, 6, 3).translated(topLeft);
+    p.fillRect(r, alarm ? QColor(160, 30, 30, 220) : QColor(0, 0, 0, 150));
+    p.setPen(Qt::white);
+    p.drawText(r, Qt::AlignCenter, t);
+  };
+
+  // Status, below the toolbar row.
+  QString st = m_haveVehicle ? QStringLiteral("%1  %2, %3")
+                                   .arg(m_status)
+                                   .arg(m_vLat, 0, 'f', 6)
+                                   .arg(m_vLon, 0, 'f', 6)
+                             : m_status;
+  label(st, QPoint(8, 40), !m_haveVehicle);
+
+  // Tiles state.
+  QString note;
+  if (!m_online)
+    note = tr("Online tiles off: grid only");
+  else if (m_failures > 0 && m_tiles.isEmpty())
+    note = tr("Tiles unavailable: %1").arg(m_lastError);
+  if (!note.isEmpty())
+    label(note, QPoint(8, 66), false);
+
+  // Scale bar.
+  const double mpp = webmerc::metersPerPixel(m_centerLat, m_zoom);
+  if (mpp > 0) {
+    static const double steps[] = {
+        1,    2,    5,     10,    20,    50,     100,    200,    500,    1000,
+        2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000, 1000000};
+    double len = steps[0];
+    for (double s : steps)
+      if (s / mpp <= 140)
+        len = s;
+    const int px = int(len / mpp);
+    const QString t = len >= 1000 ? QStringLiteral("%1 km").arg(len / 1000)
+                                  : QStringLiteral("%1 m").arg(len);
+    const int y = height() - 14;
+    p.setPen(QPen(Qt::black, 3));
+    p.drawLine(10, y, 10 + px, y);
+    p.setPen(QPen(Qt::white, 1));
+    p.drawLine(10, y, 10 + px, y);
+    label(t, QPoint(10, y - 26), false);
+  }
+
+  // Attribution: required wherever a provider's tiles are shown.
+  if (m_online || !m_tiles.isEmpty()) {
+    const QString a = attributionText();
+    const QRect r = fm.boundingRect(a).adjusted(-5, -2, 5, 2).translated(0, 0);
+    const QRect at(width() - r.width() - 2, height() - r.height() - 2,
+                   r.width(), r.height());
+    p.fillRect(at, QColor(255, 255, 255, 190));
+    p.setPen(Qt::black);
+    p.drawText(at, Qt::AlignCenter, a);
+  }
+}
+
+void MapWidget::paintEvent(QPaintEvent *) {
+  QPainter p(this);
+  drawTiles(p);
+  drawTrackAndMarkers(p);
+  drawOverlay(p);
+}
+
+// ---------------------------------------------------------------------------
+// Input
+// ---------------------------------------------------------------------------
+
+void MapWidget::mousePressEvent(QMouseEvent *e) {
+  if (e->button() == Qt::LeftButton) {
+    m_dragging = true;
+    m_dragLast = e->position();
+    setCursor(Qt::ClosedHandCursor);
+  }
+}
+
+void MapWidget::mouseMoveEvent(QMouseEvent *e) {
+  if (!m_dragging)
+    return;
+  const QPointF d = e->position() - m_dragLast;
+  m_dragLast = e->position();
+  if (d.isNull())
+    return;
+  if (m_follow)
+    setFollow(false); // the user took the map: stop chasing the vehicle
+  const QPointF c = centerWorld();
+  setCenterWorld(QPointF(c.x() - d.x(), c.y() - d.y()));
+  update();
+}
+
+void MapWidget::mouseReleaseEvent(QMouseEvent *e) {
+  if (e->button() == Qt::LeftButton) {
+    m_dragging = false;
+    unsetCursor();
+  }
+}
+
+void MapWidget::mouseDoubleClickEvent(QMouseEvent *e) {
+  zoomTo(m_zoom + 1, e->position());
+}
+
+void MapWidget::wheelEvent(QWheelEvent *e) {
+  const int dy = e->angleDelta().y();
+  if (dy == 0)
+    return;
+  zoomTo(m_zoom + (dy > 0 ? 1 : -1), e->position());
+  e->accept();
+}

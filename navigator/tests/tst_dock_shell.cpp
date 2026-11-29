@@ -234,8 +234,10 @@ private slots:
 
   void panelIdsAreTheAgreedOnes() {
     const QStringList want = {"view3d", "imu",         "logs",       "rc",
-                              "packets", "calibration", "motors",    "control_loop",
-                              "gyro_notch", "params", "perf",    "sim",       "settings"};
+                              "packets", "calibration", "motors",    "map",
+                              "preflight",
+                              "control_loop", "gyro_notch", "params", "perf",
+                              "sim",     "settings"};
     QCOMPARE(allIds(), want);
     QCOMPARE(QSet<QString>(want.begin(), want.end()).size(), want.size());
     for (const auto &p : DockShell::panelInfos())
@@ -253,7 +255,7 @@ private slots:
 
     const QStringList ids = allIds();
     QMap<QString, QStringList> want = {
-        {"Fly", {"view3d", "imu", "logs"}},
+        {"Fly", {"view3d", "imu", "preflight", "map", "logs"}},
         {"Tune", {"control_loop", "gyro_notch", "motors", "calibration", "logs"}},
         {"Debug link", {"packets", "logs", "perf", "rc"}},
         {"Sim", {"sim", "logs"}},
@@ -543,7 +545,7 @@ private slots:
     auto *b = f.shell->workspaces()->backend();
     auto t = [&](const char *id) { return b->viewAction(id)->text(); };
     const QStringList want = {
-        "&Flight: " + QStringList{t("view3d"), t("rc"), t("motors")}.join(", "),
+        "&Flight: " + QStringList{t("view3d"), t("rc"), t("motors"), t("map"), t("preflight")}.join(", "),
         "&Sensors: " + t("imu"),
         "&Tuning: " + QStringList{t("calibration"), t("control_loop"), t("gyro_notch"), t("params")}.join(", "),
         "&Debug: " + QStringList{t("logs"), t("packets"), t("perf")}.join(", "),

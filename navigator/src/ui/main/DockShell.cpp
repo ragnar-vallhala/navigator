@@ -52,6 +52,8 @@ const std::vector<DockShell::PanelInfo> &DockShell::panelInfos() {
       {dockpanel::kPackets, QObject::tr("Packet analyzer"), "debug"},
       {dockpanel::kCalibration, QObject::tr("Calibration"), "tuning"},
       {dockpanel::kMotors, QObject::tr("Motors"), "flight"},
+      {dockpanel::kMap, QObject::tr("Map"), "flight"},
+      {dockpanel::kPreflight, QObject::tr("Preflight"), "flight"},
       {dockpanel::kControlLoop, QObject::tr("Control loop"), "tuning"},
       {dockpanel::kGyroNotch, QObject::tr("Gyro notch"), "tuning"},
       {dockpanel::kParams, QObject::tr("Parameters"), "tuning"},
@@ -103,9 +105,12 @@ std::vector<WorkspaceManager::Builtin> DockShell::builtins() {
   b.push_back({"Fly",
                {LayoutNode::split(
                    H,
-                   {T({dockpanel::kView3d}),
-                    LayoutNode::split(V, {T({dockpanel::kImu}), T({dockpanel::kLogs})}, {3, 2})},
-                   {3, 2})}});
+                   {LayoutNode::split(V,
+                                     {T({dockpanel::kView3d}),
+                                      T({dockpanel::kImu, dockpanel::kPreflight}, dockpanel::kImu)},
+                                     {1, 1}),
+                    LayoutNode::split(V, {T({dockpanel::kMap}), T({dockpanel::kLogs})}, {3, 1})},
+                   {2, 5})}});
   b.push_back({"Tune",
                {LayoutNode::split(
                    H,

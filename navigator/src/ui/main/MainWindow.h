@@ -29,6 +29,8 @@
 #include "../widgets/ControlLoopPlot.h"
 #include "../widgets/GyroNotchWidget.h"
 #include "../../audio/ChimeAudio.h"
+#include "../widgets/MapWidget.h"
+#include "../widgets/PreflightWidget.h"
 #include "../widgets/PerfWidget.h"
 #include "AttitudeWidget.h"
 #include "CommandRegistry.h"
@@ -231,6 +233,8 @@ private:
   ControlLoopPlot *m_controlLoopWidget = nullptr;
   GyroNotchWidget *m_gyroNotchWidget = nullptr;
   PerfWidget *m_perfWidget = nullptr;
+  MapWidget *m_mapWidget = nullptr;
+  PreflightWidget *m_preflightWidget = nullptr;
 #ifdef NAVIGATOR_HAS_SITL
   SimulatorWidget *m_simulatorWidget = nullptr;
 #endif

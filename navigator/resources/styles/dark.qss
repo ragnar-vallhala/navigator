@@ -250,9 +250,19 @@ QTabBar::tab {
     border-bottom: none;
     border-top-left-radius: 4px;
     border-top-right-radius: 4px;
+    /* A gap between neighbours: their 1px borders touched and read as one
+       tab with a crack in it (Log | Faults). */
+    margin-right: 4px;
+    /* Clear of whatever sits above the bar (the dock's title strip). Every
+       tab has the same margin: a taller selected tab grew up into it. */
+    margin-top: 3px;
 }
 QTabBar::tab:selected {
     background: #2C313A;
+    color: #DCDFE4;
+}
+QTabBar::tab:hover:!selected {
+    background: #262B33;
     color: #DCDFE4;
 }
 
