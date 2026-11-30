@@ -33,6 +33,7 @@
 #include <QString>
 #include <QVector>
 #include <memory>
+#include <utility>
 
 #include "PmTiles.h"
 #include "RangeReader.h"
@@ -44,9 +45,9 @@ public:
   // attack, so refuse it after this many hops.
   static constexpr int kMaxLeafDepth = 3;
   static constexpr int kMaxCachedDirs = 64;
-  // One directory may hold this many entries (real ones hold a few thousand);
-  // the parsed directories kept in memory stay under kMaxCachedDirBytes.
-  static constexpr int kMaxDirEntries = 1 << 18;
+  // The parsed directories kept in memory stay under kMaxCachedDirBytes (one
+  // directory's own entry cap is pmtiles::kMaxDirEntries, enforced in the
+  // parser before it allocates).
   static constexpr qint64 kMaxCachedDirBytes = 16LL * 1024 * 1024;
   static constexpr quint32 kMaxTileBytes = 8u * 1024 * 1024;
   static constexpr int kMaxQueued = 4096; // tile requests held while opening
@@ -87,8 +88,10 @@ private:
   void loadLeaf(const Pending &p, quint64 offset, quint32 length, int depth);
   void fetchTile(const Pending &p, const pmtiles::Lookup &lk);
   void tileError(const Pending &p, const QString &why);
-  const pmtiles::Directory *cachedDir(quint64 key);
-  void cacheDir(quint64 key, pmtiles::Directory d);
+  void tileGone(const Pending &p);             // not in the archive
+  using LeafKey = std::pair<quint64, quint32>; // offset, length
+  const pmtiles::Directory *cachedDir(const LeafKey &key);
+  void cacheDir(const LeafKey &key, pmtiles::Directory d);
 
   std::unique_ptr<RangeReader> m_reader;
   State m_state = State::Idle;
@@ -101,8 +104,8 @@ private:
     Pending p;
     int depth;
   };
-  QHash<quint64, QVector<Waiter>> m_leafWaiters; // leaf offset -> waiting
-  QHash<quint64, pmtiles::Directory> m_dirs;     // leaf offset -> parsed
-  QList<quint64> m_dirOrder;                     // oldest first
+  QHash<LeafKey, QVector<Waiter>> m_leafWaiters; // leaf -> waiting
+  QHash<LeafKey, pmtiles::Directory> m_dirs;     // leaf -> parsed
+  QList<LeafKey> m_dirOrder;                     // oldest first
   qint64 m_dirBytes = 0;                         // of the cached dirs
 };

@@ -127,7 +127,7 @@ std::optional<Directory> parseDirectory(const QByteArray &plain) {
     return std::nullopt;
   // Each entry takes at least four bytes (one per column), so a count above
   // what is left is a lie -- refuse it before allocating for it.
-  if (count > uint64_t(end - p) / 4)
+  if (count > uint64_t(end - p) / 4 || count > kMaxDirEntries)
     return std::nullopt;
   Directory d;
   d.resize(int(count));

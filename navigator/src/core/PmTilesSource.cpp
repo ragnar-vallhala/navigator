@@ -42,7 +42,7 @@ void PmTilesSource::fail(const QString &why) {
   m_held.clear();
   emit openFailed(why);
   for (const Pending &p : held)
-    emit tileFailed(p.z, p.x, p.y, why);
+    tileError(p, why);
 }
 
 void PmTilesSource::open() {
@@ -84,7 +84,7 @@ void PmTilesSource::onHead(const RangeResult &r) {
 void PmTilesSource::onRoot(const QByteArray &bytes) {
   const auto plain = pmtiles::decompress(bytes, m_header.internalCompression);
   const auto dir = plain ? pmtiles::parseDirectory(*plain) : std::nullopt;
-  if (!dir || dir->size() > kMaxDirEntries)
+  if (!dir)
     return fail(tr("the root directory is damaged"));
   m_root = *dir;
   m_state = State::Open;
@@ -101,16 +101,16 @@ void PmTilesSource::requestTile(int z, int x, int y) {
   p.x = x;
   p.y = y;
   if (m_state == State::Failed) {
-    emit tileFailed(z, x, y, m_error);
+    tileError(p, m_error);
     return;
   }
   if (z < 0 || x < 0 || y < 0) {
-    emit tileMissing(z, x, y);
+    tileGone(p);
     return;
   }
   if (m_state != State::Open) {
     if (m_held.size() >= kMaxQueued) {
-      emit tileFailed(z, x, y, tr("too many requests while opening"));
+      tileError(p, tr("too many requests while opening"));
       return;
     }
     m_held.push_back(p);
@@ -124,19 +124,29 @@ void PmTilesSource::start(const Pending &in) {
   Pending p = in;
   if (p.z < m_header.minZoom || p.z > m_header.maxZoom ||
       p.z > pmtiles::kMaxZoom) {
-    emit tileMissing(p.z, p.x, p.y);
+    tileGone(p);
     return;
   }
   p.id = pmtiles::tileId(p.z, quint32(p.x), quint32(p.y));
   if (p.id == std::numeric_limits<uint64_t>::max()) {
-    emit tileMissing(p.z, p.x, p.y);
+    tileGone(p);
     return;
   }
   resolve(p, m_root, 0);
 }
 
+// The answers that need no network are queued, so a caller asking for a tile
+// is never re-entered from inside its own request.
 void PmTilesSource::tileError(const Pending &p, const QString &why) {
-  emit tileFailed(p.z, p.x, p.y, why);
+  QMetaObject::invokeMethod(
+      this, [this, p, why] { emit tileFailed(p.z, p.x, p.y, why); },
+      Qt::QueuedConnection);
+}
+
+void PmTilesSource::tileGone(const Pending &p) {
+  QMetaObject::invokeMethod(
+      this, [this, p] { emit tileMissing(p.z, p.x, p.y); },
+      Qt::QueuedConnection);
 }
 
 void PmTilesSource::resolve(const Pending &p, const pmtiles::Directory &dir,
@@ -144,7 +154,7 @@ void PmTilesSource::resolve(const Pending &p, const pmtiles::Directory &dir,
   const pmtiles::Lookup lk = pmtiles::find(dir, p.id);
   switch (lk.hit) {
   case pmtiles::Hit::Missing:
-    emit tileMissing(p.z, p.x, p.y);
+    tileGone(p);
     return;
   case pmtiles::Hit::Leaf:
     if (depth >= kMaxLeafDepth)
@@ -163,7 +173,7 @@ void PmTilesSource::resolve(const Pending &p, const pmtiles::Directory &dir,
   }
 }
 
-const pmtiles::Directory *PmTilesSource::cachedDir(quint64 key) {
+const pmtiles::Directory *PmTilesSource::cachedDir(const LeafKey &key) {
   const auto it = m_dirs.constFind(key);
   if (it == m_dirs.constEnd())
     return nullptr;
@@ -172,7 +182,7 @@ const pmtiles::Directory *PmTilesSource::cachedDir(quint64 key) {
   return &it.value();
 }
 
-void PmTilesSource::cacheDir(quint64 key, pmtiles::Directory d) {
+void PmTilesSource::cacheDir(const LeafKey &key, pmtiles::Directory d) {
   const qint64 bytes = qint64(d.size()) * qint64(sizeof(pmtiles::Entry));
   if (const auto old = m_dirs.constFind(key); old != m_dirs.constEnd())
     m_dirBytes -= qint64(old->size()) * qint64(sizeof(pmtiles::Entry));
@@ -182,7 +192,7 @@ void PmTilesSource::cacheDir(quint64 key, pmtiles::Directory d) {
   m_dirOrder.push_back(key);
   while (!m_dirOrder.isEmpty() && (m_dirOrder.size() > kMaxCachedDirs ||
                                    m_dirBytes > kMaxCachedDirBytes)) {
-    const quint64 victim = m_dirOrder.front();
+    const LeafKey victim = m_dirOrder.front();
     m_dirOrder.pop_front();
     if (const auto it = m_dirs.constFind(victim); it != m_dirs.constEnd()) {
       m_dirBytes -= qint64(it->size()) * qint64(sizeof(pmtiles::Entry));
@@ -193,8 +203,7 @@ void PmTilesSource::cacheDir(quint64 key, pmtiles::Directory d) {
 
 void PmTilesSource::loadLeaf(const Pending &p, quint64 offset, quint32 length,
                              int depth) {
-  // Key by offset and length: two entries may not alias one leaf differently.
-  const quint64 key = (offset << 24) ^ length;
+  const LeafKey key{offset, length};
   if (const pmtiles::Directory *d = cachedDir(key)) {
     const pmtiles::Directory copy = *d; // resolve() may touch the cache
     resolve(p, copy, depth);
@@ -216,8 +225,6 @@ void PmTilesSource::loadLeaf(const Pending &p, quint64 offset, quint32 length,
               pmtiles::decompress(r.data, m_header.internalCompression);
           if (plain)
             dir = pmtiles::parseDirectory(*plain);
-          if (dir && dir->size() > kMaxDirEntries)
-            dir.reset();
           if (!dir)
             why = tr("a leaf directory is damaged");
         }

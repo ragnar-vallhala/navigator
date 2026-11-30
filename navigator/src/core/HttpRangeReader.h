@@ -22,9 +22,14 @@
 // decides how long a stored range stays fresh. A server that ignores Range and
 // answers 200 with the whole archive is cut off at once: an archive is gigabytes.
 //
-// The archive's ETag is remembered from the first answer. If a later answer
-// carries another one the archive was replaced under us, and directories read
-// earlier no longer match it: those reads fail until the reader is recreated.
+// The archive's ETag is remembered from the head, and every stored range is
+// keyed by it, so ranges of an older version of the file can never be served
+// for a newer one. Every range GET carries If-Range with that ETag, and an
+// answer with another ETag, or a Content-Range that is not exactly what was
+// asked for, is refused. If the archive is replaced under us the reads fail
+// until the reader is recreated. A server that sends no ETag cannot be told
+// apart from itself later, so its ranges are only served if they were stored
+// after the head currently in use.
 
 #include <QByteArray>
 #include <QPointer>
@@ -59,6 +64,8 @@ private:
   TileCache *m_cache;
   QUrl m_url;
   QByteArray m_agent;
-  QByteArray m_archiveEtag; // of the first answer; empty until known
+  QByteArray m_archiveEtag;  // of the head; empty until known (or none sent)
+  qint64 m_headStoredMs = 0; // when the head in use was stored
+  bool m_haveHead = false;   // the head has been read; ETag checks apply
   bool m_changed = false;
 };

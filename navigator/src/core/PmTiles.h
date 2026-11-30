@@ -38,6 +38,9 @@ constexpr int kHeaderBytes = 127;
 // usually the metadata, so one request opens the archive.
 constexpr int kInitialFetch = 16384;
 constexpr int kMaxZoom = 31;
+// A directory may hold this many entries (real ones hold a few thousand). A
+// count above it is refused before anything is allocated for it.
+constexpr uint64_t kMaxDirEntries = uint64_t(1) << 18;
 // A directory or a tile that inflates past this is refused (a compression bomb
 // from a hostile server must not exhaust memory).
 constexpr qint64 kMaxInflated = 64LL * 1024 * 1024;
@@ -89,7 +92,7 @@ struct Entry {
 using Directory = QVector<Entry>;
 
 // A decompressed directory. Empty when it is cut short, has more entries than
-// bytes could hold, or its tile ids are not strictly increasing.
+// bytes could hold or than kMaxDirEntries, or its tile ids are not strictly increasing.
 std::optional<Directory> parseDirectory(const QByteArray &plain);
 
 // The bytes in the archive's internal/tile compression. None passes through,

@@ -254,6 +254,26 @@ private slots:
     QVERIFY(!parseDirectory(endless));
   }
 
+  void aCountAboveTheCapIsRefusedBeforeAllocating() {
+    // Enough bytes follow that the bytes/4 check alone would accept it.
+    QByteArray b;
+    putVarint(b, kMaxDirEntries + 1);
+    b.append(QByteArray(int(kMaxDirEntries + 1) * 4 + 16, '\x01'));
+    QVERIFY(!parseDirectory(b));
+    QByteArray ok;
+    putVarint(ok, 3);
+    for (int i = 0; i < 3; ++i)
+      putVarint(ok, 1); // ids
+    for (int i = 0; i < 3; ++i)
+      putVarint(ok, 1); // runs
+    for (int i = 0; i < 3; ++i)
+      putVarint(ok, 10); // lengths
+    putVarint(ok, 1);
+    putVarint(ok, 0);
+    putVarint(ok, 0);
+    QVERIFY(parseDirectory(ok));
+  }
+
   void tileIdsMustIncreaseStrictly() {
     // A repeated id (delta 0 after the first entry) is refused.
     Directory dup;

@@ -32,6 +32,7 @@
 #include <QHash>
 #include <QString>
 #include <cstdint>
+#include <map>
 #include <optional>
 
 class TileCache {
@@ -62,7 +63,13 @@ public:
   void remove(const QString &key);
   void clear();
 
+  // Lower or raise the cap. Going over it is not fixed here: deleting very many
+  // files in one go would freeze the GUI. The caller drains it with trim().
   void setCap(qint64 capBytes);
+  // Delete least recently used entries while over the cap, at most
+  // `maxFiles` of them. True while still over the cap afterwards.
+  bool trim(int maxFiles);
+  bool overCap() const { return m_size > m_cap; }
   qint64 cap() const { return m_cap; }
   qint64 size() const { return m_size; }
   int count() const { return int(m_index.size()); }
@@ -74,14 +81,14 @@ private:
   };
   QString pathFor(const QString &hash) const;
   static QString hashOf(const QString &key);
-  void evictToCap();
   void drop(const QString &hash);
 
   QString m_dir;
   qint64 m_cap;
   qint64 m_size = 0;
   quint64 m_clock = 0;
-  QHash<QString, Slot> m_index; // hash -> slot
+  QHash<QString, Slot> m_index;     // hash -> slot
+  std::map<quint64, QString> m_lru; // order -> hash, oldest first
 };
 
 // Cache-Control of a response, reduced to what the cache decides on.

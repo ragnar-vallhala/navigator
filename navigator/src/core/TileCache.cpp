@@ -113,24 +113,6 @@ bool decode(const QByteArray &f, const QString &expectKey, QByteArray *data,
   return true;
 }
 
-// The key stored in a file's header, without reading the payload.
-std::optional<QString> peekKey(const QString &path) {
-  QFile f(path);
-  if (!f.open(QIODevice::ReadOnly))
-    return std::nullopt;
-  const QByteArray head = f.read(kMagicLen + 4);
-  if (head.size() < kMagicLen + 4 ||
-      std::memcmp(head.constData(), kMagic, kMagicLen) != 0)
-    return std::nullopt;
-  const quint32 kl = get32(head.constData() + kMagicLen);
-  if (kl == 0 || kl > kMaxKeyBytes)
-    return std::nullopt;
-  const QByteArray k = f.read(kl);
-  if (k.size() != qint64(kl))
-    return std::nullopt;
-  return QString::fromUtf8(k);
-}
-
 } // namespace
 
 TileCache::TileCache(const QString &dir, qint64 capBytes)
@@ -148,6 +130,7 @@ QString TileCache::pathFor(const QString &hash) const {
 
 bool TileCache::open() {
   m_index.clear();
+  m_lru.clear();
   m_size = 0;
   m_clock = 0;
   if (!QDir().mkpath(m_dir))
@@ -165,12 +148,8 @@ bool TileCache::open() {
       if (fi.suffix() != QLatin1String("tc") || fi.baseName().size() != 40) {
         continue; // not ours: leave it alone
       }
-      // Trust only a file whose own key hashes to its name.
-      const auto key = peekKey(fi.filePath());
-      if (!key || hashOf(*key) != fi.baseName()) {
-        QFile::remove(fi.filePath());
-        continue;
-      }
+      // The key inside is checked when the entry is read; a file that fails
+      // that is deleted then. Scanning stays a directory listing.
       found.push_back(
           {fi.baseName(), fi.size(), fi.lastModified().toMSecsSinceEpoch()});
     }
@@ -181,10 +160,10 @@ bool TileCache::open() {
   });
   for (const Found &f : found) {
     m_index.insert(f.hash, {f.bytes, ++m_clock});
+    m_lru.emplace(m_clock, f.hash);
     m_size += f.bytes;
   }
-  evictToCap();
-  return true;
+  return true; // over the cap, if it was lowered: the caller trims
 }
 
 void TileCache::drop(const QString &hash) {
@@ -192,18 +171,15 @@ void TileCache::drop(const QString &hash) {
   if (it == m_index.end())
     return;
   m_size -= it->bytes;
+  m_lru.erase(it->order);
   m_index.erase(it);
   QFile::remove(pathFor(hash));
 }
 
-void TileCache::evictToCap() {
-  while (m_size > m_cap && !m_index.isEmpty()) {
-    auto oldest = m_index.begin();
-    for (auto it = m_index.begin(); it != m_index.end(); ++it)
-      if (it->order < oldest->order)
-        oldest = it;
-    drop(oldest.key());
-  }
+bool TileCache::trim(int maxFiles) {
+  while (m_size > m_cap && !m_lru.empty() && maxFiles-- > 0)
+    drop(m_lru.begin()->second);
+  return m_size > m_cap;
 }
 
 std::optional<TileCache::Entry> TileCache::get(const QString &key,
@@ -221,11 +197,16 @@ std::optional<TileCache::Entry> TileCache::get(const QString &key,
     return std::nullopt;
   }
   f.close();
+  m_lru.erase(it->order);
   it->order = ++m_clock;
-  // Keep the order across a restart: the file's time is its last use.
-  QFile(pathFor(h))
-      .setFileTime(QDateTime::currentDateTimeUtc(),
-                   QFileDevice::FileModificationTime);
+  m_lru.emplace(it->order, h);
+  // The file's time is its last use across a restart; touching it on every
+  // read would be a write per tile, so only when it has gone stale.
+  const QFileInfo fi(pathFor(h));
+  if (fi.lastModified().secsTo(QDateTime::currentDateTimeUtc()) > 600)
+    QFile(pathFor(h))
+        .setFileTime(QDateTime::currentDateTimeUtc(),
+                     QFileDevice::FileModificationTime);
   e.fresh = e.meta.expiresMs == 0 || nowMs < e.meta.expiresMs;
   return e;
 }
@@ -249,11 +230,14 @@ bool TileCache::put(const QString &key, const QByteArray &data,
     drop(h);
     return false;
   }
-  if (const auto it = m_index.find(h); it != m_index.end())
+  if (const auto it = m_index.find(h); it != m_index.end()) {
     m_size -= it->bytes;
+    m_lru.erase(it->order);
+  }
   m_index.insert(h, {qint64(file.size()), ++m_clock});
+  m_lru.emplace(m_clock, h);
   m_size += file.size();
-  evictToCap();
+  trim(256); // a little each time; never a long stall
   return true;
 }
 
@@ -277,7 +261,6 @@ void TileCache::clear() {
 
 void TileCache::setCap(qint64 capBytes) {
   m_cap = std::max<qint64>(0, capBytes);
-  evictToCap();
 }
 
 CacheControl parseCacheControl(const QByteArray &headerValue) {
@@ -305,7 +288,10 @@ qint64 expiryFor(const CacheControl &cc, qint64 storedMs, qint64 fallbackSec) {
     return storedMs;
   if (cc.immutable)
     return 0;
-  const qint64 life = cc.maxAgeSec ? *cc.maxAgeSec : fallbackSec;
+  // Ten years is as good as forever, and keeps life * 1000 from overflowing.
+  constexpr qint64 kTenYearsSec = qint64(10) * 365 * 24 * 3600;
+  const qint64 life =
+      std::min(cc.maxAgeSec ? *cc.maxAgeSec : fallbackSec, kTenYearsSec);
   if (life <= 0 && !cc.maxAgeSec)
     return 0;
   return storedMs + life * 1000;

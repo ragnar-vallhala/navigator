@@ -16,6 +16,7 @@
  */
 
 #include <QtTest>
+#include <limits>
 
 #include "PmTilesSource.h"
 
@@ -229,7 +230,8 @@ private slots:
     QTRY_COMPARE(bad.count(), 1);
     QCOMPARE(fail.count(), 1); // the held request is answered, not lost
     s.requestTile(1, 0, 0);
-    QCOMPARE(fail.count(), 2); // and later ones fail at once
+    QCOMPARE(fail.count(), 1);     // answered later, never from inside the call
+    QTRY_COMPARE(fail.count(), 2); // and later ones fail at once
   }
 
   void aNetworkFailureFailsTheRequestsNotTheProcess() {
@@ -242,9 +244,50 @@ private slots:
     QVERIFY(!s.error().isEmpty());
   }
 
+  void aLeafOutsideTheLeafSectionFails() {
+    Directory leaf;
+    leaf.push_back({3, 0, 5, 1});
+    Directory root;
+    root.push_back({1, 0, 5, 1});
+    // 40 bytes of leaf directory in a leaf section far shorter than that.
+    root.push_back({2, 0, 40, 0});
+    const Archive a = build(root, leaf, QByteArray("AAAAA"));
+    int reads = 0;
+    PmTilesSource s(std::make_unique<MemReader>(a.bytes, &reads));
+    QSignalSpy fail(&s, &PmTilesSource::tileFailed);
+    QSignalSpy opened(&s, &PmTilesSource::opened);
+    s.open();
+    QTRY_COMPARE(opened.count(), 1);
+    const int before = reads;
+    const XY x = z1(3);
+    s.requestTile(1, x.x, x.y);
+    QTRY_COMPARE(fail.count(), 1);
+    QCOMPARE(reads, before); // no Range was issued for it
+  }
+
+  void aLeafPointerCannotWrapThePastTheSection() {
+    Directory leaf;
+    leaf.push_back({3, 0, 5, 1});
+    Directory root;
+    root.push_back({1, 0, 5, 1});
+    root.push_back({2, std::numeric_limits<uint64_t>::max() - 3, 100, 0});
+    const Archive a = build(root, leaf, QByteArray("AAAAA"));
+    int reads = 0;
+    PmTilesSource s(std::make_unique<MemReader>(a.bytes, &reads));
+    QSignalSpy fail(&s, &PmTilesSource::tileFailed);
+    QSignalSpy opened(&s, &PmTilesSource::opened);
+    s.open();
+    QTRY_COMPARE(opened.count(), 1);
+    const int before = reads;
+    const XY x = z1(3);
+    s.requestTile(1, x.x, x.y);
+    QTRY_COMPARE(fail.count(), 1);
+    QCOMPARE(reads, before);
+  }
+
   void aDirectoryWithTooManyEntriesIsRefused() {
     Directory leaf;
-    for (uint64_t i = 1; i <= PmTilesSource::kMaxDirEntries + 1u; ++i)
+    for (uint64_t i = 1; i <= pmtiles::kMaxDirEntries + 1u; ++i)
       leaf.push_back({i, 0, 1, 1});
     Directory root;
     root.push_back({1, 0, uint32_t(encodeDir(leaf).size()), 0});

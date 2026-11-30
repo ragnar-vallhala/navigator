@@ -38,6 +38,7 @@
 #include <QMessageBox>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -107,9 +108,17 @@ MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
         QStandardPaths::writableLocation(QStandardPaths::CacheLocation) +
             QStringLiteral("/pmtiles"),
         qint64(m_cacheCapMb) * 1024 * 1024);
-    if (!m_archiveCache->open())
-      m_archiveCache.reset(); // no disk cache: archives still work, uncached
+    // Scanning the cache directory is left until an archive layer is first
+    // used (ensureArchiveCache), not paid for by every start of the map.
   }
+  m_trimTimer = new QTimer(this);
+  m_trimTimer->setInterval(200);
+  connect(m_trimTimer, &QTimer::timeout, this, [this] {
+    // A few hundred deletions at a time, so a cap lowered on a big cache
+    // never freezes the window.
+    if (!m_archiveCache || !m_archiveCache->trim(300))
+      m_trimTimer->stop();
+  });
 
   QSettings st;
   m_online = st.value(QStringLiteral("map/online"), true).toBool();
@@ -203,7 +212,12 @@ MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
   outer->addStretch(1);
 }
 
-MapWidget::~MapWidget() = default;
+MapWidget::~MapWidget() {
+  // The sources and their readers use the cache and the network access: they
+  // go first.
+  qDeleteAll(m_sources);
+  m_sources.clear();
+}
 
 // ---------------------------------------------------------------------------
 // Data in
@@ -343,18 +357,34 @@ void MapWidget::setOnline(bool on) {
   update();
 }
 
-qint64 MapWidget::downloadedMapBytes() const {
+void MapWidget::ensureArchiveCache() {
+  if (m_archiveCacheTried)
+    return;
+  m_archiveCacheTried = true;
+  if (m_archiveCache && !m_archiveCache->open())
+    m_archiveCache.reset(); // no disk cache: archives still work, uncached
+  if (m_archiveCache && m_archiveCache->overCap())
+    m_trimTimer->start();
+}
+
+qint64 MapWidget::downloadedMapBytes() {
+  ensureArchiveCache();
   return m_archiveCache ? m_archiveCache->size() : 0;
 }
 
 void MapWidget::setDownloadedMapCapMb(int mb) {
   m_cacheCapMb = std::clamp(mb, 64, 64 * 1024);
   QSettings().setValue(QStringLiteral("map/cacheMb"), m_cacheCapMb);
-  if (m_archiveCache)
+  ensureArchiveCache();
+  if (m_archiveCache) {
     m_archiveCache->setCap(qint64(m_cacheCapMb) * 1024 * 1024);
+    if (m_archiveCache->overCap())
+      m_trimTimer->start(); // drained a little at a time
+  }
 }
 
 void MapWidget::clearDownloadedMaps() {
+  ensureArchiveCache();
   if (m_archiveCache)
     m_archiveCache->clear();
   m_failedAtMs.clear();
@@ -431,6 +461,7 @@ void MapWidget::pump() {
 PmTilesSource *MapWidget::sourceFor(int layer) {
   if (PmTilesSource *s = m_sources.value(layer))
     return s;
+  ensureArchiveCache();
   const QByteArray agent =
       QStringLiteral("Navigator/%1 (+https://github.com/"
                      "ragnar-vallhala/navigator)")

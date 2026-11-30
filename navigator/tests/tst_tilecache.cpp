@@ -16,11 +16,13 @@
  */
 
 #include <QtTest>
+#include <limits>
 
 #include "TileCache.h"
 
 #include <QDir>
 #include <QFile>
+#include <QElapsedTimer>
 #include <QTemporaryDir>
 
 namespace {
@@ -135,6 +137,9 @@ private slots:
     QCOMPARE(etagOf(d, "a"), QByteArray("e1"));
     // A smaller cap now drops b (older use) and keeps a.
     d.setCap(1500);
+    QVERIFY(d.overCap()); // lowering the cap deletes nothing by itself
+    while (d.trim(1)) {
+    }
     QVERIFY(d.get("a", 0).has_value());
     QVERIFY(!d.get("b", 0).has_value());
   }
@@ -159,11 +164,12 @@ private slots:
     QCOMPARE(hit, 2);
     TileCache d(t.path(), 1 << 20);
     QVERIFY(d.open());
-    QCOMPARE(d.count(), 1); // the broken one is deleted at scan
+    QCOMPARE(d.count(), 2); // the scan only lists; the read finds the damage
     int alive = 0;
     alive += d.get("a", 0).has_value();
     alive += d.get("b", 0).has_value();
     QCOMPARE(alive, 1);
+    QCOMPARE(d.count(), 1); // and the broken one is gone for good
   }
 
   void aFileOfAnotherKeyUnderTheNameIsNotReturned() {
@@ -197,6 +203,31 @@ private slots:
     QVERIFY(d.open()); // the planted file is dropped at scan
     QVERIFY(!d.get("b", 0).has_value());
     QVERIFY(d.get("a", 0).has_value());
+  }
+
+  void loweringTheCapOnAHugeCacheDoesNotStall() {
+    QTemporaryDir t;
+    TileCache c(t.path(), qint64(1) << 30);
+    QVERIFY(c.open());
+    constexpr int kN = 4000;
+    for (int i = 0; i < kN; ++i)
+      QVERIFY(c.put(QStringLiteral("k%1").arg(i), QByteArray(20, 'x'), meta()));
+    QCOMPARE(c.count(), kN);
+    const qint64 kCap = 100 * qint64(1000);
+    c.setCap(kCap); // a few hundred entries may stay
+    QElapsedTimer timer;
+    timer.start();
+    // Each pass is bounded; the whole drain is not quadratic in the count.
+    int passes = 0;
+    while (c.trim(500))
+      ++passes;
+    QVERIFY2(timer.elapsed() < qint64(20000), "draining took too long");
+    QVERIFY(passes >= 2); // it was spread over several bounded calls
+    QVERIFY(!c.overCap());
+    QVERIFY(c.size() <= kCap);
+    // The newest survive, the oldest are gone.
+    QVERIFY(c.get(QStringLiteral("k%1").arg(kN - 1), 0).has_value());
+    QVERIFY(!c.get(QStringLiteral("k0"), 0).has_value());
   }
 
   void clearAndRemoveDeleteFiles() {
@@ -272,6 +303,10 @@ private slots:
     CacheControl nc;
     nc.noCache = true;
     QCOMPARE(expiryFor(nc, 1000, 60), qint64(1000)); // revalidate every time
+    CacheControl huge;
+    huge.maxAgeSec = std::numeric_limits<qint64>::max();
+    const qint64 e = expiryFor(huge, 1000, 60); // must not wrap negative
+    QVERIFY(e > 1000);
   }
 };
 

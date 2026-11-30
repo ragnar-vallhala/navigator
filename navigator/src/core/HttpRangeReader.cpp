@@ -24,11 +24,29 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
 #include <QTimer>
 
 #include <utility>
 
 namespace {
+// `Content-Range: bytes a-b/total` must be exactly [offset, offset+n); a
+// multipart answer (several ranges) is never what a single Range asks for.
+bool rangeMatches(const QByteArray &cr, const QString &contentType,
+                  quint64 offset, quint64 n) {
+  if (contentType.startsWith(QLatin1String("multipart/"), Qt::CaseInsensitive))
+    return false;
+  static const QRegularExpression re(
+      QStringLiteral("^bytes (\\d+)-(\\d+)/(\\d+|\\*)$"));
+  const auto m = re.match(QString::fromLatin1(cr).trimmed());
+  if (!m.hasMatch() || n == 0)
+    return false;
+  bool a = false, b = false;
+  const quint64 first = m.captured(1).toULongLong(&a);
+  const quint64 last = m.captured(2).toULongLong(&b);
+  return a && b && first == offset && last == offset + n - 1;
+}
+
 RangeResult okResult(const QByteArray &d) {
   RangeResult r;
   r.ok = true;
@@ -50,9 +68,13 @@ HttpRangeReader::HttpRangeReader(QNetworkAccessManager *nam, TileCache *cache,
 
 QString HttpRangeReader::keyFor(quint64 offset, quint64 length,
                                 bool head) const {
-  return m_url.toString() +
-         (head ? QStringLiteral("#head")
-               : QStringLiteral("#%1+%2").arg(offset).arg(length));
+  // The head says which version of the file this is; everything else is keyed
+  // by that version, so ranges of two versions can never be confused.
+  return m_url.toString() + (head ? QStringLiteral("#head")
+                                  : QStringLiteral("@%1#%2+%3")
+                                        .arg(QString::fromLatin1(m_archiveEtag))
+                                        .arg(offset)
+                                        .arg(length));
 }
 
 void HttpRangeReader::readHead(RangeDone done) {
@@ -76,16 +98,28 @@ void HttpRangeReader::fetch(quint64 offset, quint64 length, bool head,
   if (m_cache) {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     if (const auto hit = m_cache->get(key, now)) {
-      // The head defines which archive this is; fresh or not, its ETag counts.
-      if (hit->fresh) {
-        if (head && m_archiveEtag.isEmpty())
+      // A range must be exactly as long as asked for (the head may be shorter
+      // when the archive is); and without an ETag to key it by, it must be
+      // newer than the head in use.
+      const bool lengthOk = head ? quint64(hit->data.size()) <= length
+                                 : quint64(hit->data.size()) == length;
+      const bool versionOk = head || !m_archiveEtag.isEmpty() ||
+                             hit->meta.storedMs >= m_headStoredMs;
+      if (!lengthOk || !versionOk) {
+        m_cache->remove(key);
+      } else if (hit->fresh) {
+        if (head) {
           m_archiveEtag = hit->meta.etag;
+          m_headStoredMs = hit->meta.storedMs;
+          m_haveHead = true;
+        }
         QTimer::singleShot(0, this,
                            [done, d = hit->data] { done(okResult(d)); });
         return;
+      } else {
+        etag = hit->meta.etag;
+        stale = hit->data;
       }
-      etag = hit->meta.etag;
-      stale = hit->data;
     }
   }
   network(key, offset, length, head, etag, stale, std::move(done));
@@ -100,6 +134,14 @@ void HttpRangeReader::network(const QString &key, quint64 offset,
                                 QByteArray::number(offset + length - 1));
   if (!etag.isEmpty())
     req.setRawHeader("If-None-Match", etag);
+  // The version being read: if the file changed, the server answers 200
+  // (refused below) instead of bytes of another version. Only a strong ETag
+  // may be used there.
+  if (!head && !m_archiveEtag.isEmpty() && !m_archiveEtag.startsWith("W/"))
+    req.setRawHeader("If-Range", m_archiveEtag);
+  req.setRawHeader("Accept-Encoding", "identity"); // ranges are of the file
+  req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                   QNetworkRequest::SameOriginRedirectPolicy);
   req.setAttribute(QNetworkRequest::CacheLoadControlAttribute,
                    QNetworkRequest::AlwaysNetwork); // our cache decides
   req.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
@@ -133,15 +175,21 @@ void HttpRangeReader::network(const QString &key, quint64 offset,
     if (st == 304 && !stale.isEmpty()) {
       if (self->m_cache)
         self->m_cache->refresh(key, now, expires);
-      if (head && self->m_archiveEtag.isEmpty())
+      if (head) {
         self->m_archiveEtag = etag;
+        self->m_headStoredMs = now;
+        self->m_haveHead = true;
+      }
       done(okResult(stale));
       return;
     }
     if (st == 200) {
+      // With If-Range on, a 200 is also how a server says the file changed.
+      if (!head && self->m_haveHead && !self->m_archiveEtag.isEmpty())
+        self->m_changed = true;
       done(failResult(
-          tr("the server ignores Range requests; refusing to download the "
-             "whole archive")));
+          tr("the server ignores Range requests, or the archive changed; "
+             "refusing to download the whole file")));
       return;
     }
     if (rep->error() != QNetworkReply::NoError || st != 206) {
@@ -161,22 +209,29 @@ void HttpRangeReader::network(const QString &key, quint64 offset,
       done(failResult(tr("the server answered with the wrong byte range")));
       return;
     }
-    if (!newEtag.isEmpty()) {
-      if (self->m_archiveEtag.isEmpty() && head)
-        self->m_archiveEtag = newEtag;
-      else if (!self->m_archiveEtag.isEmpty() &&
-               newEtag != self->m_archiveEtag) {
-        self->m_changed = true;
-        done(failResult(tr("the map archive changed on the server")));
-        return;
-      }
+    // The answer must be the bytes that were asked for, not just as many.
+    if (!rangeMatches(
+            rep->rawHeader("Content-Range"),
+            rep->header(QNetworkRequest::ContentTypeHeader).toString(), offset,
+            quint64(body.size()))) {
+      done(failResult(tr("the server answered with another byte range")));
+      return;
+    }
+    if (head) {
+      self->m_archiveEtag = newEtag; // empty if the server sends none
+      self->m_headStoredMs = now;
+      self->m_haveHead = true;
+    } else if (self->m_haveHead && newEtag != self->m_archiveEtag) {
+      self->m_changed = true;
+      done(failResult(tr("the map archive changed on the server")));
+      return;
     }
     if (self->m_cache && !cc.noStore) {
       TileCache::Meta m;
       m.storedMs = now;
       m.expiresMs = expires;
       m.etag = newEtag;
-      self->m_cache->put(key, body, m);
+      self->m_cache->put(self->keyFor(offset, length, head), body, m);
     }
     done(okResult(body));
   });
