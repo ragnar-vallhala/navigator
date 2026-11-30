@@ -514,22 +514,37 @@ void MapWidget::drawOverlay(QPainter &p) {
     p.drawText(r, Qt::AlignCenter, t);
   };
 
-  // Status, below the toolbar row.
-  QString st = m_haveVehicle ? QStringLiteral("%1  %2, %3")
-                                   .arg(m_status)
-                                   .arg(m_vLat, 0, 'f', 6)
-                                   .arg(m_vLon, 0, 'f', 6)
-                             : m_status;
-  label(st, QPoint(8, 40), !m_haveVehicle);
+  // Status and the tiles note, stacked below the toolbar row. The toolbar's
+  // bottom edge is 6 px margin + 26 px buttons = 32 px, so the first block
+  // starts at 38. Each block wraps to the pane width, so a narrow pane (about
+  // 300 px) neither runs under the buttons nor clips at the right edge.
+  int top = 38;
+  const auto block = [&](const QString &t, bool alarm) {
+    const int maxW = qMax(40, width() - 16);
+    const QRect text =
+        fm.boundingRect(QRect(0, 0, maxW - 12, 10000), Qt::TextWordWrap, t);
+    const QRect r(8, top, text.width() + 12, text.height() + 6);
+    p.fillRect(r, alarm ? QColor(160, 30, 30, 220) : QColor(0, 0, 0, 150));
+    p.setPen(Qt::white);
+    p.drawText(r.adjusted(6, 3, -6, -3),
+               Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, t);
+    top = r.bottom() + 5;
+  };
 
-  // Tiles state.
+  const QString st = m_haveVehicle ? QStringLiteral("%1  %2, %3")
+                                         .arg(m_status)
+                                         .arg(m_vLat, 0, 'f', 6)
+                                         .arg(m_vLon, 0, 'f', 6)
+                                   : m_status;
+  block(st, !m_haveVehicle);
+
   QString note;
   if (!m_online)
     note = tr("Online tiles off: grid only");
   else if (m_failures > 0 && m_tiles.isEmpty())
     note = tr("Tiles unavailable: %1").arg(m_lastError);
   if (!note.isEmpty())
-    label(note, QPoint(8, 66), false);
+    block(note, false);
 
   // Scale bar.
   const double mpp = webmerc::metersPerPixel(m_centerLat, m_zoom);
