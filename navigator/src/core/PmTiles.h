@@ -89,7 +89,7 @@ struct Entry {
 using Directory = QVector<Entry>;
 
 // A decompressed directory. Empty when it is cut short, has more entries than
-// bytes could hold, or its tile ids are not increasing.
+// bytes could hold, or its tile ids are not strictly increasing.
 std::optional<Directory> parseDirectory(const QByteArray &plain);
 
 // The bytes in the archive's internal/tile compression. None passes through,

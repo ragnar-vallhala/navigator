@@ -19,6 +19,7 @@
 // out, so a wrong reading of the format fails here and not on a map.
 
 #include <QtTest>
+#include <limits>
 
 #include "PmTiles.h"
 
@@ -251,6 +252,33 @@ private slots:
     QVERIFY(!parseDirectory(bad));
     QByteArray endless(20, char(0xFF)); // a varint that never ends
     QVERIFY(!parseDirectory(endless));
+  }
+
+  void tileIdsMustIncreaseStrictly() {
+    // A repeated id (delta 0 after the first entry) is refused.
+    Directory dup;
+    dup.push_back({4, 0, 10, 1});
+    dup.push_back({4, 10, 10, 1});
+    QVERIFY(!parseDirectory(encodeDirectory(dup)));
+    // Tile 0 is a real tile: delta 0 on the first entry is fine.
+    Directory zero;
+    zero.push_back({0, 0, 10, 1});
+    zero.push_back({1, 10, 10, 1});
+    QVERIFY(parseDirectory(encodeDirectory(zero)));
+  }
+
+  void anOffsetThatFollowsCannotWrap() {
+    // "follows the last" for the second entry would overflow 64 bits.
+    QByteArray b;
+    putVarint(b, 2);
+    putVarint(b, 1); // ids 1, 2
+    putVarint(b, 1);
+    putVarint(b, 1); // runs
+    putVarint(b, 100);
+    putVarint(b, 100);                                          // lengths
+    putVarint(b, std::numeric_limits<uint64_t>::max() - 5 + 1); // offset 0 + 1
+    putVarint(b, 0);                                            // follows
+    QVERIFY(!parseDirectory(b));
   }
 
   void lookupFindsTilesRunsAndLeaves() {

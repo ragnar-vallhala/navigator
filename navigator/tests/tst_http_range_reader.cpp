@@ -1,0 +1,253 @@
+/*
+ * Copyright (C) 2026 NAVRobotec Pvt Ltd
+ * Author: Ragnar Vallhala
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include <QtTest>
+
+#include "HttpRangeReader.h"
+#include "PmTiles.h"
+#include "TileCache.h"
+
+#include <QNetworkAccessManager>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+
+namespace {
+
+// A small HTTP/1.1 server that serves one blob with Range, ETag and
+// Cache-Control, and counts what it was asked.
+class Server : public QObject {
+public:
+  QByteArray body, etag = "\"v1\"", cacheControl = "max-age=3600";
+  bool honourRange = true;
+  int requests = 0, conditional = 0;
+  QByteArray lastRange;
+
+  Server() {
+    connect(&m_srv, &QTcpServer::newConnection, this, [this] {
+      while (QTcpSocket *s = m_srv.nextPendingConnection()) {
+        connect(s, &QTcpSocket::readyRead, this, [this, s] { onData(s); });
+        connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
+      }
+    });
+    m_srv.listen(QHostAddress::LocalHost, 0);
+  }
+  QUrl url() const {
+    return QUrl(QStringLiteral("http://127.0.0.1:%1/a.pmtiles")
+                    .arg(m_srv.serverPort()));
+  }
+
+private:
+  void onData(QTcpSocket *s) {
+    m_buf[s] += s->readAll();
+    if (!m_buf[s].contains("\r\n\r\n"))
+      return;
+    const QByteArray req = m_buf.take(s);
+    ++requests;
+    QByteArray range, inm;
+    for (const QByteArray &line : req.split('\n')) {
+      const QByteArray l = line.trimmed();
+      if (l.toLower().startsWith("range:"))
+        range = l.mid(6).trimmed();
+      if (l.toLower().startsWith("if-none-match:"))
+        inm = l.mid(14).trimmed();
+    }
+    lastRange = range;
+    QByteArray head, out;
+    if (!inm.isEmpty() && inm == etag) {
+      ++conditional;
+      head = "HTTP/1.1 304 Not Modified\r\nETag: " + etag +
+             "\r\nCache-Control: " + cacheControl + "\r\n";
+    } else if (honourRange && range.startsWith("bytes=")) {
+      const QList<QByteArray> p = range.mid(6).split('-');
+      const qint64 a = p[0].toLongLong();
+      const qint64 b = std::min<qint64>(p[1].toLongLong(), body.size() - 1);
+      out = body.mid(int(a), int(b - a + 1));
+      head = "HTTP/1.1 206 Partial Content\r\nETag: " + etag +
+             "\r\nCache-Control: " + cacheControl + "\r\n";
+    } else {
+      out = body;
+      head = "HTTP/1.1 200 OK\r\nETag: " + etag + "\r\n";
+    }
+    head += "Content-Length: " + QByteArray::number(out.size()) +
+            "\r\nConnection: close\r\n\r\n";
+    s->write(head + out);
+    s->disconnectFromHost();
+  }
+  QTcpServer m_srv;
+  QHash<QTcpSocket *, QByteArray> m_buf;
+};
+
+struct Got {
+  bool done = false;
+  RangeResult r;
+};
+RangeDone into(Got &g) {
+  return [&g](const RangeResult &r) {
+    g.r = r;
+    g.done = true;
+  };
+}
+QByteArray pattern(int n) {
+  QByteArray b(n, 0);
+  for (int i = 0; i < n; ++i)
+    b[i] = char('a' + i % 26);
+  return b;
+}
+
+} // namespace
+
+class TstHttpRangeReader : public QObject {
+  Q_OBJECT
+private slots:
+  void aRangeComesBackAndIsCached() {
+    Server srv;
+    srv.body = pattern(100000);
+    QTemporaryDir t;
+    TileCache cache(t.path(), 1 << 20);
+    QVERIFY(cache.open());
+    QNetworkAccessManager nam;
+    HttpRangeReader rd(&nam, &cache, srv.url(), "test");
+    Got g;
+    rd.read(10, 20, into(g));
+    QTRY_VERIFY(g.done);
+    QVERIFY(g.r.ok);
+    QCOMPARE(g.r.data, srv.body.mid(10, 20));
+    QCOMPARE(srv.lastRange, QByteArray("bytes=10-29"));
+    QCOMPARE(srv.requests, 1);
+    Got h; // fresh in the cache: no second request
+    rd.read(10, 20, into(h));
+    QTRY_VERIFY(h.done);
+    QCOMPARE(h.r.data, srv.body.mid(10, 20));
+    QCOMPARE(srv.requests, 1);
+  }
+
+  void theHeadIsTheFirstSixteenKib() {
+    Server srv;
+    srv.body = pattern(100000);
+    QNetworkAccessManager nam;
+    HttpRangeReader rd(&nam, nullptr, srv.url(), "test");
+    Got g;
+    rd.readHead(into(g));
+    QTRY_VERIFY(g.done);
+    QVERIFY(g.r.ok);
+    QCOMPARE(g.r.data.size(), pmtiles::kInitialFetch);
+  }
+
+  void aStaleEntryIsRevalidatedWithItsEtag() {
+    Server srv;
+    srv.body = pattern(5000);
+    srv.cacheControl = "max-age=0";
+    QTemporaryDir t;
+    TileCache cache(t.path(), 1 << 20);
+    QVERIFY(cache.open());
+    QNetworkAccessManager nam;
+    HttpRangeReader rd(&nam, &cache, srv.url(), "test");
+    Got g;
+    rd.read(0, 100, into(g));
+    QTRY_VERIFY(g.done);
+    QVERIFY(g.r.ok);
+    Got h;
+    rd.read(0, 100, into(h));
+    QTRY_VERIFY(h.done);
+    QVERIFY(h.r.ok);
+    QCOMPARE(h.r.data, srv.body.left(100));
+    QCOMPARE(srv.requests, 2);
+    QCOMPARE(srv.conditional, 1); // answered 304, no body re-sent
+  }
+
+  void noStoreIsNotKept() {
+    Server srv;
+    srv.body = pattern(5000);
+    srv.cacheControl = "no-store";
+    QTemporaryDir t;
+    TileCache cache(t.path(), 1 << 20);
+    QVERIFY(cache.open());
+    QNetworkAccessManager nam;
+    HttpRangeReader rd(&nam, &cache, srv.url(), "test");
+    Got g;
+    rd.read(0, 100, into(g));
+    QTRY_VERIFY(g.done);
+    QCOMPARE(cache.count(), 0);
+  }
+
+  void aServerThatIgnoresRangeIsCutOff() {
+    Server srv;
+    srv.body = pattern(2 * 1024 * 1024);
+    srv.honourRange = false;
+    QNetworkAccessManager nam;
+    HttpRangeReader rd(&nam, nullptr, srv.url(), "test");
+    Got g;
+    rd.read(0, 100, into(g));
+    QTRY_VERIFY_WITH_TIMEOUT(g.done, 10000);
+    QVERIFY(!g.r.ok);
+    QVERIFY(!g.r.error.isEmpty());
+  }
+
+  void aReplacedArchiveIsNoticed() {
+    Server srv;
+    srv.body = pattern(5000);
+    srv.cacheControl = "no-store"; // force the network every time
+    QNetworkAccessManager nam;
+    HttpRangeReader rd(&nam, nullptr, srv.url(), "test");
+    Got g;
+    rd.readHead(into(g));
+    QTRY_VERIFY(g.done);
+    QVERIFY(g.r.ok);
+    srv.etag = "\"v2\""; // the file was replaced
+    Got h;
+    rd.read(0, 100, into(h));
+    QTRY_VERIFY(h.done);
+    QVERIFY(!h.r.ok);
+    Got i; // and stays refused
+    rd.read(0, 100, into(i));
+    QTRY_VERIFY(i.done);
+    QVERIFY(!i.r.ok);
+  }
+
+  void anUnreachableServerFailsWithoutACache() {
+    QNetworkAccessManager nam;
+    HttpRangeReader rd(&nam, nullptr, QUrl("http://127.0.0.1:1/x.pmtiles"),
+                       "test");
+    Got g;
+    rd.read(0, 100, into(g));
+    QTRY_VERIFY_WITH_TIMEOUT(g.done, 10000);
+    QVERIFY(!g.r.ok);
+  }
+
+  void aStaleCopyServesWhenTheServerIsGone() {
+    QTemporaryDir t;
+    TileCache cache(t.path(), 1 << 20);
+    QVERIFY(cache.open());
+    TileCache::Meta m;
+    m.storedMs = 1;
+    m.expiresMs = 2; // long stale
+    m.etag = "\"v1\"";
+    cache.put("http://127.0.0.1:1/x.pmtiles#0+100", QByteArray(100, 'z'), m);
+    QNetworkAccessManager nam;
+    HttpRangeReader rd(&nam, &cache, QUrl("http://127.0.0.1:1/x.pmtiles"),
+                       "test");
+    Got g;
+    rd.read(0, 100, into(g));
+    QTRY_VERIFY_WITH_TIMEOUT(g.done, 10000);
+    QVERIFY(g.r.ok);
+    QCOMPARE(g.r.data, QByteArray(100, 'z'));
+  }
+};
+
+QTEST_MAIN(TstHttpRangeReader)
+#include "tst_http_range_reader.moc"
