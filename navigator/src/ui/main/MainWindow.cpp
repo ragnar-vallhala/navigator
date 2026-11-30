@@ -163,6 +163,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
                                                   now == SourceState::Fc);
             }
             refreshConnectionPill();
+            // The in-app sim has no transport and so no connection edge: the
+            // preflight settings are applicable there from the source state.
+            if (m_preflightWidget)
+              m_preflightWidget->setConnected(
+                  now == SourceState::Sim ||
+                  (now == SourceState::Fc && (m_serialOpen || m_udpOpen)));
             updateExportEnabled();
             refreshXferAvailability();
           });
@@ -1603,7 +1609,8 @@ void MainWindow::setConnected(bool on) {
   if (m_gyroNotchWidget)
     m_gyroNotchWidget->setConnected(on);
   if (m_preflightWidget)
-    m_preflightWidget->setConnected(on);
+    // The in-app sim has no transport, so a transport edge says nothing about it.
+    m_preflightWidget->setConnected(on || m_source.state() == SourceState::Sim);
 
   if (m_toolbar)
     m_toolbar->setConnected(on, m_currentPort);
