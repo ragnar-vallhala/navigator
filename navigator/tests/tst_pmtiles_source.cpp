@@ -94,13 +94,28 @@ Archive build(const Directory &root, const Directory &leaf,
 // Serves ranges of a byte array, one event-loop turn late, counting reads.
 class MemReader : public RangeReader {
 public:
-  MemReader(QByteArray bytes, int *reads, bool failAll = false)
-      : m_bytes(std::move(bytes)), m_reads(reads), m_fail(failAll) {}
+  MemReader(QByteArray bytes, int *reads, bool failAll = false,
+            int *resets = nullptr, bool changeOnce = false)
+      : m_bytes(std::move(bytes)), m_reads(reads), m_fail(failAll),
+        m_resets(resets), m_changeOnce(changeOnce) {}
+  void reset() override {
+    if (m_resets)
+      ++*m_resets;
+  }
   void readHead(RangeDone done) override {
     answer(0, quint64(std::min<qsizetype>(m_bytes.size(), kInitialFetch)),
            std::move(done));
   }
   void read(quint64 off, quint64 len, RangeDone done) override {
+    if (m_changeOnce) { // the first range after the head: the file changed
+      m_changeOnce = false;
+      ++*m_reads;
+      RangeResult r;
+      r.error = QStringLiteral("changed");
+      r.changed = true;
+      QTimer::singleShot(0, this, [done = std::move(done), r] { done(r); });
+      return;
+    }
     answer(off, len, std::move(done));
   }
 
@@ -119,6 +134,8 @@ private:
   QByteArray m_bytes;
   int *m_reads;
   bool m_fail;
+  int *m_resets;
+  bool m_changeOnce;
 };
 
 struct XY {
@@ -242,6 +259,28 @@ private slots:
     s.requestTile(1, 0, 0);
     QTRY_COMPARE(bad.count(), 1);
     QVERIFY(!s.error().isEmpty());
+  }
+
+  void aChangedArchiveIsOpenedAgainAndServesTiles() {
+    Fixture f;
+    int reads = 0, resets = 0;
+    PmTilesSource s(
+        std::make_unique<MemReader>(f.arc.bytes, &reads, false, &resets, true));
+    QSignalSpy opened(&s, &PmTilesSource::opened);
+    QSignalSpy fail(&s, &PmTilesSource::tileFailed);
+    QSignalSpy ready(&s, &PmTilesSource::tileReady);
+    s.open();
+    QTRY_COMPARE(opened.count(), 1);
+    const XY b = z1(3); // needs a leaf: the first range read says "changed"
+    s.requestTile(1, b.x, b.y);
+    QTRY_COMPARE(fail.count(), 1);
+    QCOMPARE(resets, 1);
+    QVERIFY(!s.isOpen());
+    // The next request opens it again from the server's current version.
+    s.requestTile(1, b.x, b.y);
+    QTRY_COMPARE(ready.count(), 1);
+    QCOMPARE(opened.count(), 2);
+    QVERIFY(s.isOpen());
   }
 
   void aLeafOutsideTheLeafSectionFails() {

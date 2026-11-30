@@ -53,9 +53,10 @@ RangeResult okResult(const QByteArray &d) {
   r.data = d;
   return r;
 }
-RangeResult failResult(const QString &why) {
+RangeResult failResult(const QString &why, bool changed = false) {
   RangeResult r;
   r.error = why;
+  r.changed = changed;
   return r;
 }
 } // namespace
@@ -77,6 +78,19 @@ QString HttpRangeReader::keyFor(quint64 offset, quint64 length,
                                         .arg(length));
 }
 
+void HttpRangeReader::markChanged() {
+  m_changed = true;
+  if (m_cache)
+    m_cache->remove(keyFor(0, 0, true));
+}
+
+void HttpRangeReader::reset() {
+  m_changed = false;
+  m_archiveEtag.clear();
+  m_haveHead = false;
+  m_headStoredMs = 0;
+}
+
 void HttpRangeReader::readHead(RangeDone done) {
   fetch(0, quint64(pmtiles::kInitialFetch), true, std::move(done));
 }
@@ -89,7 +103,8 @@ void HttpRangeReader::fetch(quint64 offset, quint64 length, bool head,
                             RangeDone done) {
   if (m_changed) {
     QTimer::singleShot(0, this, [done = std::move(done)] {
-      done(failResult(QObject::tr("the map archive changed on the server")));
+      done(failResult(QObject::tr("the map archive changed on the server"),
+                      true));
     });
     return;
   }
@@ -185,11 +200,14 @@ void HttpRangeReader::network(const QString &key, quint64 offset,
     }
     if (st == 200) {
       // With If-Range on, a 200 is also how a server says the file changed.
-      if (!head && self->m_haveHead && !self->m_archiveEtag.isEmpty())
-        self->m_changed = true;
+      const bool changed =
+          !head && self->m_haveHead && !self->m_archiveEtag.isEmpty();
+      if (changed)
+        self->markChanged();
       done(failResult(
           tr("the server ignores Range requests, or the archive changed; "
-             "refusing to download the whole file")));
+             "refusing to download the whole file"),
+          changed));
       return;
     }
     if (rep->error() != QNetworkReply::NoError || st != 206) {
@@ -222,8 +240,8 @@ void HttpRangeReader::network(const QString &key, quint64 offset,
       self->m_headStoredMs = now;
       self->m_haveHead = true;
     } else if (self->m_haveHead && newEtag != self->m_archiveEtag) {
-      self->m_changed = true;
-      done(failResult(tr("the map archive changed on the server")));
+      self->markChanged();
+      done(failResult(tr("the map archive changed on the server"), true));
       return;
     }
     if (self->m_cache && !cc.noStore) {

@@ -17,6 +17,8 @@
 
 #include "PmTilesSource.h"
 
+#include <QDateTime>
+
 #include <limits>
 #include <utility>
 
@@ -37,6 +39,7 @@ PmTilesSource::~PmTilesSource() = default;
 
 void PmTilesSource::fail(const QString &why) {
   m_state = State::Failed;
+  m_failedAtMs = QDateTime::currentMSecsSinceEpoch();
   m_error = why;
   const QVector<Pending> held = std::move(m_held);
   m_held.clear();
@@ -50,10 +53,35 @@ void PmTilesSource::open() {
     return;
   m_state = State::Opening;
   m_error.clear();
-  m_reader->readHead([this](const RangeResult &r) { onHead(r); });
+  const quint64 gen = m_gen;
+  m_reader->readHead([this, gen](const RangeResult &r) {
+    if (gen == m_gen)
+      onHead(r);
+  });
+}
+
+bool PmTilesSource::reopenIfChanged(const RangeResult &r) {
+  if (r.ok || !r.changed)
+    return false;
+  ++m_gen; // answers to reads made before this are not for the new archive
+  m_reader->reset();
+  m_state = State::Idle;
+  m_root.clear();
+  m_header = pmtiles::Header();
+  m_dirs.clear();
+  m_dirOrder.clear();
+  m_dirBytes = 0;
+  const auto waiting = std::move(m_leafWaiters);
+  m_leafWaiters.clear();
+  for (auto it = waiting.cbegin(); it != waiting.cend(); ++it)
+    for (const Waiter &w : it.value())
+      tileError(w.p, r.error);
+  return true;
 }
 
 void PmTilesSource::onHead(const RangeResult &r) {
+  if (r.changed)
+    m_reader->reset(); // so the next try starts from the server's version
   if (!r.ok)
     return fail(r.error.isEmpty() ? tr("could not read the archive") : r.error);
   const auto h = pmtiles::parseHeader(r.data);
@@ -73,12 +101,19 @@ void PmTilesSource::onHead(const RangeResult &r) {
     onRoot(r.data.mid(int(h->rootOffset), int(h->rootLength)));
     return;
   }
-  m_reader->read(h->rootOffset, h->rootLength, [this](const RangeResult &rr) {
-    if (!rr.ok)
-      return fail(rr.error.isEmpty() ? tr("could not read the root directory")
+  const quint64 gen = m_gen;
+  m_reader->read(h->rootOffset, h->rootLength,
+                 [this, gen](const RangeResult &rr) {
+                   if (gen != m_gen)
+                     return;
+                   if (rr.changed)
+                     m_reader->reset();
+                   if (!rr.ok)
+                     return fail(rr.error.isEmpty()
+                                     ? tr("could not read the root directory")
                                      : rr.error);
-    onRoot(rr.data);
-  });
+                   onRoot(rr.data);
+                 });
 }
 
 void PmTilesSource::onRoot(const QByteArray &bytes) {
@@ -100,6 +135,11 @@ void PmTilesSource::requestTile(int z, int x, int y) {
   p.z = z;
   p.x = x;
   p.y = y;
+  // A failed open is tried again after a while, so a server that was down
+  // (or an archive being replaced) does not break the layer until restart.
+  if (m_state == State::Failed &&
+      QDateTime::currentMSecsSinceEpoch() - m_failedAtMs >= kReopenAfterMs)
+    m_state = State::Idle;
   if (m_state == State::Failed) {
     tileError(p, m_error);
     return;
@@ -213,9 +253,18 @@ void PmTilesSource::loadLeaf(const Pending &p, quint64 offset, quint32 length,
   waiters.push_back({p, depth});
   if (waiters.size() > 1)
     return; // a read of this leaf is already on its way
+  const quint64 gen = m_gen;
   m_reader->read(
-      m_header.leafOffset + offset, length, [this, key](const RangeResult &r) {
+      m_header.leafOffset + offset, length,
+      [this, key, gen](const RangeResult &r) {
+        if (gen != m_gen)
+          return; // reopened since: the waiters were already answered
         const QVector<Waiter> ws = m_leafWaiters.take(key);
+        if (reopenIfChanged(r)) {
+          for (const Waiter &w : ws)
+            tileError(w.p, r.error);
+          return;
+        }
         std::optional<pmtiles::Directory> dir;
         QString why;
         if (!r.ok) {
@@ -240,8 +289,13 @@ void PmTilesSource::loadLeaf(const Pending &p, quint64 offset, quint32 length,
 }
 
 void PmTilesSource::fetchTile(const Pending &p, const pmtiles::Lookup &lk) {
+  const quint64 gen = m_gen;
   m_reader->read(m_header.dataOffset + lk.offset, lk.length,
-                 [this, p](const RangeResult &r) {
+                 [this, p, gen](const RangeResult &r) {
+                   if (gen != m_gen)
+                     return tileError(p, tr("the map archive was reopened"));
+                   if (reopenIfChanged(r))
+                     return tileError(p, r.error);
                    if (!r.ok)
                      return tileError(p, r.error.isEmpty()
                                              ? tr("could not read a tile")

@@ -294,6 +294,50 @@ private slots:
     QCOMPARE(g2.r.data, QByteArray(20, 'Z')); // not the v1 bytes still cached
   }
 
+  void aChangedArchiveForgetsItsHeadAndRecovers() {
+    Server srv;
+    srv.body = pattern(5000);
+    srv.cacheControl = "max-age=3600"; // the head stays fresh in the cache
+    QTemporaryDir t;
+    TileCache cache(t.path(), 1 << 20);
+    QVERIFY(cache.open());
+    QNetworkAccessManager nam;
+    HttpRangeReader rd(&nam, &cache, srv.url(), "test");
+    Got h, g;
+    rd.readHead(into(h));
+    QTRY_VERIFY(h.done);
+    rd.read(100, 20, into(g));
+    QTRY_VERIFY(g.done);
+    QCOMPARE(g.r.data, srv.body.mid(100, 20));
+    // The file is replaced. A range not yet cached finds out.
+    srv.body = QByteArray(5000, 'Z');
+    srv.etag = "\"v2\"";
+    Got c;
+    rd.read(300, 20, into(c));
+    QTRY_VERIFY(c.done);
+    QVERIFY(!c.r.ok);
+    QVERIFY(c.r.changed);
+    // The old head is gone from the cache: it would come back fresh forever.
+    QVERIFY(!cache.get(srv.url().toString() + "#head", 0).has_value());
+    // After reset the reader serves the new file.
+    rd.reset();
+    Got h2, g2;
+    rd.readHead(into(h2));
+    QTRY_VERIFY(h2.done);
+    QVERIFY(h2.r.ok);
+    QCOMPARE(h2.r.data.left(10), QByteArray(10, 'Z'));
+    rd.read(300, 20, into(g2));
+    QTRY_VERIFY(g2.done);
+    QVERIFY(g2.r.ok);
+    QCOMPARE(g2.r.data, QByteArray(20, 'Z'));
+    // And a new reader on the same cache (a restart) starts from v2 too.
+    HttpRangeReader rd2(&nam, &cache, srv.url(), "test");
+    Got h3;
+    rd2.readHead(into(h3));
+    QTRY_VERIFY(h3.done);
+    QCOMPARE(h3.r.data.left(10), QByteArray(10, 'Z'));
+  }
+
   void aReplacedArchiveIsNoticed() {
     Server srv;
     srv.body = pattern(5000);

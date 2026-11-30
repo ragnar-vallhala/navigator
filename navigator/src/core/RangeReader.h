@@ -31,6 +31,9 @@ struct RangeResult {
   bool ok = false;
   QByteArray data;
   QString error; // when !ok: why, for the operator
+  // when !ok: the archive was replaced on the server since it was opened.
+  // Everything read so far is stale; the owner must reset() and re-open.
+  bool changed = false;
 };
 using RangeDone = std::function<void(const RangeResult &)>;
 
@@ -42,4 +45,7 @@ public:
   virtual void readHead(RangeDone done) = 0;
   // Exactly `length` bytes from `offset`; a short answer is a failure.
   virtual void read(quint64 offset, quint64 length, RangeDone done) = 0;
+  // Forget which version of the archive was open (after `changed`), so the
+  // next readHead() starts from the server's current one.
+  virtual void reset() {}
 };

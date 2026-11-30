@@ -51,6 +51,7 @@ public:
   static constexpr qint64 kMaxCachedDirBytes = 16LL * 1024 * 1024;
   static constexpr quint32 kMaxTileBytes = 8u * 1024 * 1024;
   static constexpr int kMaxQueued = 4096; // tile requests held while opening
+  static constexpr qint64 kReopenAfterMs = 10000; // retry a failed open after
 
   explicit PmTilesSource(std::unique_ptr<RangeReader> reader,
                          QObject *parent = nullptr);
@@ -88,7 +89,10 @@ private:
   void loadLeaf(const Pending &p, quint64 offset, quint32 length, int depth);
   void fetchTile(const Pending &p, const pmtiles::Lookup &lk);
   void tileError(const Pending &p, const QString &why);
-  void tileGone(const Pending &p);             // not in the archive
+  void tileGone(const Pending &p); // not in the archive
+  // A read said the archive was replaced: forget everything read from the old
+  // one and open again on the next request. True if it did.
+  bool reopenIfChanged(const RangeResult &r);
   using LeafKey = std::pair<quint64, quint32>; // offset, length
   const pmtiles::Directory *cachedDir(const LeafKey &key);
   void cacheDir(const LeafKey &key, pmtiles::Directory d);
@@ -99,6 +103,8 @@ private:
   pmtiles::Header m_header;
   pmtiles::Directory m_root;
   QVector<Pending> m_held;
+  quint64 m_gen = 0;       // bumped when the archive is reopened
+  qint64 m_failedAtMs = 0; // when it last failed to open
 
   struct Waiter {
     Pending p;

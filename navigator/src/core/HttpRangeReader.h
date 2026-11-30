@@ -53,12 +53,16 @@ public:
 
   void readHead(RangeDone done) override;
   void read(quint64 offset, quint64 length, RangeDone done) override;
+  void reset() override;
 
 private:
   void fetch(quint64 offset, quint64 length, bool head, RangeDone done);
   void network(const QString &key, quint64 offset, quint64 length, bool head,
                const QByteArray &etag, const QByteArray &stale, RangeDone done);
   QString keyFor(quint64 offset, quint64 length, bool head) const;
+  // The archive was replaced: drop the cached head (it would come back, fresh,
+  // on every open and after a restart) and refuse reads until reset().
+  void markChanged();
 
   QNetworkAccessManager *m_nam;
   TileCache *m_cache;
