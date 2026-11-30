@@ -189,8 +189,8 @@ std::optional<TileCache::Entry> TileCache::get(const QString &key,
                                                qint64 nowMs) {
   const QString h = hashOf(key);
   const auto it = m_index.find(h);
-  if (it == m_index.end())
-    return std::nullopt;
+  if (it == m_index.end() || it->order <= m_clearBelow)
+    return std::nullopt; // not held, or cleared and its file not yet deleted
   QFile f(pathFor(h));
   Entry e;
   if (!f.open(QIODevice::ReadOnly) ||
@@ -257,9 +257,23 @@ void TileCache::refresh(const QString &key, qint64 nowMs, qint64 newExpiresMs) {
 void TileCache::remove(const QString &key) { drop(hashOf(key)); }
 
 void TileCache::clear() {
-  const QStringList all = m_index.keys();
-  for (const QString &h : all)
-    drop(h);
+  beginClear();
+  clearStep(int(std::min<qsizetype>(m_index.size(), 1 << 30)));
+}
+
+void TileCache::beginClear() { m_clearBelow = m_clock; }
+
+bool TileCache::clearing() const {
+  return !m_lru.empty() && m_lru.begin()->first <= m_clearBelow;
+}
+
+bool TileCache::clearStep(int maxFiles) {
+  while (maxFiles-- > 0 && clearing()) {
+    // A copy: drop() erases the map node the name lives in.
+    const QString oldest = m_lru.begin()->second;
+    drop(oldest);
+  }
+  return clearing();
 }
 
 void TileCache::setCap(qint64 capBytes) {

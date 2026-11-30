@@ -436,6 +436,22 @@ private slots:
     QCOMPARE(g2.r.data, srv.body.mid(100, 20));
   }
 
+  void aReaderDestroyedWhileItsCacheReadIsQueuedIsNotAnswered() {
+    Server srv;
+    srv.body = pattern(5000);
+    QTemporaryDir t;
+    AsyncTileCache cache(t.path(), 1 << 20);
+    QNetworkAccessManager nam;
+    Got g;
+    {
+      HttpRangeReader rd(&nam, &cache, srv.url(), "test");
+      rd.read(100, 20, into(g));
+    } // gone before the cache answers
+    cache.flush();
+    QTest::qWait(100); // a queued answer would be delivered by now
+    QVERIFY(!g.done);
+  }
+
   void aStaleCopyServesWhenTheServerIsGone() {
     QTemporaryDir t;
     AsyncTileCache cache(t.path(), 1 << 20);

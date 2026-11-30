@@ -63,7 +63,15 @@ public:
   // Extend an entry's life after the server confirmed it (304 / same ETag).
   void refresh(const QString &key, qint64 nowMs, qint64 newExpiresMs);
   void remove(const QString &key);
+  // Empty the cache. clear() deletes everything at once; for a big cache use
+  // beginClear() and then clearStep() until it returns false. From beginClear
+  // on, what was held counts as gone (a get misses) though its files go in
+  // steps; what is stored afterwards is kept.
   void clear();
+  void beginClear();
+  // Delete up to `maxFiles` of what beginClear() marked. True while more is left.
+  bool clearStep(int maxFiles);
+  bool clearing() const;
 
   // Lower or raise the cap. Going over it is not fixed here: deleting very many
   // files in one go would freeze the GUI. The caller drains it with trim().
@@ -89,7 +97,8 @@ private:
   qint64 m_cap;
   qint64 m_size = 0;
   quint64 m_clock = 0;
-  QHash<QString, Slot> m_index;     // hash -> slot
+  quint64 m_clearBelow = 0;     // entries with an order up to this were cleared
+  QHash<QString, Slot> m_index; // hash -> slot
   std::map<quint64, QString> m_lru; // order -> hash, oldest first
 };
 

@@ -70,7 +70,7 @@ private slots:
     QVERIFY(!g.e.has_value());
   }
 
-  void theAnswerComesBackOnTheCallingThreadAndTheWorkIsElsewhere() {
+  void theAnswerComesBackOnTheCreatingThreadAndTheWorkIsElsewhere() {
     QTemporaryDir t;
     AsyncTileCache c(t.path(), 1 << 20);
     Got g;
@@ -110,8 +110,41 @@ private slots:
     QTRY_VERIFY(ga.done && gc.done);
     QVERIFY(!ga.e.has_value());
     QVERIFY(gc.e.has_value());
+    // The files of a and b go in the background, a step at a time.
+    QTRY_COMPARE(c.count(), 1);
+  }
+
+  void clearHidesWhatWasHeldAtOnceAndDeletesInSteps() {
+    QTemporaryDir t;
+    AsyncTileCache c(t.path(), 1 << 24);
+    for (int i = 0; i < 700; ++i)
+      c.put(QString("k%1").arg(i), QByteArray(200, 'x'), metaNow());
     c.flush();
-    QCOMPARE(c.count(), 1);
+    QCOMPARE(c.count(), 700);
+    c.clear();
+    // A read queued right after the clear misses, whether or not the files
+    // are gone yet, and a write after it is kept.
+    c.put("new", QByteArray(10, 'n'), metaNow());
+    Got old, fresh;
+    c.get(this, "k5", 2000, into(old));
+    c.get(this, "new", 2000, into(fresh));
+    QTRY_VERIFY(old.done && fresh.done);
+    QVERIFY(!old.e.has_value());
+    QVERIFY(fresh.e.has_value());
+    QTRY_COMPARE_WITH_TIMEOUT(c.count(), 1, 10000);
+  }
+
+  void aPendingClearIsFinishedWhenTheCacheEnds() {
+    QTemporaryDir t;
+    {
+      AsyncTileCache c(t.path(), 1 << 24);
+      for (int i = 0; i < 700; ++i)
+        c.put(QString("k%1").arg(i), QByteArray(200, 'x'), metaNow());
+      c.clear();
+    } // ended at once: the clear must not be left half done
+    TileCache again(t.path(), 1 << 24);
+    QVERIFY(again.open());
+    QCOMPARE(again.count(), 0);
   }
 
   void theScanHappensOnTheWorkerAndFindsWhatIsThere() {

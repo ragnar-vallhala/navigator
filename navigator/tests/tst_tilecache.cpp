@@ -247,6 +247,29 @@ private slots:
     QCOMPARE(d.count(), 0);
   }
 
+  void aSteppedClearHidesEverythingAtOnceAndKeepsLaterWrites() {
+    QTemporaryDir t;
+    TileCache c(t.path(), 1 << 20);
+    QVERIFY(c.open());
+    for (int i = 0; i < 50; ++i)
+      c.put(QStringLiteral("k%1").arg(i), "x", meta());
+    c.beginClear();
+    QVERIFY(c.clearing());
+    QCOMPARE(c.count(), 50);              // the files are still there ...
+    QVERIFY(!c.get("k7", 0).has_value()); // ... but a read misses
+    c.put("later", "y", meta());
+    int steps = 0;
+    while (c.clearStep(20))
+      ++steps;
+    QVERIFY(steps >= 2); // bounded: several calls
+    QVERIFY(!c.clearing());
+    QCOMPARE(c.count(), 1);
+    QVERIFY(c.get("later", 0).has_value());
+    TileCache d(t.path(), 1 << 20); // and on disk only the later write is left
+    QVERIFY(d.open());
+    QCOMPARE(d.count(), 1);
+  }
+
   void refreshExtendsTheLifeAndKeepsTheData() {
     QTemporaryDir t;
     TileCache c(t.path(), 1 << 20);
