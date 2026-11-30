@@ -140,6 +140,7 @@ set(GCS_SOURCES
     src/ui/widgets/GyroNotchWidget.cpp
     src/ui/widgets/MapWidget.cpp
     src/ui/widgets/PreflightWidget.cpp
+    src/ui/widgets/CollapsibleSection.cpp
     src/ui/widgets/PerfWidget.cpp
     src/ui/widgets/ShortcutsEditorDialog.cpp
     src/ui/widgets/CommandPalette.cpp
@@ -226,6 +227,7 @@ set(GCS_HEADERS
     src/ui/widgets/ControlLoopPlot.h
     src/ui/widgets/MapWidget.h
     src/ui/widgets/PreflightWidget.h
+    src/ui/widgets/CollapsibleSection.h
     src/core/Preflight.h
     src/ui/widgets/PerfWidget.h
     src/ui/widgets/ShortcutsEditorDialog.h
@@ -261,7 +263,6 @@ set(GCS_SITL_SOURCES
     src/ui/widgets/GeometryEditorWidget.cpp
     src/ui/widgets/WorldEditorWidget.cpp
     src/ui/widgets/ContourMinimapWidget.cpp
-    src/ui/widgets/CollapsibleSection.cpp
     src/ui/widgets/SimHudWidget.cpp
     src/vsim/SimWorker.cpp
     src/vsim/VehicleJson.cpp
@@ -319,7 +320,6 @@ set(GCS_SITL_HEADERS
     src/ui/widgets/GeometryEditorWidget.h
     src/ui/widgets/WorldEditorWidget.h
     src/ui/widgets/ContourMinimapWidget.h
-    src/ui/widgets/CollapsibleSection.h
     src/ui/widgets/SimHudWidget.h
     src/vsim/VsimTypes.h
     src/vsim/VehicleJson.h
