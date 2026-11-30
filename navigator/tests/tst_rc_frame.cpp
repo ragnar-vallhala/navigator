@@ -28,6 +28,25 @@
 class TstRcFrame : public QObject {
   Q_OBJECT
 private slots:
+  // RC off must send "arm switch down": the firmware leaves FAILSAFE only on
+  // frames with the switch low, and the neutral value must never arm.
+  void aLostDeviceOnlyMattersWhileRcIsOn() {
+    using rcframe::noSignalNow;
+    QVERIFY(noSignalNow(true, false, false, false)); // injected loss: always
+    QVERIFY(noSignalNow(true, true, false, false));
+    QVERIFY(noSignalNow(false, true, true, false));   // joystick gone, RC on
+    QVERIFY(noSignalNow(false, true, false, true));   // UART silent, RC on
+    QVERIFY(!noSignalNow(false, false, true, false)); // RC off: neutral frames
+    QVERIFY(!noSignalNow(false, false, false, true));
+    QVERIFY(!noSignalNow(false, true, false, false));
+  }
+
+  void neutralArmIsSwitchDown() {
+    QCOMPARE(rcframe::kNeutralArmUs, 1000);
+    QCOMPARE(rcframe::resolveArm(false, false, true, 1, rcframe::kNeutralArmUs),
+             1000);
+  }
+
   void normalFrameIsCsv();
   void linkLostSendsNoSignalOnly();
   void armOverrideSuppressedWhenLinkLost();
