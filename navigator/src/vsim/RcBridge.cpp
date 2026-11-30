@@ -594,7 +594,7 @@ void RcBridge::run() {
       pitch = en ? u_pitch : 1500;
       thr = en ? u_thr : 1000;
       yaw = en ? u_yaw : 1500;
-      arm = en ? u_arm : 1500;
+      arm = en ? u_arm : rcframe::kNeutralArmUs;
       emit axesUpdated({}, {}); // no per-axis breakdown for a CSV source
     } else {
       // Joystick: pump events, then map axes/buttons to channels.
@@ -685,7 +685,7 @@ void RcBridge::run() {
       pitch = en ? chan(1) : 1500;
       thr = en ? chan(2) : 1000; // idle when disabled
       yaw = en ? chan(3) : 1500;
-      arm = en ? chan(4) : 1500;
+      arm = en ? chan(4) : rcframe::kNeutralArmUs;
 
       QVector<int> au;
       au.reserve(6);
@@ -702,8 +702,8 @@ void RcBridge::run() {
     // NO_SIGNAL instead of channels (and never an arm value).
     const bool uartLost =
         want == Uart && (uart_nosig || uart_quiet_ms >= kUartStaleMs);
-    const bool noSignal =
-        linkLost_.load(std::memory_order_acquire) || src_lost || uartLost;
+    const bool noSignal = rcframe::noSignalNow(
+        linkLost_.load(std::memory_order_acquire), en, src_lost, uartLost);
     arm = rcframe::resolveArm(noSignal, en, want != kSrcNone,
                               armOverride_.load(std::memory_order_relaxed),
                               arm);
