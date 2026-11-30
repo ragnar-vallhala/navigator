@@ -75,6 +75,10 @@ struct FailsafeStatusData {
   uint8_t flags = 0;      // NAVLINK_FAILSAFE_FLAGS_* bitmask
   uint8_t armRefusal = 0; // NAVLINK_ARM_REFUSAL_* (0 = nothing refuses an arm)
   uint8_t cells = 0;      // pack cell count of the board, 0 = battery logic off
+  // NAVLINK_PREFLIGHT_CHECK_* bits of the preflight checks switched OFF in the
+  // vehicle (0 = every check runs; an older FC that has no such field also
+  // reads 0, which is why it is the inverse of PRE_CHK_EN).
+  uint16_t chkOff = 0;
 };
 
 // -----------------------------------------------------------

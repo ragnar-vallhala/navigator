@@ -17,6 +17,7 @@
 // Preflight rules: silence is Unknown never Pass, required vs optional checks,
 // the FC's arm refusal is the last word, thresholds at their edges.
 #include "Preflight.h"
+#include "PreflightSettings.h"
 
 #include <QtTest>
 
@@ -104,9 +105,114 @@ private slots:
 
   void movingCraftWarns() {
     VehicleState v = healthy();
-    v.pitchStd = 2.0f;
+    v.imu.gyr[0] = 2.0f; // deg/s: being carried
     QCOMPARE(statusOf(v, "still"), Status::Warn);
     QCOMPARE(verdict(evaluate(v, kNow)), Verdict::Caution);
+  }
+
+  // The size of the gyro rate (all three axes together) against the limit, like
+  // the vehicle's own check, not the attitude noise.
+  void stillIsTheGyroRateMagnitude() {
+    VehicleState v = healthy();
+    v.imu.gyr[0] = 0.3f;
+    v.imu.gyr[1] = 0.3f;
+    v.imu.gyr[2] = 0.3f; // magnitude 0.52 deg/s, over 0.5
+    QCOMPARE(statusOf(v, "still"), Status::Warn);
+    v.imu.gyr[2] = 0.2f; // 0.47
+    QCOMPARE(statusOf(v, "still"), Status::Pass);
+    v.pitchStd = 5.0f; // attitude noise no longer matters
+    QCOMPARE(statusOf(v, "still"), Status::Pass);
+    v.lastImuMs = 0; // no gyro: not a pass
+    QCOMPARE(statusOf(v, "still"), Status::Unknown);
+  }
+
+  void checksJudgeByTheLimitsTheyAreGiven() {
+    VehicleState v = healthy();
+    v.attitude.roll = 8.0f;
+    v.imu.acc[2] = float(kGravity + 1.5);
+    v.imu.gyr[0] = 1.0f;
+    const auto st = [&](const Limits &l, const char *id) {
+      for (const Check &c : evaluate(v, kNow, l))
+        if (c.id == QLatin1String(id))
+          return c.status;
+      return Status::Unknown;
+    };
+    QCOMPARE(st(Limits{}, "level"), Status::Warn);
+    QCOMPARE(st(Limits{}, "imu"), Status::Warn);
+    QCOMPARE(st(Limits{}, "still"), Status::Warn);
+    Limits loose;
+    loose.levelWarnDeg = 10;
+    loose.accWarnMs2 = 2.0;
+    loose.stillDps = 1.5;
+    QCOMPARE(st(loose, "level"), Status::Pass);
+    QCOMPARE(st(loose, "imu"), Status::Pass);
+    QCOMPARE(st(loose, "still"), Status::Pass);
+    Limits tight;
+    tight.levelFailDeg = 7;
+    tight.accFailMs2 = 1.2;
+    QCOMPARE(st(tight, "level"), Status::Fail);
+    QCOMPARE(st(tight, "imu"), Status::Fail);
+  }
+
+  void gpsLimitsComeFromTheLimits() {
+    VehicleState v = healthy();
+    v.lastGpsMs = kNow - 500;
+    v.gps.fixType = NAVLINK_GPS_FIX_TYPE_FIX_3D;
+    v.gps.navFlags = 1;
+    v.gps.sats = 7;
+    v.gps.hAccMm = 6000; // 6 m
+    const auto st = [&](const Limits &l) {
+      for (const Check &c : evaluate(v, kNow, l))
+        if (c.id == QLatin1String("gps"))
+          return c.status;
+      return Status::Unknown;
+    };
+    QCOMPARE(st(Limits{}), Status::Warn); // 6 m is over 5 m
+    Limits l;
+    l.gpsMaxHAccM = 8.0;
+    QCOMPARE(st(l), Status::Pass);
+    l.gpsMinSats = 8;
+    QCOMPARE(st(l), Status::Warn);
+  }
+
+  // A check the vehicle has switched off is a quiet info row that cannot hold an
+  // arm back. Only the switchable ones: a bit for a fixed check is not believed.
+  void switchedOffChecksAreInfoAndNeverRequired() {
+    VehicleState v = healthy();
+    v.attitude.roll = 20.0f; // level would fail
+    QCOMPARE(verdict(evaluate(v, kNow)), Verdict::NotReady);
+    const QVector<Check> c =
+        evaluate(v, kNow, Limits{}, NAVLINK_PREFLIGHT_CHECK_LEVEL);
+    for (const Check &k : c)
+      if (k.id == QLatin1String("level")) {
+        QCOMPARE(k.status, Status::Info);
+        QVERIFY(!k.required);
+        QVERIFY(k.detail.contains(QLatin1String("switched off")));
+      }
+    QCOMPARE(verdict(c), Verdict::Ready);
+  }
+
+  void fixedChecksCannotBeSwitchedOffByTheReport() {
+    VehicleState v = healthy();
+    v.lastImuMs = 0; // imu unknown
+    const uint16_t fixedBits =
+        NAVLINK_PREFLIGHT_CHECK_LINK | NAVLINK_PREFLIGHT_CHECK_STATE |
+        NAVLINK_PREFLIGHT_CHECK_IMU | NAVLINK_PREFLIGHT_CHECK_BATTERY |
+        NAVLINK_PREFLIGHT_CHECK_FCARM;
+    QCOMPARE(uint16_t(fixedBits), uint16_t(NAVLINK_PREFLIGHT_MASK_FIXED));
+    const QVector<Check> c = evaluate(v, kNow, Limits{}, fixedBits);
+    for (const Check &k : c)
+      if (k.id == QLatin1String("imu"))
+        QCOMPARE(k.status, Status::Unknown); // still judged
+    QCOMPARE(verdict(c), Verdict::NotReady);
+    QCOMPARE(disabledCount(fixedBits), 0);
+  }
+
+  void disabledCountCountsSwitchableBitsOnly() {
+    QCOMPARE(disabledCount(0), 0);
+    QCOMPARE(disabledCount(NAVLINK_PREFLIGHT_CHECK_GPS), 1);
+    QCOMPARE(disabledCount(kSwitchable), 5);
+    QCOMPARE(disabledCount(0xFFFF), 5); // unknown and fixed bits do not count
   }
 
   void baroWindow() {
@@ -224,6 +330,88 @@ private slots:
     QCOMPARE(statusOf(v, "state"), Status::Fail);
     v.vehicleState.clear();
     QCOMPARE(statusOf(v, "state"), Status::Unknown);
+  }
+
+  void limitsComeFromReportedValuesAndKeepDefaultsForTheRest() {
+    const QHash<QString, double> got = {
+        {pid::kLevelWarn, 3.0}, {pid::kStillDps, 1.2}, {pid::kGpsSats, 9}};
+    const ValueFn get = [&](const QString &id) -> std::optional<double> {
+      return got.contains(id) ? std::optional<double>(got.value(id))
+                              : std::nullopt;
+    };
+    const Limits l = limitsFrom(get);
+    QCOMPARE(l.levelWarnDeg, 3.0);
+    QCOMPARE(l.stillDps, 1.2);
+    QCOMPARE(l.gpsMinSats, 9);
+    QCOMPARE(l.levelFailDeg, kLevelFailDeg); // not reported: the default
+    QCOMPARE(l.accFailMs2, kAccelFailMs2);
+    QCOMPARE(
+        limitsFrom([](const QString &) { return std::nullopt; }).accWarnMs2,
+        kAccelWarnMs2);
+  }
+
+  void enabledMaskIsLimitedToTheSwitchableChecks() {
+    const auto of = [](double v) {
+      return enabledFrom([v](const QString &id) -> std::optional<double> {
+        return id == pid::kChkEn ? std::optional<double>(v) : std::nullopt;
+      });
+    };
+    QCOMPARE(of(1023), kSwitchable);
+    QCOMPARE(of(1023 & ~NAVLINK_PREFLIGHT_CHECK_GPS),
+             uint16_t(kSwitchable & ~NAVLINK_PREFLIGHT_CHECK_GPS));
+    QCOMPARE(of(NAVLINK_PREFLIGHT_MASK_FIXED),
+             uint16_t(0)); // all switchable off
+    QCOMPARE(enabledFrom([](const QString &) { return std::nullopt; }),
+             kSwitchable); // not reported: every check on
+  }
+
+  void theMaskWrittenAlwaysCarriesTheFixedBits() {
+    QCOMPARE(maskFor(0), uint32_t(NAVLINK_PREFLIGHT_MASK_FIXED));
+    QCOMPARE(maskFor(kSwitchable), uint32_t(0x3FF));
+    QCOMPARE(maskFor(0xFFFF), uint32_t(0x3FF)); // nothing outside the 10 bits
+    QCOMPARE(
+        maskFor(NAVLINK_PREFLIGHT_CHECK_BARO),
+        uint32_t(NAVLINK_PREFLIGHT_MASK_FIXED | NAVLINK_PREFLIGHT_CHECK_BARO));
+    for (uint32_t on = 0; on <= 0x3FF; ++on)
+      QCOMPARE(maskFor(uint16_t(on)) & NAVLINK_PREFLIGHT_MASK_FIXED,
+               uint32_t(NAVLINK_PREFLIGHT_MASK_FIXED));
+  }
+
+  void warnAboveFailIsRefusedBeforeSending() {
+    Limits l;
+    QVERIFY(validate(l).isEmpty());
+    l.levelWarnDeg = l.levelFailDeg; // equal is fine
+    QVERIFY(validate(l).isEmpty());
+    l.levelWarnDeg = l.levelFailDeg + 0.1;
+    QVERIFY(validate(l).contains(QLatin1String("level")));
+    l = Limits{};
+    l.accWarnMs2 = l.accFailMs2 + 0.1;
+    QVERIFY(validate(l).contains(QLatin1String("accelerometer")));
+  }
+
+  void everyValueTheVehicleHoldsIsWrittenInOneList() {
+    Limits l;
+    l.gpsMinSats = 8;
+    const auto v = toValues(l, NAVLINK_PREFLIGHT_CHECK_GPS);
+    QStringList ids;
+    for (const auto &p : v)
+      ids << p.first;
+    QCOMPARE(ids, (QStringList{"PRE_CHK_EN", "PRE_LEVEL_WARN", "PRE_LEVEL_FAIL",
+                               "PRE_ACC_WARN", "PRE_ACC_FAIL", "PRE_STILL_DPS",
+                               "PRE_GPS_SATS", "PRE_GPS_HACC_M"}));
+    QCOMPARE(v[0].second, double(NAVLINK_PREFLIGHT_MASK_FIXED |
+                                 NAVLINK_PREFLIGHT_CHECK_GPS));
+    QCOMPARE(v[6].second, 8.0);
+  }
+
+  void bannerSaysHowManyChecksAreOff() {
+    QVERIFY(disabledBanner(0).isEmpty());
+    QCOMPARE(disabledBanner(NAVLINK_PREFLIGHT_CHECK_RC),
+             QStringLiteral("1 preflight check disabled"));
+    QCOMPARE(disabledBanner(NAVLINK_PREFLIGHT_CHECK_RC |
+                            NAVLINK_PREFLIGHT_CHECK_GPS),
+             QStringLiteral("2 preflight checks disabled"));
+    QVERIFY(disabledBanner(NAVLINK_PREFLIGHT_MASK_FIXED).isEmpty());
   }
 
   void verdictTextsAreDistinct() {

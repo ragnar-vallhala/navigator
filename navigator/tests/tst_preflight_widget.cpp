@@ -1,0 +1,303 @@
+/*
+ * Copyright (C) 2026 NAVRobotec Pvt Ltd
+ * Author: Ragnar Vallhala
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+#include <QtTest>
+#include "PreflightWidget.h"
+
+#include "FakeParamFc.h"
+#include "NavlinkRouter.h"
+#include "ParamService.h"
+#include "PreflightSettings.h"
+
+#include <QCheckBox>
+#include <QDoubleSpinBox>
+#include <QPushButton>
+#include <QThread>
+
+extern "C" {
+#include "navlink_msgs.h"
+}
+
+using namespace params;
+
+namespace {
+
+// The worker-thread side of the app: a router fed with whole frames, whose
+// decoded leaves leave as signals (queued into the GUI thread, as DroneProtocol
+// does).
+class Wire : public QObject {
+  Q_OBJECT
+public:
+  Wire() {
+    router.onHeartbeatCaps = [this](uint8_t s, uint32_t c) {
+      emit heartbeat(s, c);
+    };
+    router.onParamValue = [this](const ParamCodec::ValueMsg &m) {
+      emit value(m);
+    };
+    router.onCommandAck = [this](uint32_t c, uint8_t r, uint8_t res) {
+      emit ack(c, r, res);
+    };
+  }
+  NavlinkRouter router;
+public slots:
+  void feed(const QByteArray &f) { router.feed(f); }
+signals:
+  void heartbeat(quint8, quint32);
+  void value(const params::ParamCodec::ValueMsg &);
+  void ack(quint32, quint8, quint8);
+};
+
+QByteArray frameOf(size_t n, const uint8_t *buf) {
+  return QByteArray(reinterpret_cast<const char *>(buf), int(n));
+}
+
+struct Rig {
+  QThread th;
+  Wire wire;
+  ParamService svc;
+  FakeParamFc fc;
+  qint64 clk = 1000;
+  quint8 seq = 0;
+  QVector<Client::WriteEvent> ev;
+
+  Rig() {
+    if (!svc.loadCatalog()) // the catalog the app is built with
+      qFatal("catalog");
+    fc.load(&svc.catalog());
+    fc.synced = true;
+    svc.setClock([this] { return clk; });
+    svc.setSendFrame([this](const QByteArray &f) { fc.receive(f); });
+    fc.toClientValue = [this](const ParamCodec::ValueMsg &m) {
+      navlink_param_value_t w{};
+      std::memcpy(w.param_id, m.id.toLatin1().constData(),
+                  size_t(qMin(16, int(m.id.size()))));
+      w.index = m.index;
+      w.count = m.count;
+      w.generation = m.generation;
+      w.type = m.type;
+      std::memcpy(w.value, m.raw, 8);
+      w.flags = m.flags;
+      uint8_t buf[NAVLINK_MAX_FRAME];
+      send(frameOf(navlink_param_value_encode(buf, &w, seq++, 1, 1), buf));
+    };
+    fc.toClientAck = [this](quint32 c, quint8 r, quint8 res) {
+      navlink_command_ack_t a{};
+      a.command = c;
+      a.req_seq = r;
+      a.result = res;
+      uint8_t buf[NAVLINK_MAX_FRAME];
+      send(frameOf(navlink_command_ack_encode(buf, &a, seq++, 1, 1), buf));
+    };
+    wire.moveToThread(&th);
+    th.start();
+    QObject::connect(&wire, &Wire::heartbeat, &svc, &ParamService::onHeartbeat);
+    QObject::connect(&wire, &Wire::value, &svc, &ParamService::onParamValue);
+    QObject::connect(&wire, &Wire::ack, &svc, &ParamService::onCommandAck);
+    QObject::connect(&svc, &ParamService::writeFinished, &svc,
+                     [this](const Client::WriteEvent &e) { ev << e; });
+  }
+  ~Rig() {
+    th.quit();
+    th.wait();
+  }
+  void send(const QByteArray &f) {
+    QMetaObject::invokeMethod(&wire, "feed", Qt::QueuedConnection,
+                              Q_ARG(QByteArray, f));
+  }
+  // The vehicle's heartbeat, through the router and the thread hop.
+  void heartbeat(quint8 navState, quint32 caps) {
+    navlink_heartbeat_t h{};
+    h.nav_state = navState;
+    h.capabilities = caps;
+    uint8_t buf[NAVLINK_MAX_FRAME];
+    send(frameOf(navlink_heartbeat_encode(buf, &h, seq++, 1, 1), buf));
+  }
+  // Time passes: the app's 50 ms timer ticks and the worker thread delivers.
+  void run(qint64 ms) {
+    for (qint64 t = 0; t < ms; t += 50) {
+      clk += 50;
+      svc.tick();
+      QTest::qWait(6); // the frames cross the worker thread both ways
+    }
+  }
+  void up(quint8 nav = 2, quint32 caps = 8) {
+    heartbeat(nav, caps);
+    run(100);
+    svc.onSynced(true);
+    run(300);
+  }
+};
+
+// The preflight settings: the panel shows the vehicle's own limits and which
+// switchable checks run, writes them back as one apply, and never asks for a
+// fixed check to be switched off.
+struct Panel {
+  PreflightWidget w;
+  Panel() { w.setConnected(true); }
+};
+
+constexpr uint16_t kAllOn = 0x3FF;
+
+} // namespace
+
+class TstPreflightWidget : public QObject {
+  Q_OBJECT
+private slots:
+  void showsTheDefaultLimitsBeforeAVehicleReports();
+  void controlsShowTheVehiclesValuesWhenReady();
+  void aUsersEditIsNotOverwritten();
+  void applyWritesEverythingAndKeepsTheFixedBitsSet();
+  void warnAboveFailIsRefusedBeforeAnythingIsSent();
+  void nothingIsWrittenBeforeTheTableIsRead();
+  void applyNeedsALink();
+  void controlsAreLockedWhileItRuns();
+  void theBannerCountsSwitchableChecksOnly();
+};
+
+void TstPreflightWidget::showsTheDefaultLimitsBeforeAVehicleReports() {
+  PreflightWidget w; // no vehicle at all
+  QCOMPARE(w.levelWarnBox()->value(), preflight::kLevelWarnDeg);
+  QCOMPARE(w.levelFailBox()->value(), preflight::kLevelFailDeg);
+  for (uint16_t b :
+       {NAVLINK_PREFLIGHT_CHECK_LEVEL, NAVLINK_PREFLIGHT_CHECK_STILL,
+        NAVLINK_PREFLIGHT_CHECK_BARO, NAVLINK_PREFLIGHT_CHECK_RC,
+        NAVLINK_PREFLIGHT_CHECK_GPS})
+    QVERIFY(w.checkBox(b)->isChecked());
+}
+
+void TstPreflightWidget::controlsShowTheVehiclesValuesWhenReady() {
+  Rig r;
+  r.fc.setLive("PRE_LEVEL_WARN", 3.0);
+  r.fc.setLive("PRE_CHK_EN", kAllOn & ~NAVLINK_PREFLIGHT_CHECK_GPS);
+  Panel p;
+  p.w.setParams(&r.svc);
+  r.up();
+  QCOMPARE(p.w.levelWarnBox()->value(), 3.0);
+  QCOMPARE(p.w.levelWarnBox()->minimum(), 1.0); // the catalog's range
+  QCOMPARE(p.w.levelWarnBox()->maximum(), 20.0);
+  QVERIFY(!p.w.checkBox(NAVLINK_PREFLIGHT_CHECK_GPS)->isChecked());
+  for (uint16_t b :
+       {NAVLINK_PREFLIGHT_CHECK_LEVEL, NAVLINK_PREFLIGHT_CHECK_STILL,
+        NAVLINK_PREFLIGHT_CHECK_BARO, NAVLINK_PREFLIGHT_CHECK_RC})
+    QVERIFY(p.w.checkBox(b)->isChecked());
+}
+
+void TstPreflightWidget::aUsersEditIsNotOverwritten() {
+  Rig r;
+  Panel p;
+  p.w.setParams(&r.svc);
+  r.up();
+  p.w.levelWarnBox()->setValue(7.0); // the user
+  r.fc.setLive("PRE_LEVEL_WARN", 2.0);
+  r.svc.refresh();
+  r.run(1500);
+  QCOMPARE(p.w.levelWarnBox()->value(), 7.0);
+}
+
+void TstPreflightWidget::applyWritesEverythingAndKeepsTheFixedBitsSet() {
+  Rig r;
+  Panel p;
+  p.w.setParams(&r.svc);
+  r.up();
+  p.w.levelWarnBox()->setValue(4.0);
+  p.w.checkBox(NAVLINK_PREFLIGHT_CHECK_RC)->setChecked(false);
+  r.fc.sets = 0;
+  p.w.applyButton()->click();
+  r.run(3000);
+  QCOMPARE(r.fc.sets, 8); // the mask and the seven limits
+  QCOMPARE(r.fc.commits, 1);
+  QCOMPARE(r.fc.live("PRE_LEVEL_WARN"), 4.0);
+  const uint32_t mask = uint32_t(r.fc.live("PRE_CHK_EN"));
+  QCOMPARE(mask, uint32_t(kAllOn & ~NAVLINK_PREFLIGHT_CHECK_RC));
+  QCOMPARE(mask & NAVLINK_PREFLIGHT_MASK_FIXED,
+           uint32_t(NAVLINK_PREFLIGHT_MASK_FIXED));
+  QVERIFY(p.w.applyButton()->isEnabled());
+}
+
+void TstPreflightWidget::warnAboveFailIsRefusedBeforeAnythingIsSent() {
+  Rig r;
+  Panel p;
+  p.w.setParams(&r.svc);
+  r.up();
+  p.w.levelFailBox()->setValue(8.0);
+  p.w.levelWarnBox()->setValue(12.0);
+  r.fc.sets = 0;
+  p.w.applyButton()->click();
+  r.run(1500);
+  QCOMPARE(r.fc.sets, 0);
+  QCOMPARE(r.fc.commits, 0);
+  QCOMPARE(r.fc.live("PRE_LEVEL_WARN"), 5.0); // the vehicle keeps its own
+  QVERIFY(!p.w.settingsBusy());
+}
+
+void TstPreflightWidget::nothingIsWrittenBeforeTheTableIsRead() {
+  Rig r;
+  Panel p;
+  p.w.setParams(&r.svc); // no heartbeat yet: not ready
+  r.fc.sets = 0;
+  p.w.applyButton()->click();
+  r.run(500);
+  QCOMPARE(r.fc.sets, 0);
+}
+
+void TstPreflightWidget::applyNeedsALink() {
+  Rig r;
+  PreflightWidget w;
+  w.setParams(&r.svc);
+  QVERIFY(!w.applyButton()->isEnabled());
+  w.setConnected(true);
+  QVERIFY(w.applyButton()->isEnabled());
+  w.setConnected(false);
+  QVERIFY(!w.applyButton()->isEnabled());
+}
+
+void TstPreflightWidget::controlsAreLockedWhileItRuns() {
+  Rig r;
+  Panel p;
+  p.w.setParams(&r.svc);
+  r.up();
+  r.fc.holdAcks = true;
+  p.w.levelWarnBox()->setValue(4.0);
+  p.w.applyButton()->click();
+  r.run(300);
+  QVERIFY(p.w.settingsBusy());
+  QVERIFY(!p.w.levelWarnBox()->isEnabled());
+  QVERIFY(!p.w.checkBox(NAVLINK_PREFLIGHT_CHECK_GPS)->isEnabled());
+  QVERIFY(!p.w.applyButton()->isEnabled());
+  r.fc.holdAcks = false;
+  r.fc.flush();
+  r.run(3000);
+  QVERIFY(!p.w.settingsBusy());
+  QVERIFY(p.w.levelWarnBox()->isEnabled());
+  QVERIFY(p.w.applyButton()->isEnabled());
+}
+
+void TstPreflightWidget::theBannerCountsSwitchableChecksOnly() {
+  PreflightWidget w;
+  QVERIFY(!w.disabledBannerVisible());
+  w.setDisabledChecks(NAVLINK_PREFLIGHT_CHECK_GPS | NAVLINK_PREFLIGHT_CHECK_RC);
+  QVERIFY(w.disabledBannerVisible());
+  QCOMPARE(w.disabledBannerText(),
+           QStringLiteral("2 preflight checks disabled"));
+  w.setDisabledChecks(NAVLINK_PREFLIGHT_MASK_FIXED); // never believed
+  QVERIFY(!w.disabledBannerVisible());
+  w.setDisabledChecks(0);
+  QVERIFY(!w.disabledBannerVisible());
+}
+
+QTEST_MAIN(TstPreflightWidget)
+#include "tst_preflight_widget.moc"

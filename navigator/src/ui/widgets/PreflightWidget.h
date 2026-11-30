@@ -18,15 +18,28 @@
 
 // PreflightWidget.h — the preflight checklist: one row per check with its
 // status and the measured value, and a verdict banner on top. The rules live in
-// core/Preflight.h; this only shows them.
+// core/Preflight.h; this only shows them. Below the list a collapsed Settings
+// section holds the vehicle's preflight limits and which switchable checks run
+// (navlink PRE_* parameters): it shows the vehicle's values and writes them back
+// through ParamApplier as one apply.
 
 #include <QString>
 #include <QWidget>
 
 #include "Preflight.h"
 
+class QCheckBox;
+class QDoubleSpinBox;
 class QLabel;
+class QPushButton;
+class QSpinBox;
 class QVBoxLayout;
+class CollapsibleSection;
+
+namespace params {
+class ParamApplier;
+class ParamService;
+} // namespace params
 
 class PreflightWidget : public QWidget {
   Q_OBJECT
@@ -40,7 +53,51 @@ public:
   preflight::Verdict verdict() const { return m_verdict; }
   int rowCount() const { return m_rowCount; }
 
+  // The vehicle's parameters: the settings show its values and Apply writes them.
+  void setParams(params::ParamService *svc);
+  // Gate Apply on the link state (the vehicle cannot take a write otherwise).
+  void setConnected(bool connected);
+  // The checks the vehicle reports switched off (FAILSAFE_STATUS.chk_off): the
+  // standing "N preflight checks disabled" line. Only switchable bits count.
+  void setDisabledChecks(uint16_t chkOff);
+
+  // For tests.
+  QString disabledBannerText() const;
+  bool disabledBannerVisible() const;
+  QCheckBox *checkBox(uint16_t bit) const;
+  QDoubleSpinBox *levelWarnBox() const { return m_levelWarn; }
+  QDoubleSpinBox *levelFailBox() const { return m_levelFail; }
+  QPushButton *applyButton() const { return m_apply; }
+  bool settingsBusy() const { return m_busy; }
+  void applyClicked() { onApply(); }
+
 private:
+  void syncFromVehicle();
+  void onApply();
+  void setBusy(bool busy);
+  void updateApplyEnabled();
+  void buildSettings(QVBoxLayout *lay);
+
+  params::ParamService *m_params = nullptr;
+  params::ParamApplier *m_applier = nullptr;
+  bool m_connected = false;
+  bool m_busy = false;    // a parameter apply is running
+  bool m_dirty = false;   // the user edited a control since it was filled
+  bool m_filling = false; // the controls are being set from code
+
+  QLabel *m_disabledBanner = nullptr;
+  CollapsibleSection *m_settings = nullptr;
+  QCheckBox *m_run[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+  QDoubleSpinBox *m_levelWarn = nullptr;
+  QDoubleSpinBox *m_levelFail = nullptr;
+  QDoubleSpinBox *m_accWarn = nullptr;
+  QDoubleSpinBox *m_accFail = nullptr;
+  QDoubleSpinBox *m_still = nullptr;
+  QSpinBox *m_sats = nullptr;
+  QDoubleSpinBox *m_hacc = nullptr;
+  QPushButton *m_apply = nullptr;
+  QLabel *m_note = nullptr;
+
   QLabel *m_banner = nullptr;
   QVBoxLayout *m_rows = nullptr;
   int m_rowCount = 0;

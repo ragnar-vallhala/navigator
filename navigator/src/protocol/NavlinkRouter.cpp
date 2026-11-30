@@ -180,6 +180,7 @@ void thunkFailsafeStatus(void *ctx, const navlink_frame_hdr_t *,
   d.flags = m->flags;
   d.armRefusal = m->arm_refusal;
   d.cells = m->cells;
+  d.chkOff = m->chk_off;
   r->onFailsafeStatus(d);
 }
 
