@@ -69,11 +69,38 @@ constexpr double kAccelWarnMs2 = 1.0; // |a| off 1 g by more than this: warn
 constexpr double kAccelFailMs2 = 2.5; // ... by more than this: fail
 constexpr double kLevelWarnDeg = 5.0; // roll/pitch on the ground
 constexpr double kLevelFailDeg = 15.0;
-constexpr double kStdWarnDeg = 0.5; // rolling attitude noise on a still craft
+constexpr double kStillDps = 0.5; // gyro rate magnitude of a craft held still
 constexpr float kBaroMinPa = 50000.0f; // plausible static pressure window
 constexpr float kBaroMaxPa = 110000.0f;
 constexpr int kGpsMinSats = 6;
 constexpr uint32_t kGpsMaxHAccMm = 5000;
+
+// The checks a pilot may switch off in the vehicle (PRE_CHK_EN): level, still,
+// baro, RC and GPS. The others always run: link, state, IMU, battery and the
+// FC's own arm permission cannot be switched off, so a bit for one of them in
+// the vehicle's report is never believed. The list is the one in navlink's
+// preflight_check enum; the assert keeps it equal to its FIXED set.
+constexpr uint16_t kSwitchable =
+    NAVLINK_PREFLIGHT_CHECK_LEVEL | NAVLINK_PREFLIGHT_CHECK_STILL |
+    NAVLINK_PREFLIGHT_CHECK_BARO | NAVLINK_PREFLIGHT_CHECK_RC |
+    NAVLINK_PREFLIGHT_CHECK_GPS;
+constexpr uint16_t kAllChecks = 0x3FF;
+static_assert(
+    (kAllChecks & ~kSwitchable) == NAVLINK_PREFLIGHT_MASK_FIXED,
+    "the switchable set must be the complement of navlink's FIXED set");
+
+// The limits the checks judge against. The defaults are the vehicle's own
+// (navlink PRE_* defaults); the panel replaces them with the values the vehicle
+// reports, so the GCS and the flight controller judge by the same numbers.
+struct Limits {
+  double levelWarnDeg = kLevelWarnDeg;
+  double levelFailDeg = kLevelFailDeg;
+  double accWarnMs2 = kAccelWarnMs2;
+  double accFailMs2 = kAccelFailMs2;
+  double stillDps = kStillDps;
+  int gpsMinSats = kGpsMinSats;
+  double gpsMaxHAccM = kGpsMaxHAccMm / 1000.0;
+};
 
 inline bool fresh(qint64 lastMs, qint64 nowMs) {
   return lastMs != 0 && nowMs >= lastMs && (nowMs - lastMs) < kFreshMs;
@@ -97,7 +124,8 @@ inline Check checkLink(const VehicleState &v, qint64 now) {
                 : QStringLiteral("attitude stream stale"));
 }
 
-inline Check checkImu(const VehicleState &v, qint64 now) {
+inline Check checkImu(const VehicleState &v, qint64 now,
+                      const Limits &lim = Limits{}) {
   const QString n = QStringLiteral("IMU");
   if (!fresh(v.lastImuMs, now))
     return make("imu", n, Status::Unknown,
@@ -110,15 +138,16 @@ inline Check checkImu(const VehicleState &v, qint64 now) {
     return make("imu", n, Status::Fail,
                 QStringLiteral("accelerometer not a number"));
   const double off = std::fabs(m - kGravity);
-  if (off > kAccelFailMs2)
+  if (off > lim.accFailMs2)
     return make("imu", n, Status::Fail,
                 d + QStringLiteral(" (expected 9.8, moving or faulty)"));
-  if (off > kAccelWarnMs2)
+  if (off > lim.accWarnMs2)
     return make("imu", n, Status::Warn, d + QStringLiteral(" (not at rest?)"));
   return make("imu", n, Status::Pass, d);
 }
 
-inline Check checkLevel(const VehicleState &v, qint64 now) {
+inline Check checkLevel(const VehicleState &v, qint64 now,
+                        const Limits &lim = Limits{}) {
   const QString n = QStringLiteral("Craft level");
   if (!fresh(v.lastAttMs, now))
     return make("level", n, Status::Unknown,
@@ -129,21 +158,26 @@ inline Check checkLevel(const VehicleState &v, qint64 now) {
   const QString d = QStringLiteral("roll %1°, pitch %2°")
                         .arg(double(v.attitude.roll), 0, 'f', 1)
                         .arg(double(v.attitude.pitch), 0, 'f', 1);
-  if (!std::isfinite(worst) || worst > kLevelFailDeg)
+  if (!std::isfinite(worst) || worst > lim.levelFailDeg)
     return make("level", n, Status::Fail, d + QStringLiteral(" (not level)"));
-  if (worst > kLevelWarnDeg)
+  if (worst > lim.levelWarnDeg)
     return make("level", n, Status::Warn, d);
   return make("level", n, Status::Pass, d);
 }
 
-inline Check checkStill(const VehicleState &v, qint64 now) {
+// "Is it being moved": the size of the gyro rate, which is what the vehicle's
+// own still check measures (PRE_STILL_DPS), not the attitude noise.
+inline Check checkStill(const VehicleState &v, qint64 now,
+                        const Limits &lim = Limits{}) {
   const QString n = QStringLiteral("Craft still");
-  if (!fresh(v.lastAttMs, now))
+  if (!fresh(v.lastImuMs, now))
     return make("still", n, Status::Unknown,
-                QStringLiteral("no current attitude"));
-  const double worst = std::fmax(double(v.rollStd), double(v.pitchStd));
-  const QString d = QStringLiteral("attitude noise %1°").arg(worst, 0, 'f', 2);
-  if (!std::isfinite(worst) || worst > kStdWarnDeg)
+                QStringLiteral("no current gyro data"));
+  const double rate = std::sqrt(double(v.imu.gyr[0]) * v.imu.gyr[0] +
+                                double(v.imu.gyr[1]) * v.imu.gyr[1] +
+                                double(v.imu.gyr[2]) * v.imu.gyr[2]);
+  const QString d = QStringLiteral("gyro %1 °/s").arg(rate, 0, 'f', 2);
+  if (!std::isfinite(rate) || rate > lim.stillDps)
     return make("still", n, Status::Warn, d + QStringLiteral(" (moving)"));
   return make("still", n, Status::Pass, d);
 }
@@ -208,7 +242,8 @@ inline Check checkRc(const VehicleState &v, qint64 now) {
   return make("rc", n, Status::Pass, QStringLiteral("signal present"));
 }
 
-inline Check checkGps(const VehicleState &v, qint64 now) {
+inline Check checkGps(const VehicleState &v, qint64 now,
+                      const Limits &lim = Limits{}) {
   const QString n = QStringLiteral("GPS");
   const bool gf = gpsstatus::isFresh(v.lastGpsMs, now);
   if (!gf) {
@@ -230,8 +265,9 @@ inline Check checkGps(const VehicleState &v, qint64 now) {
   if (fresh(v.lastFailsafeMs, now) &&
       (v.failsafe.flags & NAVLINK_FAILSAFE_FLAGS_GPS_UNTRUSTED))
     return make("gps", n, Status::Fail, d, false);
-  if (v.gps.sats < kGpsMinSats ||
-      (v.gps.hAccMm != 0xFFFFFFFFu && v.gps.hAccMm > kGpsMaxHAccMm))
+  if (v.gps.sats < lim.gpsMinSats ||
+      (v.gps.hAccMm != 0xFFFFFFFFu &&
+       double(v.gps.hAccMm) / 1000.0 > lim.gpsMaxHAccM))
     return make("gps", n, Status::Warn, d, false);
   return make("gps", n, Status::Pass, d, false);
 }
@@ -271,11 +307,47 @@ inline Check checkArmRefusal(const VehicleState &v, qint64 now) {
               QStringLiteral("nothing refuses an arm"));
 }
 
-inline QVector<Check> evaluate(const VehicleState &v, qint64 nowMs) {
-  return {checkLink(v, nowMs),      checkState(v),        checkImu(v, nowMs),
-          checkLevel(v, nowMs),     checkStill(v, nowMs), checkBaro(v, nowMs),
-          checkBattery(v, nowMs),   checkRc(v, nowMs),    checkGps(v, nowMs),
-          checkArmRefusal(v, nowMs)};
+// A check the vehicle has switched off: a quiet row, not a pass. It cannot hold
+// an arm back (the vehicle does not run it), and it says so, so nobody reads a
+// green row where there is no check.
+inline Check switchedOff(const Check &c) {
+  return make(c.id.toLatin1().constData(), c.name, Status::Info,
+              QStringLiteral("switched off in the vehicle"), false);
+}
+
+// `chkOff` is FAILSAFE_STATUS.chk_off: the NAVLINK_PREFLIGHT_CHECK_* bits the
+// vehicle has switched off. Only the switchable ones count (see kSwitchable).
+inline QVector<Check> evaluate(const VehicleState &v, qint64 nowMs,
+                               const Limits &lim = Limits{},
+                               uint16_t chkOff = 0) {
+  QVector<Check> c = {checkLink(v, nowMs),       checkState(v),
+                      checkImu(v, nowMs, lim),   checkLevel(v, nowMs, lim),
+                      checkStill(v, nowMs, lim), checkBaro(v, nowMs),
+                      checkBattery(v, nowMs),    checkRc(v, nowMs),
+                      checkGps(v, nowMs, lim),   checkArmRefusal(v, nowMs)};
+  const uint16_t off = chkOff & kSwitchable;
+  static const struct {
+    const char *id;
+    uint16_t bit;
+  } kBits[] = {{"level", NAVLINK_PREFLIGHT_CHECK_LEVEL},
+               {"still", NAVLINK_PREFLIGHT_CHECK_STILL},
+               {"baro", NAVLINK_PREFLIGHT_CHECK_BARO},
+               {"rc", NAVLINK_PREFLIGHT_CHECK_RC},
+               {"gps", NAVLINK_PREFLIGHT_CHECK_GPS}};
+  for (Check &ch : c)
+    for (const auto &b : kBits)
+      if ((off & b.bit) && ch.id == QLatin1String(b.id))
+        ch = switchedOff(ch);
+  return c;
+}
+
+// How many checks the vehicle has switched off (switchable bits only), for the
+// standing "N preflight checks disabled" banner.
+inline int disabledCount(uint16_t chkOff) {
+  int n = 0;
+  for (uint16_t m = chkOff & kSwitchable; m; m &= uint16_t(m - 1))
+    ++n;
+  return n;
 }
 
 inline Verdict verdict(const QVector<Check> &checks) {

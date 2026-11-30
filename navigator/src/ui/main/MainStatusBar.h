@@ -36,6 +36,11 @@ public:
   explicit MainStatusBar(QWidget *parent = nullptr);
 
   void setConnectionStatus(bool connected, const QString &portLabel);
+  // Standing line about preflight checks the vehicle runs without (or "unknown"):
+  // empty hides it. Next to the connection state so it is seen before an arm.
+  void setChecksLine(const QString &text);
+  QString checksLine() const { return m_checksStatus->text().trimmed(); }
+  bool checksLineVisible() const { return !m_checksStatus->isHidden(); }
   // Read-only replay: a distinct (non-green, non-red) pill so it's clearly not a
   // live link. gcs-source-state-machine.md
   void setReplayStatus();
@@ -62,6 +67,7 @@ public:
 
 private:
   QLabel *m_connStatus = nullptr;
+  QLabel *m_checksStatus = nullptr;
   QLabel *m_syncStatus = nullptr;
   QLabel *m_pktStatus = nullptr;
   QLabel *m_rateStatus = nullptr;

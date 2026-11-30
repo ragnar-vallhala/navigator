@@ -15,7 +15,9 @@
  * limitations under the License.
  */
 #include "MainWindow.h"
+#include "ParamRoute.h"
 #include "ParamService.h"
+#include "PreflightSettings.h"
 #ifdef NAVIGATOR_HAS_SITL
 #include "ParamApplier.h"
 #include "../widgets/AutotuneParamMap.h"
@@ -406,6 +408,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 
   m_mapWidget = new MapWidget(this);
   m_preflightWidget = new PreflightWidget(this);
+  m_preflightWidget->setParams(m_params);
 
   // Build Kernel Observability (vaios perf telemetry)
   m_perfWidget = new PerfWidget(this);
@@ -1599,6 +1602,8 @@ void MainWindow::setConnected(bool on) {
   }
   if (m_gyroNotchWidget)
     m_gyroNotchWidget->setConnected(on);
+  if (m_preflightWidget)
+    m_preflightWidget->setConnected(on);
 
   if (m_toolbar)
     m_toolbar->setConnected(on, m_currentPort);
@@ -1851,7 +1856,30 @@ void MainWindow::onUiTimer() {
   }
   // Preflight checklist: judged from the same snapshot. While replaying a log
   // it still shows the recorded vehicle's checks against the replay clock.
-  m_preflightWidget->setChecks(preflight::evaluate(s, nowMs));
+  // The checks judge by the limits the vehicle itself reports (so the GCS and the
+  // flight controller agree), and a check the vehicle has switched off shows as
+  // such. Without parameters the vehicle's defaults apply.
+  {
+    preflight::Limits limits;
+    if (params::routeFor(m_params->client().state()) == params::Route::Params)
+      limits = preflight::limitsFrom(
+          [this](const QString &id) -> std::optional<double> {
+            if (const auto *v = m_params->client().value(id); v && v->have)
+              return v->v;
+            return std::nullopt;
+          });
+    const uint16_t chkOff = fsFresh ? s.failsafe.chkOff : uint16_t(0);
+    // A stale or missing FAILSAFE_STATUS cannot say which checks are off, so the
+    // line says "unknown" there rather than showing none. It stands in the
+    // status bar too, where it is seen before an arm.
+    const bool linkLive = preflight::fresh(s.lastAttMs, nowMs) ||
+                          preflight::fresh(s.lastImuMs, nowMs);
+    const QString line = preflight::standingLine(fsFresh, linkLive, chkOff);
+    m_preflightWidget->setDisabledLine(line);
+    m_preflightWidget->setArmed(s.armed);
+    m_statusBar->setChecksLine(line);
+    m_preflightWidget->setChecks(preflight::evaluate(s, nowMs, limits, chkOff));
+  }
   // GPS_RAW: the receiver's fix and satellites; "no GPS" until one arrives, and
   // the FC's own GPS_UNTRUSTED verdict (from FAILSAFE_STATUS) is added to it.
   {

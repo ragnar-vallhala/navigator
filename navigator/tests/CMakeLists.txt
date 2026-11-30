@@ -167,6 +167,29 @@ target_include_directories(tst_gyro_notch_widget PRIVATE ${SRC}/params ${SRC}/pr
 target_link_libraries(tst_gyro_notch_widget PRIVATE navlink_codec)
 target_sources(tst_gyro_notch_widget PRIVATE ${PARAMS_CATALOG_QRC})
 
+navigator_test(tst_preflight_widget
+    tst_preflight_widget.cpp
+    ${SRC}/ui/widgets/PreflightWidget.cpp
+    ${SRC}/ui/widgets/CollapsibleSection.cpp
+    ${SRC}/ui/main/MainStatusBar.cpp
+    ${SRC}/protocol/DroneProtocol.cpp
+    ${SRC}/protocol/NavlinkRouter.cpp
+    ${SRC}/protocol/TelemetryEngine.cpp
+    ${SRC}/protocol/CommandCodec.cpp
+    ${SRC}/params/ParamCatalog.cpp
+    ${SRC}/params/ParamCodec.cpp
+    ${SRC}/params/ParamClient.cpp
+    ${SRC}/params/ParamService.cpp
+    ${SRC}/params/ParamApplier.cpp
+    ${SRC}/core/Notify.cpp
+    ${SRC}/core/ToastOverlay.cpp
+    ${SRC}/replay/RecordSink.cpp
+    ${SRC}/comm/SerialManager.cpp
+    ${SRC}/comm/UdpManager.cpp)
+target_include_directories(tst_preflight_widget PRIVATE ${SRC}/params ${SRC}/protocol ${SRC}/ui/widgets ${SRC}/ui/main ${SRC}/core ${SRC}/replay ${SRC}/comm)
+target_link_libraries(tst_preflight_widget PRIVATE navlink_codec)
+target_sources(tst_preflight_widget PRIVATE ${PARAMS_CATALOG_QRC})
+
 navigator_test(tst_nav_state
     tst_nav_state.cpp
     ${SRC}/protocol/DroneProtocol.cpp
