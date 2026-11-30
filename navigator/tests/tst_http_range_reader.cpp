@@ -104,7 +104,8 @@ private:
     }
     head += "Content-Length: " + QByteArray::number(out.size()) +
             "\r\nConnection: close\r\n\r\n";
-    if (out.size() <= 256 * 1024) {
+    constexpr qsizetype kKiB = 1024;
+    if (out.size() <= 256 * kKiB) {
       s->write(head + out);
       s->disconnectFromHost();
       return;
@@ -120,7 +121,7 @@ private:
         tick->stop();
         return;
       }
-      const qint64 n = std::min<qint64>(64 * 1024, out.size() - *pos);
+      const qint64 n = std::min<qint64>(64 * kKiB, out.size() - *pos);
       s->write(out.constData() + *pos, n);
       *pos += n;
       if (*pos >= out.size()) {
