@@ -918,6 +918,15 @@ navigator_test(tst_web_mercator
 )
 target_include_directories(tst_web_mercator PRIVATE ${SRC}/core)
 
+# ---- PMTiles v3 reader: header, tile ids, directories, lookup ---------------
+find_package(ZLIB REQUIRED)
+navigator_test(tst_pmtiles
+    tst_pmtiles.cpp
+    ${SRC}/core/PmTiles.cpp
+)
+target_include_directories(tst_pmtiles PRIVATE ${SRC}/core)
+target_link_libraries(tst_pmtiles PRIVATE ZLIB::ZLIB)
+
 # ---- GPS_RAW: decode through the router and the status text ----------------
 navigator_test(tst_gps_raw
     tst_gps_raw.cpp
