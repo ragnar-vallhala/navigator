@@ -3096,7 +3096,12 @@ void SimulatorWidget::persistGps(const vsim::GpsConfig &g) {
 }
 
 vsim::GpsConfig SimulatorWidget::restoreGps() {
-  vsim::GpsConfig g; // off if nothing saved
+  // A fresh sim models a GPS receiver (RTL and the map need one); the checkbox
+  // switches it off to test the no-GPS paths, and a world that saved a setting
+  // keeps it.
+  vsim::GpsConfig fresh;
+  fresh.enabled = true;
+  vsim::GpsConfig g = fresh;
   QSettings s;
   s.beginGroup(kWorldGroup);
   g.enabled = s.value("gpsEnabled", g.enabled).toBool();
@@ -3107,10 +3112,11 @@ vsim::GpsConfig SimulatorWidget::restoreGps() {
   g.sats = s.value("gpsSats", g.sats).toInt();
   s.endGroup();
   // A stored value outside the engine's limits (an edited settings file) would
-  // be refused at send time; start from "off" instead of showing it as set.
+  // be refused at send time; start from the fresh default instead of showing
+  // it as set.
   vsim_ctl_gps_t probe{};
   if (!vsim::SimWorker::gpsBody(g, probe))
-    return vsim::GpsConfig{};
+    return fresh;
   return g;
 }
 
