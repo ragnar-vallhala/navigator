@@ -24,6 +24,7 @@
 
 #include <QActionGroup>
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QDateTime>
 #include <QHBoxLayout>
 #include <QImage>
@@ -35,6 +36,7 @@
 #include <QNetworkRequest>
 #include <QPainter>
 #include <QPainterPath>
+#include <QUrl>
 #include <QMessageBox>
 #include <QSettings>
 #include <QStandardPaths>
@@ -74,10 +76,12 @@ QString MapWidget::layerUrl(int layer) const {
   return QString::fromLatin1(maplayers::baseLayers()[size_t(layer)].url);
 }
 
-int MapWidget::maxZoom() const {
+int MapWidget::tileMaxZoom() const {
   return std::min(webmerc::kMaxZoom,
                   maplayers::baseLayers()[size_t(m_base)].maxZoom);
 }
+
+int MapWidget::maxZoom() const { return tileMaxZoom() + maplayers::kOverZoom; }
 
 QString MapWidget::attributionText() const {
   return QString::fromUtf8(maplayers::baseLayers()[size_t(m_base)].attribution);
@@ -399,7 +403,7 @@ void MapWidget::setBaseLayer(int index) {
     m_layerBtn->setText(QStringLiteral("%1 \u25BE")
                             .arg(QString::fromUtf8(
                                 maplayers::baseLayers()[size_t(m_base)].name)));
-  if (m_zoom > maxZoom()) // this provider has no tiles that deep
+  if (m_zoom > maxZoom()) // deeper than this layer may be scaled up
     zoomTo(maxZoom(), QPointF(width() / 2.0, height() / 2.0));
   m_failures = 0;
   update();
@@ -566,30 +570,36 @@ void MapWidget::drawTiles(QPainter &p) {
 
 void MapWidget::drawLayer(QPainter &p, int layer) {
 
-  const int n = webmerc::tileCount(m_zoom);
+  // Past the layer's deepest tiles the deepest ones are drawn scaled up:
+  // `tz` is the zoom tiles are read at, a tile is `tsd` px on screen.
+  const int tz = std::min(m_zoom, tileMaxZoom());
+  const int n = webmerc::tileCount(tz);
   const QPointF c = centerWorld();
   const double left = c.x() - width() / 2.0, top = c.y() - height() / 2.0;
   const int ts = webmerc::kTileSize;
-  const int x0 = int(std::floor(left / ts)),
-            x1 = int(std::floor((left + width()) / ts));
-  const int y0 = std::max(0, int(std::floor(top / ts)));
-  const int y1 = std::min(n - 1, int(std::floor((top + height()) / ts)));
+  const int tsd = ts << (m_zoom - tz);
+  const int x0 = int(std::floor(left / tsd)),
+            x1 = int(std::floor((left + width()) / tsd));
+  const int y0 = std::max(0, int(std::floor(top / tsd)));
+  const int y1 = std::min(n - 1, int(std::floor((top + height()) / tsd)));
+  p.setRenderHint(QPainter::SmoothPixmapTransform, tsd != ts);
 
   QPen grid(QColor(128, 128, 128, 70));
   for (int ty = y0; ty <= y1; ++ty) {
     for (int tx = x0; tx <= x1; ++tx) {
-      const int wx = webmerc::wrapTileX(tx, m_zoom);
-      const QRectF dst(tx * ts - left, ty * ts - top, ts, ts);
-      const QPixmap *pm = tileFor(layer, m_zoom, wx, ty);
+      const int wx = webmerc::wrapTileX(tx, tz);
+      const QRectF dst(double(tx) * tsd - left, double(ty) * tsd - top, tsd,
+                       tsd);
+      const QPixmap *pm = tileFor(layer, tz, wx, ty);
       if (pm) {
         p.drawPixmap(dst, *pm, QRectF(pm->rect()));
         continue;
       }
-      request(layer, m_zoom, wx, ty);
+      request(layer, tz, wx, ty);
       // Meanwhile show the blurry parent, if one is cached.
       bool drew = false;
-      for (int dz = 1; dz <= 3 && m_zoom - dz >= 0 && !drew; ++dz) {
-        const QPixmap *par = tileFor(layer, m_zoom - dz, wx >> dz, ty >> dz);
+      for (int dz = 1; dz <= 3 && tz - dz >= 0 && !drew; ++dz) {
+        const QPixmap *par = tileFor(layer, tz - dz, wx >> dz, ty >> dz);
         if (!par)
           continue;
         const int sub = ts >> dz;
@@ -740,7 +750,14 @@ void MapWidget::drawOverlay(QPainter &p) {
                    r.width(), r.height());
     p.fillRect(at, QColor(255, 255, 255, 190));
     p.setPen(Qt::black);
+    const bool link = creditUrl().isValid();
+    QFont f = p.font();
+    f.setUnderline(link); // a linked credit reads as clickable
+    p.setFont(f);
     p.drawText(at, Qt::AlignCenter, a);
+    m_creditRect = at;
+  } else {
+    m_creditRect = QRect();
   }
 }
 
@@ -755,7 +772,18 @@ void MapWidget::paintEvent(QPaintEvent *) {
 // Input
 // ---------------------------------------------------------------------------
 
+QUrl MapWidget::creditUrl() const {
+  const QUrl u(QString::fromLatin1(
+      maplayers::baseLayers()[size_t(m_base)].attributionUrl));
+  return u.scheme() == QLatin1String("https") ? u : QUrl();
+}
+
 void MapWidget::mousePressEvent(QMouseEvent *e) {
+  if (e->button() == Qt::LeftButton && creditUrl().isValid() &&
+      m_creditRect.contains(e->position().toPoint())) {
+    m_creditPressed = true; // a click on the credit, not the start of a drag
+    return;
+  }
   if (e->button() == Qt::LeftButton) {
     m_dragging = true;
     m_dragLast = e->position();
@@ -778,6 +806,12 @@ void MapWidget::mouseMoveEvent(QMouseEvent *e) {
 }
 
 void MapWidget::mouseReleaseEvent(QMouseEvent *e) {
+  if (e->button() == Qt::LeftButton && m_creditPressed) {
+    m_creditPressed = false;
+    if (m_creditRect.contains(e->position().toPoint()))
+      QDesktopServices::openUrl(creditUrl());
+    return;
+  }
   if (e->button() == Qt::LeftButton) {
     m_dragging = false;
     unsetCursor();

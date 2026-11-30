@@ -27,16 +27,6 @@ AsyncTileCache::AsyncTileCache(const QString &dir, qint64 capBytes,
   m_ctx->moveToThread(&m_thread);
   m_thread.setObjectName(QStringLiteral("tile-cache"));
   m_thread.start(QThread::LowPriority);
-  // The sweep timer is made on the thread it runs on.
-  QMetaObject::invokeMethod(
-      m_ctx,
-      [this] {
-        m_trim = new QTimer(m_ctx);
-        m_trim->setInterval(200);
-        QObject::connect(m_trim, &QTimer::timeout, m_ctx,
-                         [this] { trimStep(); });
-      },
-      Qt::BlockingQueuedConnection);
 }
 
 AsyncTileCache::~AsyncTileCache() {
@@ -45,8 +35,12 @@ AsyncTileCache::~AsyncTileCache() {
       [this] {
         delete m_trim; // on its own thread, so no cross-thread timer calls
         m_trim = nullptr;
+        // A clear started and not finished would come back after a restart.
+        if (m_ok)
+          while (m_c->clearStep(300)) {
+          }
       },
-      Qt::BlockingQueuedConnection);
+      Qt::BlockingQueuedConnection); // also lets the queued work finish
   m_thread.quit();
   m_thread.wait();
   delete m_ctx;
@@ -62,7 +56,7 @@ bool AsyncTileCache::ensureOpen() {
     m_ok = m_c->open();
     m_ready.store(m_ok);
     publish();
-    armTrim();
+    arm();
   }
   return m_ok;
 }
@@ -72,15 +66,25 @@ void AsyncTileCache::publish() {
   m_count.store(m_c->count());
 }
 
-void AsyncTileCache::armTrim() {
-  if (m_trim && m_c->overCap() && !m_trim->isActive())
+void AsyncTileCache::arm() {
+  if (!m_c->overCap() && !m_c->clearing())
+    return;
+  if (!m_trim) { // made here, on the thread it runs on
+    m_trim = new QTimer(m_ctx);
+    m_trim->setInterval(50);
+    QObject::connect(m_trim, &QTimer::timeout, m_ctx, [this] { sweepStep(); });
+  }
+  if (!m_trim->isActive())
     m_trim->start();
 }
 
-void AsyncTileCache::trimStep() {
-  // A few hundred deletions at a time, so a cap lowered on a big cache never
-  // holds the thread for long (and a clear or get queued meanwhile waits less).
-  if (!m_c->trim(300))
+void AsyncTileCache::sweepStep() {
+  // A few hundred deletions at a time, so a cap lowered on a big cache or a
+  // clear never holds the thread for long: a read queued meanwhile, and the
+  // exit, wait for one step only.
+  const bool clearing = m_c->clearStep(300);
+  const bool trimming = !clearing && m_c->trim(300);
+  if (!clearing && !trimming)
     m_trim->stop();
   publish();
 }
@@ -115,7 +119,7 @@ void AsyncTileCache::put(const QString &key, const QByteArray &data,
       return;
     m_c->put(key, data, meta);
     publish();
-    armTrim();
+    arm();
   });
 }
 
@@ -140,7 +144,8 @@ void AsyncTileCache::clear() {
   post([this] {
     if (!ensureOpen())
       return;
-    m_c->clear();
+    m_c->beginClear(); // what is held counts as gone at once; deleted in steps
+    arm();
     publish();
   });
 }
@@ -149,7 +154,7 @@ void AsyncTileCache::setCap(qint64 capBytes) {
   post([this, capBytes] {
     m_c->setCap(capBytes);
     if (ensureOpen())
-      armTrim();
+      arm();
     publish();
   });
 }

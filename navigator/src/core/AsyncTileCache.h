@@ -20,7 +20,8 @@
 // touch (the first directory scan, each file read and write, the sweep that
 // deletes over-cap files, "clear") happens there, so none of it can stall the
 // GUI. The calls here only queue work and return at once; an answer comes back
-// on the calling thread as a callback.
+// as a callback on the thread the cache was created on (the GUI thread), and
+// is dropped if the object it was asked for has been destroyed.
 //
 // Order is kept: work is run in the order it was queued, so a get queued after
 // a put sees that put. The directory scan starts on the first call (or warm()).
@@ -48,7 +49,8 @@ public:
 
   // Start the directory scan now rather than at the first use.
   void warm();
-  // `done` runs later on the calling thread, unless `ctx` was destroyed first.
+  // `done` runs later on the cache's own (creating) thread, unless `ctx` was
+  // destroyed first.
   // An empty answer is also given when the directory cannot be used.
   void get(const QObject *ctx, const QString &key, qint64 nowMs, GetDone done);
   void put(const QString &key, const QByteArray &data,
@@ -82,8 +84,8 @@ private:
   void post(std::function<void()> work);
   bool ensureOpen(); // worker thread only
   void publish();    // worker thread only: update size/count
-  void armTrim();    // worker thread only
-  void trimStep();   // worker thread only
+  void arm();        // worker thread only: start the sweep if there is work
+  void sweepStep();  // worker thread only
 
   QThread m_thread;
   QObject *m_ctx = nullptr; // lives on m_thread; the work runs in its loop

@@ -34,12 +34,19 @@ struct Layer {
   // true: `url` is a PMTiles archive (read with Range requests), not a
   // {z}/{x}/{y} template.
   bool archive = false;
+  // Where the credit links to (https), when it is clicked; "" = plain text.
+  const char *attributionUrl = "";
 };
+
+// The map may be zoomed this many levels past a layer's deepest tiles: the
+// deepest tile is then scaled up, so a flight can still be followed closely.
+constexpr int kOverZoom = 3;
 
 inline const std::array<Layer, 4> &baseLayers() {
   static const std::array<Layer, 4> k = {{
       {"street", "Street", "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-       "© OpenStreetMap contributors", 19},
+       "© OpenStreetMap contributors", 19, false,
+       "https://www.openstreetmap.org/copyright"},
       {"terrain", "Terrain", "https://tile.opentopomap.org/{z}/{x}/{y}.png",
        "Map data © OpenStreetMap contributors, SRTM | Map style "
        "© OpenTopoMap (CC-BY-SA)",
@@ -56,7 +63,8 @@ inline const std::array<Layer, 4> &baseLayers() {
       // without a network.
       {"street-india", "Street (India)",
        "https://maps.navrobotec.in/osm/street-png-z12-20261129.pmtiles",
-       "© OpenStreetMap contributors", 12, true},
+       "© OpenStreetMap contributors", 12, true,
+       "https://www.openstreetmap.org/copyright"},
   }};
   return k;
 }
