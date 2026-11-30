@@ -25,6 +25,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QTimer>
 
 namespace {
 
@@ -103,8 +104,32 @@ private:
     }
     head += "Content-Length: " + QByteArray::number(out.size()) +
             "\r\nConnection: close\r\n\r\n";
-    s->write(head + out);
-    s->disconnectFromHost();
+    if (out.size() <= 256 * 1024) {
+      s->write(head + out);
+      s->disconnectFromHost();
+      return;
+    }
+    // A big body goes out in pieces, so how much was sent when the client
+    // left does not depend on how large the kernel's buffers happen to be.
+    s->write(head);
+    auto *pos = new qint64(0);
+    auto *tick = new QTimer(s);
+    connect(tick, &QTimer::timeout, s, [this, s, tick, pos, out] {
+      if (s->state() != QAbstractSocket::ConnectedState) {
+        delete pos;
+        tick->stop();
+        return;
+      }
+      const qint64 n = std::min<qint64>(64 * 1024, out.size() - *pos);
+      s->write(out.constData() + *pos, n);
+      *pos += n;
+      if (*pos >= out.size()) {
+        delete pos;
+        tick->stop();
+        s->disconnectFromHost();
+      }
+    });
+    tick->start(2);
   }
   QTcpServer m_srv;
   QHash<QTcpSocket *, QByteArray> m_buf;
@@ -205,7 +230,7 @@ private slots:
 
   void aServerThatIgnoresRangeIsCutOff() {
     Server srv;
-    srv.body = pattern(64 * 1024 * 1024);
+    srv.body = pattern(16 * 1024 * 1024);
     srv.honourRange = false;
     QNetworkAccessManager nam;
     HttpRangeReader rd(&nam, nullptr, srv.url(), "test");

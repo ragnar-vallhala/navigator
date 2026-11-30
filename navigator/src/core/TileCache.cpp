@@ -177,8 +177,11 @@ void TileCache::drop(const QString &hash) {
 }
 
 bool TileCache::trim(int maxFiles) {
-  while (m_size > m_cap && !m_lru.empty() && maxFiles-- > 0)
-    drop(m_lru.begin()->second);
+  while (m_size > m_cap && !m_lru.empty() && maxFiles-- > 0) {
+    // A copy: drop() erases the map node the name lives in.
+    const QString oldest = m_lru.begin()->second;
+    drop(oldest);
+  }
   return m_size > m_cap;
 }
 

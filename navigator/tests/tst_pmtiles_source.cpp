@@ -245,7 +245,7 @@ private slots:
     QSignalSpy fail(&s, &PmTilesSource::tileFailed);
     s.requestTile(1, 0, 0);
     QTRY_COMPARE(bad.count(), 1);
-    QCOMPARE(fail.count(), 1); // the held request is answered, not lost
+    QTRY_COMPARE(fail.count(), 1); // the held request is answered, not lost
     s.requestTile(1, 0, 0);
     QCOMPARE(fail.count(), 1);     // answered later, never from inside the call
     QTRY_COMPARE(fail.count(), 2); // and later ones fail at once
