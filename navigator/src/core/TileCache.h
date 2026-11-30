@@ -26,7 +26,9 @@
 // kept least-recently-used: when the total goes over the cap the oldest go
 // first. A damaged or foreign file is deleted when met, never trusted.
 //
-// Pure: no network, no GUI. Single-threaded; use it from the GUI thread.
+// Pure: no network, no GUI. Not thread-safe: one thread uses it. The app runs
+// it on a thread of its own through AsyncTileCache, so disk work never stalls
+// the GUI.
 
 #include <QByteArray>
 #include <QHash>

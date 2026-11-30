@@ -19,7 +19,7 @@
 #include "../../core/HttpRangeReader.h"
 #include "../../core/MapLayers.h"
 #include "../../core/PmTilesSource.h"
-#include "../../core/TileCache.h"
+#include "../../core/AsyncTileCache.h"
 #include "../../core/WebMercator.h"
 
 #include <QActionGroup>
@@ -104,21 +104,9 @@ MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
     QSettings cs;
     m_cacheCapMb = std::clamp(
         cs.value(QStringLiteral("map/cacheMb"), 2048).toInt(), 64, 64 * 1024);
-    m_archiveCache = std::make_unique<TileCache>(
-        QStandardPaths::writableLocation(QStandardPaths::CacheLocation) +
-            QStringLiteral("/pmtiles"),
-        qint64(m_cacheCapMb) * 1024 * 1024);
-    // Scanning the cache directory is left until an archive layer is first
-    // used (ensureArchiveCache), not paid for by every start of the map.
+    // The cache (and its thread) is made when an archive layer is first used
+    // (ensureArchiveCache), not paid for by every start of the map.
   }
-  m_trimTimer = new QTimer(this);
-  m_trimTimer->setInterval(200);
-  connect(m_trimTimer, &QTimer::timeout, this, [this] {
-    // A few hundred deletions at a time, so a cap lowered on a big cache
-    // never freezes the window.
-    if (!m_archiveCache || !m_archiveCache->trim(300))
-      m_trimTimer->stop();
-  });
 
   QSettings st;
   m_online = st.value(QStringLiteral("map/online"), true).toBool();
@@ -187,10 +175,16 @@ MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
   QAction *clearAct = menu->addAction(tr("Clear downloaded maps"));
   connect(clearAct, &QAction::triggered, this, [this] {
     const double mb = double(downloadedMapBytes()) / (1024.0 * 1024.0);
-    if (QMessageBox::question(this, tr("Clear downloaded maps"),
-                              tr("Delete %1 MB of downloaded map data? It "
-                                 "downloads again when needed.")
-                                  .arg(mb, 0, 'f', 1)) == QMessageBox::Yes)
+    // The size is read from disk on the cache's own thread; right after the
+    // first use it may not be known yet.
+    const QString what =
+        downloadedMapSizeKnown()
+            ? tr("%1 MB of downloaded map data").arg(mb, 0, 'f', 1)
+            : tr("the downloaded map data");
+    if (QMessageBox::question(
+            this, tr("Clear downloaded maps"),
+            tr("Delete %1? It downloads again when needed.").arg(what)) ==
+        QMessageBox::Yes)
       clearDownloadedMaps();
   });
   m_layerBtn->setMenu(menu);
@@ -217,6 +211,7 @@ MapWidget::~MapWidget() {
   // go first.
   qDeleteAll(m_sources);
   m_sources.clear();
+  m_archiveCache.reset(); // finishes what it was writing, then ends its thread
 }
 
 // ---------------------------------------------------------------------------
@@ -358,35 +353,38 @@ void MapWidget::setOnline(bool on) {
 }
 
 void MapWidget::ensureArchiveCache() {
-  if (m_archiveCacheTried)
+  if (m_archiveCache)
     return;
-  m_archiveCacheTried = true;
-  if (m_archiveCache && !m_archiveCache->open())
-    m_archiveCache.reset(); // no disk cache: archives still work, uncached
-  if (m_archiveCache && m_archiveCache->overCap())
-    m_trimTimer->start();
+  // Its own thread does the directory scan, every file read and write and the
+  // deleting; if the directory cannot be used it answers "not cached" and the
+  // archives still work, uncached.
+  m_archiveCache = std::make_unique<AsyncTileCache>(
+      QStandardPaths::writableLocation(QStandardPaths::CacheLocation) +
+          QStringLiteral("/pmtiles"),
+      qint64(m_cacheCapMb) * 1024 * 1024);
+  m_archiveCache->warm();
+}
+
+bool MapWidget::downloadedMapSizeKnown() {
+  ensureArchiveCache();
+  return m_archiveCache->ready();
 }
 
 qint64 MapWidget::downloadedMapBytes() {
   ensureArchiveCache();
-  return m_archiveCache ? m_archiveCache->size() : 0;
+  return m_archiveCache->size(); // what the scan found so far
 }
 
 void MapWidget::setDownloadedMapCapMb(int mb) {
   m_cacheCapMb = std::clamp(mb, 64, 64 * 1024);
   QSettings().setValue(QStringLiteral("map/cacheMb"), m_cacheCapMb);
   ensureArchiveCache();
-  if (m_archiveCache) {
-    m_archiveCache->setCap(qint64(m_cacheCapMb) * 1024 * 1024);
-    if (m_archiveCache->overCap())
-      m_trimTimer->start(); // drained a little at a time
-  }
+  m_archiveCache->setCap(qint64(m_cacheCapMb) * 1024 * 1024); // drained there
 }
 
 void MapWidget::clearDownloadedMaps() {
   ensureArchiveCache();
-  if (m_archiveCache)
-    m_archiveCache->clear();
+  m_archiveCache->clear(); // on the cache's thread, in order with the rest
   m_failedAtMs.clear();
   update();
 }
