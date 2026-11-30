@@ -16,7 +16,10 @@
  */
 #include "MapWidget.h"
 
+#include "../../core/HttpRangeReader.h"
 #include "../../core/MapLayers.h"
+#include "../../core/PmTilesSource.h"
+#include "../../core/TileCache.h"
 #include "../../core/WebMercator.h"
 
 #include <QActionGroup>
@@ -32,6 +35,7 @@
 #include <QNetworkRequest>
 #include <QPainter>
 #include <QPainterPath>
+#include <QMessageBox>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QToolButton>
@@ -92,6 +96,21 @@ MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
   m_net->setCache(cache);
   connect(m_net, &QNetworkAccessManager::finished, this, &MapWidget::onReply);
 
+  // Archive layers read through a second access manager so their range
+  // answers never reach the shared HTTP cache above.
+  m_archiveNet = new QNetworkAccessManager(this);
+  {
+    QSettings cs;
+    m_cacheCapMb = std::clamp(
+        cs.value(QStringLiteral("map/cacheMb"), 2048).toInt(), 64, 64 * 1024);
+    m_archiveCache = std::make_unique<TileCache>(
+        QStandardPaths::writableLocation(QStandardPaths::CacheLocation) +
+            QStringLiteral("/pmtiles"),
+        qint64(m_cacheCapMb) * 1024 * 1024);
+    if (!m_archiveCache->open())
+      m_archiveCache.reset(); // no disk cache: archives still work, uncached
+  }
+
   QSettings st;
   m_online = st.value(QStringLiteral("map/online"), true).toBool();
   m_base = maplayers::baseIndexOf(
@@ -142,6 +161,29 @@ MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
     group->addAction(a);
     connect(a, &QAction::triggered, this, [this, i] { setBaseLayer(int(i)); });
   }
+  // Downloaded archive maps: how much disk they may take, and a way to empty it.
+  menu->addSeparator();
+  auto *capMenu = menu->addMenu(tr("Downloaded map space"));
+  auto *capGroup = new QActionGroup(capMenu);
+  capGroup->setExclusive(true);
+  for (const int mb : {512, 1024, 2048, 5120, 10240}) {
+    QAction *a = capMenu->addAction(mb >= 1024 ? tr("%1 GB").arg(mb / 1024.0)
+                                               : tr("%1 MB").arg(mb));
+    a->setCheckable(true);
+    a->setChecked(mb == m_cacheCapMb);
+    capGroup->addAction(a);
+    connect(a, &QAction::triggered, this,
+            [this, mb] { setDownloadedMapCapMb(mb); });
+  }
+  QAction *clearAct = menu->addAction(tr("Clear downloaded maps"));
+  connect(clearAct, &QAction::triggered, this, [this] {
+    const double mb = double(downloadedMapBytes()) / (1024.0 * 1024.0);
+    if (QMessageBox::question(this, tr("Clear downloaded maps"),
+                              tr("Delete %1 MB of downloaded map data? It "
+                                 "downloads again when needed.")
+                                  .arg(mb, 0, 'f', 1)) == QMessageBox::Yes)
+      clearDownloadedMaps();
+  });
   m_layerBtn->setMenu(menu);
   m_layerBtn->setText(QStringLiteral("%1 \u25BE")
                           .arg(QString::fromUtf8(layers[size_t(m_base)].name)));
@@ -301,6 +343,24 @@ void MapWidget::setOnline(bool on) {
   update();
 }
 
+qint64 MapWidget::downloadedMapBytes() const {
+  return m_archiveCache ? m_archiveCache->size() : 0;
+}
+
+void MapWidget::setDownloadedMapCapMb(int mb) {
+  m_cacheCapMb = std::clamp(mb, 64, 64 * 1024);
+  QSettings().setValue(QStringLiteral("map/cacheMb"), m_cacheCapMb);
+  if (m_archiveCache)
+    m_archiveCache->setCap(qint64(m_cacheCapMb) * 1024 * 1024);
+}
+
+void MapWidget::clearDownloadedMaps() {
+  if (m_archiveCache)
+    m_archiveCache->clear();
+  m_failedAtMs.clear();
+  update();
+}
+
 void MapWidget::setBaseLayer(int index) {
   const int n = int(maplayers::baseLayers().size());
   m_base = std::clamp(index, 0, n - 1);
@@ -342,6 +402,11 @@ void MapWidget::request(int layer, int z, int x, int y) {
 void MapWidget::pump() {
   while (m_active < kMaxConnections && !m_queue.isEmpty()) {
     const Tile t = m_queue.takeFirst();
+    if (maplayers::baseLayers()[size_t(t.layer)].archive) {
+      ++m_active;
+      sourceFor(t.layer)->requestTile(t.z, t.x, t.y);
+      continue;
+    }
     const QString url = QString::fromStdString(
         maplayers::expand(layerUrl(t.layer).toStdString(), t.z, t.x, t.y));
     QNetworkRequest req{QUrl(url)};
@@ -361,6 +426,77 @@ void MapWidget::pump() {
                    QVariant::fromValue<quint64>(keyOf(t.layer, t.z, t.x, t.y)));
     ++m_active;
   }
+}
+
+PmTilesSource *MapWidget::sourceFor(int layer) {
+  if (PmTilesSource *s = m_sources.value(layer))
+    return s;
+  const QByteArray agent =
+      QStringLiteral("Navigator/%1 (+https://github.com/"
+                     "ragnar-vallhala/navigator)")
+          .arg(QCoreApplication::applicationVersion().isEmpty()
+                   ? QStringLiteral("dev")
+                   : QCoreApplication::applicationVersion())
+          .toUtf8();
+  const QUrl url(QString::fromUtf8(maplayers::baseLayers()[size_t(layer)].url));
+  auto *src =
+      new PmTilesSource(std::make_unique<HttpRangeReader>(
+                            m_archiveNet, m_archiveCache.get(), url, agent),
+                        this);
+  connect(src, &PmTilesSource::tileReady, this,
+          [this, layer](int z, int x, int y, const QByteArray &b) {
+            onArchiveTile(layer, z, x, y, b);
+          });
+  connect(
+      src, &PmTilesSource::tileMissing, this,
+      [this, layer](int z, int x, int y) { onArchiveMissing(layer, z, x, y); });
+  connect(src, &PmTilesSource::tileFailed, this,
+          [this, layer](int z, int x, int y, const QString &why) {
+            onArchiveFailed(layer, z, x, y, why);
+          });
+  m_sources.insert(layer, src);
+  return src;
+}
+
+void MapWidget::onArchiveTile(int layer, int z, int x, int y,
+                              const QByteArray &bytes) {
+  --m_active;
+  const quint64 k = keyOf(layer, z, x, y);
+  m_inFlight.remove(k);
+  QImage img;
+  if (img.loadFromData(bytes)) {
+    m_tiles.insert(k, new QPixmap(QPixmap::fromImage(img)));
+    m_failures = 0;
+    m_lastError.clear();
+  } else {
+    ++m_failures;
+    m_lastError = tr("a map tile could not be decoded");
+    m_failedAtMs.insert(k, QDateTime::currentMSecsSinceEpoch());
+  }
+  pump();
+  update();
+}
+
+void MapWidget::onArchiveMissing(int layer, int z, int x, int y) {
+  --m_active;
+  const quint64 k = keyOf(layer, z, x, y);
+  m_inFlight.remove(k);
+  // Not an error: the archive simply has no tile here (e.g. beyond its zoom).
+  m_failedAtMs.insert(k, QDateTime::currentMSecsSinceEpoch());
+  pump();
+  update();
+}
+
+void MapWidget::onArchiveFailed(int layer, int z, int x, int y,
+                                const QString &why) {
+  --m_active;
+  const quint64 k = keyOf(layer, z, x, y);
+  m_inFlight.remove(k);
+  ++m_failures;
+  m_lastError = why;
+  m_failedAtMs.insert(k, QDateTime::currentMSecsSinceEpoch());
+  pump();
+  update();
 }
 
 void MapWidget::onReply(QNetworkReply *r) {
