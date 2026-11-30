@@ -31,6 +31,9 @@ struct Layer {
   const char *url;         // {z}/{x}/{y} template
   const char *attribution; // always drawn while the layer is on screen
   int maxZoom;             // the provider's deepest zoom
+  // true: `url` is a PMTiles archive (read with Range requests), not a
+  // {z}/{x}/{y} template.
+  bool archive = false;
 };
 
 inline const std::array<Layer, 3> &baseLayers() {
@@ -66,6 +69,15 @@ inline bool templateValid(std::string_view t) {
   return scheme && t.find("{z}") != std::string_view::npos &&
          t.find("{x}") != std::string_view::npos &&
          t.find("{y}") != std::string_view::npos;
+}
+
+// A usable archive URL: http(s), a host, and no tile placeholders.
+inline bool archiveUrlValid(std::string_view u) {
+  const bool https = u.rfind("https://", 0) == 0;
+  const bool http = u.rfind("http://", 0) == 0;
+  const size_t hostAt = https ? 8 : (http ? 7 : 0);
+  return (https || http) && u.size() > hostAt && u[hostAt] != '/' &&
+         u.find('{') == std::string_view::npos;
 }
 
 // The template with the tile's numbers put in; every placeholder, wherever it

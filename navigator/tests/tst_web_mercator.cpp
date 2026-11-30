@@ -112,7 +112,9 @@ private slots:
     QCOMPARE(QString(b[1].id), QString("terrain"));
     QCOMPARE(QString(b[2].id), QString("satellite"));
     for (const auto &l : b) {
-      QVERIFY2(maplayers::templateValid(l.url), l.id);
+      QVERIFY2(l.archive ? maplayers::archiveUrlValid(l.url)
+                         : maplayers::templateValid(l.url),
+               l.id);
       QVERIFY2(QString(l.url).startsWith("https://"), l.id); // never plain http
       QVERIFY2(QString(l.attribution).size() > 10, l.id);    // always credited
       QVERIFY2(l.maxZoom >= 15 && l.maxZoom <= webmerc::kMaxZoom, l.id);
@@ -134,6 +136,18 @@ private slots:
     QVERIFY(!maplayers::templateValid("https://t.example/{z}/{x}.png"));
     QVERIFY(!maplayers::templateValid("t.example/{z}/{x}/{y}.png"));
     QVERIFY(!maplayers::templateValid(""));
+  }
+
+  void anArchiveUrlIsAPlainHttpUrlWithoutPlaceholders() {
+    QVERIFY(maplayers::archiveUrlValid("https://maps.example/a/b.pmtiles"));
+    QVERIFY(maplayers::archiveUrlValid("http://127.0.0.1:8080/x.pmtiles"));
+    QVERIFY(!maplayers::archiveUrlValid("https://t.example/{z}/{x}/{y}.png"));
+    QVERIFY(!maplayers::archiveUrlValid("file:///tmp/x.pmtiles"));
+    QVERIFY(!maplayers::archiveUrlValid("ftp://t.example/x.pmtiles"));
+    QVERIFY(!maplayers::archiveUrlValid("https://"));
+    QVERIFY(!maplayers::archiveUrlValid("https:///x.pmtiles"));
+    QVERIFY(!maplayers::archiveUrlValid("maps.example/x.pmtiles"));
+    QVERIFY(!maplayers::archiveUrlValid(""));
   }
 
   void expandPutsEveryPlaceholderInWhateverOrder() {

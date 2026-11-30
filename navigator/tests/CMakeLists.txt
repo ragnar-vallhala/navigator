@@ -927,6 +927,31 @@ navigator_test(tst_pmtiles
 target_include_directories(tst_pmtiles PRIVATE ${SRC}/core)
 target_link_libraries(tst_pmtiles PRIVATE ZLIB::ZLIB)
 
+# ---- PMTiles source: opens an archive over a RangeReader, serves tiles ------
+navigator_test(tst_pmtiles_source
+    tst_pmtiles_source.cpp
+    ${SRC}/core/PmTilesSource.cpp
+    ${SRC}/core/PmTiles.cpp
+)
+target_include_directories(tst_pmtiles_source PRIVATE ${SRC}/core)
+target_link_libraries(tst_pmtiles_source PRIVATE ZLIB::ZLIB)
+
+# ---- HTTP Range reader over a local test server ----------------------------
+navigator_test(tst_http_range_reader
+    tst_http_range_reader.cpp
+    ${SRC}/core/HttpRangeReader.cpp
+    ${SRC}/core/TileCache.cpp
+)
+target_include_directories(tst_http_range_reader PRIVATE ${SRC}/core)
+target_link_libraries(tst_http_range_reader PRIVATE Qt6::Network)
+
+# ---- Size-capped persistent tile bytes cache (own files, range responses) ---
+navigator_test(tst_tilecache
+    tst_tilecache.cpp
+    ${SRC}/core/TileCache.cpp
+)
+target_include_directories(tst_tilecache PRIVATE ${SRC}/core)
+
 # ---- GPS_RAW: decode through the router and the status text ----------------
 navigator_test(tst_gps_raw
     tst_gps_raw.cpp

@@ -63,6 +63,7 @@ find_package(Qt6 REQUIRED COMPONENTS
     OpenGLWidgets
     Concurrent
 )
+find_package(ZLIB REQUIRED)  # PMTiles directories are gzip
 
 # -------------------------------------------------------
 # Sources
@@ -100,6 +101,10 @@ set(GCS_SOURCES
     src/ui/widgets/NumbersPanel.cpp
     src/ui/widgets/LogsPanel.cpp
     src/core/FaultsModel.cpp
+    src/core/PmTiles.cpp
+    src/core/PmTilesSource.cpp
+    src/core/HttpRangeReader.cpp
+    src/core/TileCache.cpp
     src/core/crc.cpp
     src/core/CommandRegistry.cpp
     src/core/ShortcutsManager.cpp
@@ -181,6 +186,11 @@ set(GCS_HEADERS
     src/ui/widgets/LogsPanel.h
     src/ui/widgets/HomePanelIds.h
     src/core/FaultsModel.h
+    src/core/PmTiles.h
+    src/core/PmTilesSource.h
+    src/core/RangeReader.h
+    src/core/HttpRangeReader.h
+    src/core/TileCache.h
     src/core/Types.h
     src/core/crc.h
     src/core/Command.h
@@ -438,6 +448,7 @@ target_include_directories(Navigator PRIVATE
 )
 
 target_link_libraries(Navigator PRIVATE
+    ZLIB::ZLIB      # PMTiles directories are gzip
     Qt6::Core
     Qt6::Widgets
     Qt6::SerialPort

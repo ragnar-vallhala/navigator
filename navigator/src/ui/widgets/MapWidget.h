@@ -39,9 +39,13 @@
 #include <QString>
 #include <QVector>
 #include <QWidget>
+#include <memory>
 
 class QNetworkAccessManager;
+class PmTilesSource;
+class TileCache;
 class QNetworkReply;
+class QTimer;
 class QToolButton;
 
 class MapWidget : public QWidget {
@@ -69,6 +73,13 @@ public:
 
   int baseLayer() const { return m_base; }
   void setBaseLayer(int index);
+
+  // The downloaded-archive tile cache (PMTiles layers): what it holds, its
+  // size limit, and a way to empty it.
+  qint64 downloadedMapBytes();
+  int downloadedMapCapMb() const { return m_cacheCapMb; }
+  void setDownloadedMapCapMb(int mb);
+  void clearDownloadedMaps();
 
 protected:
   void paintEvent(QPaintEvent *) override;
@@ -102,8 +113,21 @@ private:
   void request(int layer, int z, int x, int y);
   void pump();
   void onReply(QNetworkReply *r);
+  PmTilesSource *sourceFor(int layer);
+  void ensureArchiveCache();
+  void onArchiveTile(int layer, int z, int x, int y, const QByteArray &bytes);
+  void onArchiveMissing(int layer, int z, int x, int y);
+  void onArchiveFailed(int layer, int z, int x, int y, const QString &why);
 
   QNetworkAccessManager *m_net = nullptr;
+  // PMTiles layers: their own network access (no shared HTTP cache, which
+  // cannot hold range answers) and a size-capped disk cache.
+  QNetworkAccessManager *m_archiveNet = nullptr;
+  std::unique_ptr<TileCache> m_archiveCache;
+  QHash<int, PmTilesSource *> m_sources;
+  bool m_archiveCacheTried = false; // the directory scan happens on first use
+  QTimer *m_trimTimer = nullptr;
+  int m_cacheCapMb = 2048;
   QCache<quint64, QPixmap> m_tiles{512};
   QSet<quint64> m_inFlight;
   QHash<quint64, qint64> m_failedAtMs; // retry no sooner than kRetryMs later

@@ -127,17 +127,22 @@ std::optional<Directory> parseDirectory(const QByteArray &plain) {
     return std::nullopt;
   // Each entry takes at least four bytes (one per column), so a count above
   // what is left is a lie -- refuse it before allocating for it.
-  if (count > uint64_t(end - p) / 4)
+  if (count > uint64_t(end - p) / 4 || count > kMaxDirEntries)
     return std::nullopt;
   Directory d;
   d.resize(int(count));
   uint64_t last = 0;
-  for (auto &e : d) { // tile ids, delta coded
+  for (int i = 0; i < d.size(); ++i) { // tile ids, delta coded
     uint64_t v;
     if (!varint(p, end, v) || v > std::numeric_limits<uint64_t>::max() - last)
       return std::nullopt;
+    // Strictly increasing: the lookup is a binary search, and an id repeated
+    // would make "the entry for this tile" mean two things. Only the first
+    // entry may have delta 0 (it is the id itself, and tile 0 exists).
+    if (i > 0 && v == 0)
+      return std::nullopt;
     last += v;
-    e.tileId = last;
+    d[i].tileId = last;
   }
   for (auto &e : d) { // run lengths
     uint64_t v;
@@ -159,6 +164,9 @@ std::optional<Directory> parseDirectory(const QByteArray &plain) {
     if (v == 0) {
       if (i == 0)
         return std::nullopt; // nothing to follow
+      if (d[i - 1].offset >
+          std::numeric_limits<uint64_t>::max() - d[i - 1].length)
+        return std::nullopt; // would wrap
       d[i].offset = d[i - 1].offset + d[i - 1].length;
     } else {
       d[i].offset = v - 1;
