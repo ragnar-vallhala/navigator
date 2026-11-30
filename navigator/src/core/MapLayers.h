@@ -36,8 +36,8 @@ struct Layer {
   bool archive = false;
 };
 
-inline const std::array<Layer, 3> &baseLayers() {
-  static const std::array<Layer, 3> k = {{
+inline const std::array<Layer, 4> &baseLayers() {
+  static const std::array<Layer, 4> k = {{
       {"street", "Street", "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
        "© OpenStreetMap contributors", 19},
       {"terrain", "Terrain", "https://tile.opentopomap.org/{z}/{x}/{y}.png",
@@ -50,6 +50,13 @@ inline const std::array<Layer, 3> &baseLayers() {
        "Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User "
        "Community",
        19},
+      // A PMTiles archive of the OpenStreetMap street map, read with Range
+      // requests from the project's map server: India only, z0-12, PNG. The
+      // tiles it has are kept on disk, so a map flown once shows again
+      // without a network.
+      {"street-india", "Street (India)",
+       "https://maps.navrobotec.in/osm/street-png-z12-20261129.pmtiles",
+       "© OpenStreetMap contributors", 12, true},
   }};
   return k;
 }

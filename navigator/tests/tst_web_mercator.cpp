@@ -107,21 +107,27 @@ private slots:
   // ---- map layers -----------------------------------------------------------
   void baseLayersAreCompleteAndValid() {
     const auto &b = maplayers::baseLayers();
-    QCOMPARE(int(b.size()), 3);
+    QCOMPARE(int(b.size()), 4);
     QCOMPARE(QString(b[0].id), QString("street"));
     QCOMPARE(QString(b[1].id), QString("terrain"));
     QCOMPARE(QString(b[2].id), QString("satellite"));
+    QCOMPARE(QString(b[3].id), QString("street-india"));
+    QVERIFY(b[3].archive); // the only one read from an archive
     for (const auto &l : b) {
       QVERIFY2(l.archive ? maplayers::archiveUrlValid(l.url)
                          : maplayers::templateValid(l.url),
                l.id);
       QVERIFY2(QString(l.url).startsWith("https://"), l.id); // never plain http
       QVERIFY2(QString(l.attribution).size() > 10, l.id);    // always credited
-      QVERIFY2(l.maxZoom >= 15 && l.maxZoom <= webmerc::kMaxZoom, l.id);
+      // A tile service goes deep; an archive is as deep as it was rendered.
+      QVERIFY2(l.maxZoom >= (l.archive ? 10 : 15) &&
+                   l.maxZoom <= webmerc::kMaxZoom,
+               l.id);
     }
   }
 
   void unknownLayerIdFallsBackToStreet() {
+    QCOMPARE(maplayers::baseIndexOf("street-india"), 3);
     QCOMPARE(maplayers::baseIndexOf("satellite"), 2);
     QCOMPARE(maplayers::baseIndexOf("terrain"), 1);
     QCOMPARE(maplayers::baseIndexOf("nonsense"), 0);
