@@ -35,12 +35,14 @@
 #include <QPointer>
 #include <QString>
 #include <QUrl>
+#include <optional>
 
 #include "RangeReader.h"
+#include "TileCache.h"
 
 class QNetworkAccessManager;
 class QNetworkReply;
-class TileCache;
+class AsyncTileCache;
 
 class HttpRangeReader : public RangeReader {
 public:
@@ -48,8 +50,9 @@ public:
   static constexpr qint64 kFallbackFreshSec = qint64(24) * 3600;
 
   // `nam` and `cache` must outlive the reader. `cache` may be null.
-  HttpRangeReader(QNetworkAccessManager *nam, TileCache *cache, const QUrl &url,
-                  const QByteArray &userAgent, QObject *parent = nullptr);
+  HttpRangeReader(QNetworkAccessManager *nam, AsyncTileCache *cache,
+                  const QUrl &url, const QByteArray &userAgent,
+                  QObject *parent = nullptr);
 
   void readHead(RangeDone done) override;
   void read(quint64 offset, quint64 length, RangeDone done) override;
@@ -57,6 +60,8 @@ public:
 
 private:
   void fetch(quint64 offset, quint64 length, bool head, RangeDone done);
+  void afterCache(const QString &key, quint64 offset, quint64 length, bool head,
+                  const std::optional<TileCache::Entry> &hit, RangeDone done);
   void network(const QString &key, quint64 offset, quint64 length, bool head,
                const QByteArray &etag, const QByteArray &stale, RangeDone done);
   QString keyFor(quint64 offset, quint64 length, bool head) const;
@@ -65,7 +70,7 @@ private:
   void markChanged();
 
   QNetworkAccessManager *m_nam;
-  TileCache *m_cache;
+  AsyncTileCache *m_cache;
   QUrl m_url;
   QByteArray m_agent;
   QByteArray m_archiveEtag;  // of the head; empty until known (or none sent)

@@ -43,7 +43,7 @@
 
 class QNetworkAccessManager;
 class PmTilesSource;
-class TileCache;
+class AsyncTileCache;
 class QNetworkReply;
 class QTimer;
 class QToolButton;
@@ -77,6 +77,8 @@ public:
   // The downloaded-archive tile cache (PMTiles layers): what it holds, its
   // size limit, and a way to empty it.
   qint64 downloadedMapBytes();
+  // False until the cache directory was scanned (then the size is partial).
+  bool downloadedMapSizeKnown();
   int downloadedMapCapMb() const { return m_cacheCapMb; }
   void setDownloadedMapCapMb(int mb);
   void clearDownloadedMaps();
@@ -123,10 +125,8 @@ private:
   // PMTiles layers: their own network access (no shared HTTP cache, which
   // cannot hold range answers) and a size-capped disk cache.
   QNetworkAccessManager *m_archiveNet = nullptr;
-  std::unique_ptr<TileCache> m_archiveCache;
+  std::unique_ptr<AsyncTileCache> m_archiveCache;
   QHash<int, PmTilesSource *> m_sources;
-  bool m_archiveCacheTried = false; // the directory scan happens on first use
-  QTimer *m_trimTimer = nullptr;
   int m_cacheCapMb = 2048;
   QCache<quint64, QPixmap> m_tiles{512};
   QSet<quint64> m_inFlight;

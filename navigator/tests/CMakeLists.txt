@@ -941,6 +941,7 @@ navigator_test(tst_http_range_reader
     tst_http_range_reader.cpp
     ${SRC}/core/HttpRangeReader.cpp
     ${SRC}/core/TileCache.cpp
+    ${SRC}/core/AsyncTileCache.cpp
 )
 target_include_directories(tst_http_range_reader PRIVATE ${SRC}/core)
 target_link_libraries(tst_http_range_reader PRIVATE Qt6::Network)
@@ -951,6 +952,14 @@ navigator_test(tst_tilecache
     ${SRC}/core/TileCache.cpp
 )
 target_include_directories(tst_tilecache PRIVATE ${SRC}/core)
+
+# ---- The tile cache on its own thread -------------------------------------
+navigator_test(tst_asynctilecache
+    tst_asynctilecache.cpp
+    ${SRC}/core/TileCache.cpp
+    ${SRC}/core/AsyncTileCache.cpp
+)
+target_include_directories(tst_asynctilecache PRIVATE ${SRC}/core)
 
 # ---- GPS_RAW: decode through the router and the status text ----------------
 navigator_test(tst_gps_raw

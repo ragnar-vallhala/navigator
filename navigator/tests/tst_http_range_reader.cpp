@@ -19,7 +19,7 @@
 
 #include "HttpRangeReader.h"
 #include "PmTiles.h"
-#include "TileCache.h"
+#include "AsyncTileCache.h"
 
 #include <QNetworkAccessManager>
 #include <QTcpServer>
@@ -155,6 +155,13 @@ QByteArray pattern(int n) {
 
 } // namespace
 
+// Whether the cache holds `key`, asked on the cache's own thread.
+static bool hasEntry(AsyncTileCache &c, const QString &key) {
+  bool r = false;
+  c.onWorker([&](TileCache &t) { r = t.get(key, 0).has_value(); });
+  return r;
+}
+
 class TstHttpRangeReader : public QObject {
   Q_OBJECT
 private slots:
@@ -162,8 +169,7 @@ private slots:
     Server srv;
     srv.body = pattern(100000);
     QTemporaryDir t;
-    TileCache cache(t.path(), 1 << 20);
-    QVERIFY(cache.open());
+    AsyncTileCache cache(t.path(), 1 << 20);
     QNetworkAccessManager nam;
     HttpRangeReader rd(&nam, &cache, srv.url(), "test");
     Got g;
@@ -197,8 +203,7 @@ private slots:
     srv.body = pattern(5000);
     srv.cacheControl = "max-age=0";
     QTemporaryDir t;
-    TileCache cache(t.path(), 1 << 20);
-    QVERIFY(cache.open());
+    AsyncTileCache cache(t.path(), 1 << 20);
     QNetworkAccessManager nam;
     HttpRangeReader rd(&nam, &cache, srv.url(), "test");
     Got g;
@@ -219,13 +224,13 @@ private slots:
     srv.body = pattern(5000);
     srv.cacheControl = "no-store";
     QTemporaryDir t;
-    TileCache cache(t.path(), 1 << 20);
-    QVERIFY(cache.open());
+    AsyncTileCache cache(t.path(), 1 << 20);
     QNetworkAccessManager nam;
     HttpRangeReader rd(&nam, &cache, srv.url(), "test");
     Got g;
     rd.read(0, 100, into(g));
     QTRY_VERIFY(g.done);
+    cache.flush();
     QCOMPARE(cache.count(), 0);
   }
 
@@ -251,14 +256,14 @@ private slots:
     srv.body = pattern(5000);
     srv.badContentRange = true;
     QTemporaryDir t;
-    TileCache cache(t.path(), 1 << 20);
-    QVERIFY(cache.open());
+    AsyncTileCache cache(t.path(), 1 << 20);
     QNetworkAccessManager nam;
     HttpRangeReader rd(&nam, &cache, srv.url(), "test");
     Got g;
     rd.read(10, 20, into(g));
     QTRY_VERIFY(g.done);
     QVERIFY(!g.r.ok);
+    cache.flush();
     QCOMPARE(cache.count(), 0); // and nothing wrong was cached
   }
 
@@ -293,8 +298,7 @@ private slots:
     srv.body = pattern(5000);
     srv.cacheControl = "max-age=3600"; // everything stays fresh
     QTemporaryDir t;
-    TileCache cache(t.path(), 1 << 20);
-    QVERIFY(cache.open());
+    AsyncTileCache cache(t.path(), 1 << 20);
     QNetworkAccessManager nam;
     {
       HttpRangeReader rd(&nam, &cache, srv.url(), "test");
@@ -325,8 +329,7 @@ private slots:
     srv.body = pattern(5000);
     srv.cacheControl = "max-age=3600"; // the head stays fresh in the cache
     QTemporaryDir t;
-    TileCache cache(t.path(), 1 << 20);
-    QVERIFY(cache.open());
+    AsyncTileCache cache(t.path(), 1 << 20);
     QNetworkAccessManager nam;
     HttpRangeReader rd(&nam, &cache, srv.url(), "test");
     Got h, g;
@@ -344,7 +347,7 @@ private slots:
     QVERIFY(!c.r.ok);
     QVERIFY(c.r.changed);
     // The old head is gone from the cache: it would come back fresh forever.
-    QVERIFY(!cache.get(srv.url().toString() + "#head", 0).has_value());
+    QVERIFY(!hasEntry(cache, srv.url().toString() + "#head"));
     // After reset the reader serves the new file.
     rd.reset();
     Got h2, g2;
@@ -397,8 +400,7 @@ private slots:
 
   void aStaleCopyServesWhenTheServerIsGone() {
     QTemporaryDir t;
-    TileCache cache(t.path(), 1 << 20);
-    QVERIFY(cache.open());
+    AsyncTileCache cache(t.path(), 1 << 20);
     TileCache::Meta m;
     m.storedMs = 1;
     m.expiresMs = 2; // long stale

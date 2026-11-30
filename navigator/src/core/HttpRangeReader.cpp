@@ -18,7 +18,7 @@
 #include "HttpRangeReader.h"
 
 #include "PmTiles.h"
-#include "TileCache.h"
+#include "AsyncTileCache.h"
 
 #include <QDateTime>
 #include <QNetworkAccessManager>
@@ -61,9 +61,9 @@ RangeResult failResult(const QString &why, bool changed = false) {
 }
 } // namespace
 
-HttpRangeReader::HttpRangeReader(QNetworkAccessManager *nam, TileCache *cache,
-                                 const QUrl &url, const QByteArray &userAgent,
-                                 QObject *parent)
+HttpRangeReader::HttpRangeReader(QNetworkAccessManager *nam,
+                                 AsyncTileCache *cache, const QUrl &url,
+                                 const QByteArray &userAgent, QObject *parent)
     : RangeReader(parent), m_nam(nam), m_cache(cache), m_url(url),
       m_agent(userAgent) {}
 
@@ -109,32 +109,49 @@ void HttpRangeReader::fetch(quint64 offset, quint64 length, bool head,
     return;
   }
   const QString key = keyFor(offset, length, head);
+  if (!m_cache) {
+    network(key, offset, length, head, {}, {}, std::move(done));
+    return;
+  }
+  // The cache answers from its own thread; `this` as the context drops the
+  // answer if the reader is gone by then.
+  m_cache->get(this, key, QDateTime::currentMSecsSinceEpoch(),
+               [this, key, offset, length, head, done = std::move(done)](
+                   std::optional<TileCache::Entry> hit) mutable {
+                 afterCache(key, offset, length, head, hit, std::move(done));
+               });
+}
+
+void HttpRangeReader::afterCache(const QString &key, quint64 offset,
+                                 quint64 length, bool head,
+                                 const std::optional<TileCache::Entry> &hit,
+                                 RangeDone done) {
+  if (m_changed) { // found out while the cache was being read
+    done(failResult(tr("the map archive changed on the server"), true));
+    return;
+  }
   QByteArray etag, stale;
-  if (m_cache) {
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    if (const auto hit = m_cache->get(key, now)) {
-      // A range must be exactly as long as asked for (the head may be shorter
-      // when the archive is); and without an ETag to key it by, it must be
-      // newer than the head in use.
-      const bool lengthOk = head ? quint64(hit->data.size()) <= length
-                                 : quint64(hit->data.size()) == length;
-      const bool versionOk = head || !m_archiveEtag.isEmpty() ||
-                             hit->meta.storedMs >= m_headStoredMs;
-      if (!lengthOk || !versionOk) {
-        m_cache->remove(key);
-      } else if (hit->fresh) {
-        if (head) {
-          m_archiveEtag = hit->meta.etag;
-          m_headStoredMs = hit->meta.storedMs;
-          m_haveHead = true;
-        }
-        QTimer::singleShot(0, this,
-                           [done, d = hit->data] { done(okResult(d)); });
-        return;
-      } else {
-        etag = hit->meta.etag;
-        stale = hit->data;
+  if (hit) {
+    // A range must be exactly as long as asked for (the head may be shorter
+    // when the archive is); and without an ETag to key it by, it must be
+    // newer than the head in use.
+    const bool lengthOk = head ? quint64(hit->data.size()) <= length
+                               : quint64(hit->data.size()) == length;
+    const bool versionOk = head || !m_archiveEtag.isEmpty() ||
+                           hit->meta.storedMs >= m_headStoredMs;
+    if (!lengthOk || !versionOk) {
+      m_cache->remove(key);
+    } else if (hit->fresh) {
+      if (head) {
+        m_archiveEtag = hit->meta.etag;
+        m_headStoredMs = hit->meta.storedMs;
+        m_haveHead = true;
       }
+      done(okResult(hit->data));
+      return;
+    } else {
+      etag = hit->meta.etag;
+      stale = hit->data;
     }
   }
   network(key, offset, length, head, etag, stale, std::move(done));

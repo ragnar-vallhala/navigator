@@ -105,6 +105,7 @@ set(GCS_SOURCES
     src/core/PmTilesSource.cpp
     src/core/HttpRangeReader.cpp
     src/core/TileCache.cpp
+    src/core/AsyncTileCache.cpp
     src/core/crc.cpp
     src/core/CommandRegistry.cpp
     src/core/ShortcutsManager.cpp
@@ -191,6 +192,7 @@ set(GCS_HEADERS
     src/core/RangeReader.h
     src/core/HttpRangeReader.h
     src/core/TileCache.h
+    src/core/AsyncTileCache.h
     src/core/Types.h
     src/core/crc.h
     src/core/Command.h
