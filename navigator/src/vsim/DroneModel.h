@@ -65,6 +65,10 @@ struct DroneModel {
   // z is above the motor bell, i.e. negative).
   std::array<std::array<float, 3>, 4> hub{};
   float visualPropRadius = 0.0f; // blade radius actually modelled [m]
+  // How far the whole model (body and hubs) was lifted so its lowest point
+  // rests on body z = 0, the plane the engine rests the vehicle on [m, up].
+  // Anything drawn at the layout positions (editor markers) moves up by it.
+  float lift = 0.0f;
   int bladeCount = 2;
   // Axis-aligned bounds of body + props placed at their hubs.
   std::array<float, 3> bmin{}, bmax{};
@@ -73,6 +77,21 @@ struct DroneModel {
 // Never fails: odd input (zero radius, coincident / fewer than 4 distinct
 // positions, NaNs) falls back to a default square layout of the same scale.
 DroneModel buildDroneModel(const DroneModelInput &in);
+
+// Third-person orbit distances that suit a model: its half-span (farthest hub
+// plus prop radius) sets the default distance and how close the camera may go,
+// so a 65 mm whoop and a 10-inch both fill the view instead of a fixed 4 m.
+struct OrbitRange {
+  float def = 4.0f; // default distance [m]
+  float min = 0.5f; // closest zoom [m]
+  float max = 50.0f; // farthest zoom [m]
+};
+OrbitRange orbitRangeFor(const DroneModel &m);
+
+// Near clip plane for the chase camera at orbit distance `radius`: a quarter of
+// the distance, never beyond `maxNear`, so a camera zoomed right up to a small
+// model does not cut it off (a fixed near plane would clip a whoop whole).
+float chaseNearPlane(float radius, float maxNear);
 
 // Colours shared with the renderer (blur disc tint).
 std::array<float, 3> propTipColor(int spinSign);

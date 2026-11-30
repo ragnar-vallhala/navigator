@@ -42,6 +42,15 @@ struct HelipadParams {
   // skirt 1.3 m below the centre surface). <= 0 disables the footprint screen.
   float maxReliefM = 0.6f;
   int ringPoints = 16;
+  // Optional veto (x, y, clearance radius [m]): true where a pad must not go,
+  // e.g. in or beside a pond, whose flat bed would otherwise pass the screens.
+  std::function<bool(float, float, float)> blocked;
+  float blockedClearM = 12.0f; // clearance asked of `blocked` beyond the footprint
+  // Optional (x, y, radius) -> sampler of the meshed surface valid within
+  // `radius` of (x, y), used for the footprint-relief screen instead of
+  // `surface`. It lets a caller serve the ring's 17 samples from one local
+  // window; the answer must be the same surface.
+  std::function<HeightFn(float, float, float)> footprintSurface;
 };
 
 // Largest |h(ring point) - h(centre)| over the footprint ring [m].
@@ -54,5 +63,16 @@ float helipadRelief(const HeightFn &surface, float x, float y, float radiusM,
 std::vector<PgVec3> helipadsAround(const HeightFn &surface, const HeightFn &raw,
                                    float cx, float cy, float range,
                                    const HelipadParams &p = HelipadParams());
+
+// The solid the physics needs for pads: for every pad whose centre lies inside
+// the rectangle [x0,x1] x [y0,y1] grown by radiusM, a deck cap at the deck top
+// and a side wall down to the terrain, `segments` around the ring. Every triangle
+// is emitted with BOTH windings so it collides whatever the BVH's sidedness (the
+// vehicle must rest on the deck top). A pure function of its inputs, so it runs
+// on any thread.
+std::vector<PgVec3> helipadCollisionSoup(const std::vector<PgVec3> &pads,
+                                         float x0, float y0, float x1, float y1,
+                                         float radiusM, float deckM,
+                                         int segments = 20);
 
 } // namespace vsim::procgen

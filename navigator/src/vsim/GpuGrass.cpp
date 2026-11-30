@@ -16,6 +16,7 @@
  */
 #include "GpuGrass.h"
 
+#include <QByteArray>
 #include <QOpenGLExtraFunctions>
 #include <QVector2D>
 #include <QtGlobal>
@@ -90,9 +91,14 @@ const char *kFill = R"GLSL(
 layout(local_size_x=16, local_size_y=16) in;
 layout(r32f, binding=0) writeonly uniform image2D heightImg;
 uniform uint u_seed;
-uniform float u_heightM, u_featureM, u_macroM, u_lacunarity, u_gain, u_mountainMix;
+uniform float u_heightM, u_featureM, u_macroM, u_lacunarity, u_gain, u_mountainMix, u_ridgeSoft;
+uniform float u_mountainBias, u_flatR, u_padH, u_reliefM;
 uniform int u_octaves, u_texSize;
 uniform vec2 u_regionMin; uniform float u_regionSize;
+// Slope-capped mesh surface (see kErode): the eroded node grid, sampled with the
+// mesh's own two-triangle interpolation. u_capOn=0 -> the bare field.
+layout(r32f, binding=1) readonly uniform image2D nodeImg;
+uniform int u_capOn; uniform ivec2 u_nodeOrigin; uniform float u_nodeStep;
 uint hash32(uint x){ x^=x>>16; x*=0x7feb352du; x^=x>>15; x*=0x846ca68bu; x^=x>>16; return x; }
 uint hash2(int ix,int iy,uint seed){ uint h=uint(ix)*0x9e3779b1u; h^=uint(iy)*0x85ebca77u; h^=seed*0xc2b2ae3du; return hash32(h); }
 void cg(int ix,int iy,uint seed,out float gx,out float gy){ uint h=hash2(ix,iy,seed); float a=(float(h)/4294967296.0)*6.2831853; gx=cos(a); gy=sin(a); }
@@ -102,12 +108,12 @@ float grad(float x,float y,uint seed){ int x0=int(floor(x)),y0=int(floor(y)),x1=
   float n00=a*fx+b*fy,n10=c*(fx-1.0)+d*fy,n01=e*fx+f*(fy-1.0),n11=g*(fx-1.0)+h2*(fy-1.0);
   float u=fade(fx),v=fade(fy); return mix(mix(n00,n10,u),mix(n01,n11,u),v)*1.4142136; }
 float fbm(float x,float y,uint s,int o,float l,float gn){ float su=0.,a=1.,fr=1.,n=0.; for(int i=0;i<o;++i){su+=a*grad(x*fr,y*fr,s);n+=a;a*=gn;fr*=l;} return n>0.?su/n:0.; }
-float ridged(float x,float y,uint s,int o,float l,float gn){ float su=0.,a=1.,fr=1.,n=0.; for(int i=0;i<o;++i){float r=1.-abs(grad(x*fr,y*fr,s));r*=r;su+=a*r;n+=a;a*=gn;fr*=l;} return n>0.?su/n:0.; }
+float ridged(float x,float y,uint s,int o,float l,float gn){ float su=0.,a=1.,fr=1.,n=0.; for(int i=0;i<o;++i){float gv=grad(x*fr,y*fr,s);float r=1.-(u_ridgeSoft>0.?sqrt(gv*gv+u_ridgeSoft*u_ridgeSoft)-u_ridgeSoft:abs(gv));r*=r;su+=a*r;n+=a;a*=gn;fr*=l;} return n>0.?su/n:0.; }
 float ss(float e0,float e1,float x){ float t=clamp((x-e0)/(e1-e0),0.,1.); return t*t*(3.-2.*t); }
-float terrainHeight(float wx,float wy){
+float rawHeight(float wx,float wy){
   uint sM=u_seed^0x68bc21ebu,sW=u_seed^0xb5297a4du,sH=u_seed,sN=u_seed^0x9e3779b9u;
   float mF=1.0/u_macroM,bF=1.0/u_featureM;
-  float ma=ss(0.40,0.68,fbm(wx*mF,wy*mF,sM,3,2.0,0.5)*0.5+0.5);
+  float ma=ss(0.40,0.68,clamp(fbm(wx*mF,wy*mF,sM,3,2.0,0.5)*0.5+0.5+u_mountainBias,0.,1.));
   float nx=wx*bF,ny=wy*bF;
   float wxw=nx+0.9*fbm(nx*0.5,ny*0.5,sW,3,2.0,0.5);
   float wyw=ny+0.9*fbm(nx*0.5+5.2,ny*0.5+1.3,sW,3,2.0,0.5);
@@ -115,11 +121,96 @@ float terrainHeight(float wx,float wy){
   float mu=pow(clamp(ridged(wxw,wyw,sN,min(u_octaves,4),u_lacunarity,0.55),0.,1.),0.7);
   return clamp(0.10*ru+ma*(u_mountainMix*mu+0.35*ru),0.,1.)*u_heightM;
 }
+// Mirrors TerrainField::reliefHeight / withRelief / baseHeight: hummocks and the
+// flattened spawn pad, which the mesh has and a bare rawHeight does not.
+float reliefHeight(float wx,float wy){
+  if(u_reliefM<=0.) return 0.;
+  float n=fbm(wx/30.,wy/30.,u_seed^0x7f4a7c15u,2,2.0,0.5);
+  return u_reliefM*clamp(0.5+0.6*n,0.,1.);
+}
+float withRelief(float h,float r){ return min(h+r,max(h,u_heightM)); }
+float baseTerrainHeight(float wx,float wy){
+  float h=rawHeight(wx,wy);
+  if(u_flatR<=0.) return withRelief(h,reliefHeight(wx,wy));
+  float t=ss(u_flatR,2.5*u_flatR,length(vec2(wx,wy)));
+  return withRelief(u_padH+(h-u_padH)*t,t*reliefHeight(wx,wy));
+}
+// Mirrors WaterField::carve. The ponds themselves come from the CPU (their rim
+// sampling is too heavy per texel): one record per world cell, 3 vec4 each,
+// laid out row by row from cell u_wOrg: {cx,cy,shore radius,bank},
+// {level,depth,amp2,amp3}, {phase2,phase3,present,0}.
+layout(std430, binding=5) readonly buffer WaterBuf { vec4 wb[]; };
+uniform ivec2 u_wOrg, u_wDim; uniform float u_wCellM;
+float carveWater(float wx,float wy,float hb){
+  if(u_wDim.x<=0||u_wDim.y<=0) return hb;
+  ivec2 c=ivec2(floor(vec2(wx,wy)/u_wCellM))-u_wOrg;
+  if(c.x<0||c.y<0||c.x>=u_wDim.x||c.y>=u_wDim.y) return hb;
+  int k=(c.y*u_wDim.x+c.x)*3;
+  vec4 C=wb[k+2];
+  if(C.z<0.5) return hb;
+  vec4 A=wb[k], B=wb[k+1];
+  vec2 dv=vec2(wx,wy)-A.xy;
+  float d=length(dv);
+  float ang=(d>1e-6)?atan(dv.y,dv.x):0.0;
+  float R=A.z*(1.0+B.z*sin(2.0*ang+C.x)+B.w*sin(3.0*ang+C.y));
+  if(d>=R+A.w) return hb;
+  float q=d/R;
+  float bowl=q<1.0?1.0-q*q:0.0;
+  float target=B.x-B.y*bowl;
+  float s=1.0-ss(R,R+A.w,d);
+  float h=hb+(target-hb)*s;
+  return d>=R?max(h,B.x):h;
+}
+float terrainHeight(float wx,float wy){
+  return carveWater(wx,wy,baseTerrainHeight(wx,wy));
+}
 void main(){
   ivec2 id=ivec2(gl_GlobalInvocationID.xy);
   if(id.x>=u_texSize||id.y>=u_texSize) return;
   vec2 wp=u_regionMin+((vec2(id)+0.5)/float(u_texSize))*u_regionSize;
+  float h;
+  if(u_capOn!=0){
+    vec2 q=wp/u_nodeStep; ivec2 c=ivec2(floor(q)); vec2 f=q-vec2(c); ivec2 l=c-u_nodeOrigin;
+    float h00=imageLoad(nodeImg,l).r, h10=imageLoad(nodeImg,l+ivec2(1,0)).r;
+    float h01=imageLoad(nodeImg,l+ivec2(0,1)).r, h11=imageLoad(nodeImg,l+ivec2(1,1)).r;
+    h=(f.x>=f.y)?h00+(h10-h00)*f.x+(h11-h10)*f.y:h00+(h11-h01)*f.x+(h01-h00)*f.y;
+  } else h=terrainHeight(wp.x,wp.y);
+  imageStore(heightImg, id, vec4(h));
+}
+)GLSL";
+
+// Raw field height at the mesh's node lattice (global multiples of u_nodeStep,
+// the same nodes meshFieldChunk samples), into heightImg. Built from kFill's
+// terrain functions at init (see nodesSource()).
+const char *kNodesMain = R"GLSL(
+uniform int u_nodeN; // (u_nodeOrigin / u_nodeStep come from kFill)
+void main(){
+  ivec2 id=ivec2(gl_GlobalInvocationID.xy);
+  if(id.x>=u_nodeN||id.y>=u_nodeN) return;
+  vec2 wp=vec2(u_nodeOrigin+id)*u_nodeStep;
   imageStore(heightImg, id, vec4(terrainHeight(wp.x,wp.y)));
+}
+)GLSL";
+
+// One pass of procgen::erodeSlopeCap on the node grid: a node drops to at most
+// maxStep above its lowest axis neighbour (sqrt(2) maxStep above its lowest
+// diagonal one). Border nodes pass through, as on the CPU.
+const char *kErode = R"GLSL(
+#version 430 core
+layout(local_size_x=16, local_size_y=16) in;
+layout(r32f, binding=0) readonly uniform image2D src;
+layout(r32f, binding=1) writeonly uniform image2D dst;
+uniform int u_nodeN; uniform float u_maxStep;
+void main(){
+  ivec2 id=ivec2(gl_GlobalInvocationID.xy);
+  if(id.x>=u_nodeN||id.y>=u_nodeN) return;
+  float c=imageLoad(src,id).r;
+  if(id.x<1||id.y<1||id.x>=u_nodeN-1||id.y>=u_nodeN-1){ imageStore(dst,id,vec4(c)); return; }
+  float lo=min(min(imageLoad(src,id+ivec2(-1,0)).r,imageLoad(src,id+ivec2(1,0)).r),
+               min(imageLoad(src,id+ivec2(0,-1)).r,imageLoad(src,id+ivec2(0,1)).r));
+  float dg=min(min(imageLoad(src,id+ivec2(-1,-1)).r,imageLoad(src,id+ivec2(1,-1)).r),
+               min(imageLoad(src,id+ivec2(-1,1)).r,imageLoad(src,id+ivec2(1,1)).r));
+  imageStore(dst,id,vec4(min(c,min(lo+u_maxStep,dg+1.41421356*u_maxStep))));
 }
 )GLSL";
 
@@ -252,25 +343,18 @@ const char *kFrag = R"GLSL(
 in vec3 v_color; in vec3 v_world; in vec3 v_normal; in float v_hf; in float v_flower;
 in float v_across;
 out vec4 o_color;
-uniform vec3 u_campos, u_sundir; uniform float u_fogdensity, u_fogstart;
-uniform sampler2D u_shadowtex; uniform mat4 u_lightvp; uniform float u_shadowon;
+uniform vec3 u_campos; uniform float u_fogdensity, u_fogstart;
 // Live look knobs (procgen::GrassLook).
 uniform float u_sunint, u_ambstr, u_brightness, u_tipwarm, u_backlight, u_sheen,
               u_veinstr, u_rootao;
-vec3 skyColor(vec3 dir){
-  float up=-dir.z;
-  vec3 z=vec3(0.15,0.35,0.66),h=vec3(0.80,0.86,0.93),g=vec3(0.16,0.18,0.22);
-  return (up>=0.0)?mix(h,z,pow(clamp(up,0.0,1.0),0.45)):mix(h,g,clamp(-up*2.5,0.0,1.0));
-}
-float shadowFactor(vec3 wpos){
-  if(u_shadowon<0.5) return 1.0;
-  vec4 lp=u_lightvp*vec4(wpos,1.0); vec3 p=lp.xyz/lp.w*0.5+0.5;
-  if(p.x<=0.0||p.x>=1.0||p.y<=0.0||p.y>=1.0||p.z>=1.0) return 1.0;
-  float bias=0.0030, texel=1.0/2048.0, s=0.0;
-  for(int dx=-1;dx<=1;++dx)for(int dy=-1;dy<=1;++dy){
-    float d=texture(u_shadowtex,p.xy+vec2(dx,dy)*texel).r;
-    s+=(p.z-bias>d)?0.0:1.0; }
-  return s/9.0;
+// skyColor / fogColor / u_sundir come from Atmosphere.h, spliced in below, then
+// the cascade shadow lookup (ShadowCascades.h).
+//@ATMOSPHERE@
+//@CASCADES@
+// Blades are thin: no receiver-plane bias, a flat per-texel one, and the lookup
+// is offset along world up (the blade sits on the ground it grows from).
+float shadowFactor(vec3 wpos, vec3 sunDir){
+  return csmVisibility(wpos, vec3(0.0,0.0,-1.0), normalize(sunDir), false);
 }
 void main(){
   // Hue shift along the blade: deep blue-green roots in shadow -> blade colour ->
@@ -304,8 +388,10 @@ void main(){
   // Steep vertical light gradient: the canopy heavily occludes its own base, so
   // the lower blade falls to near-black and the lit band sits high near the tips.
   float ao=mix(u_rootao,1.0,smoothstep(0.0,0.42,v_hf));
-  float sh=shadowFactor(v_world);   // 1 lit .. 0 in terrain shadow
-  vec3 col=albedo*(ambient + sunCol*wrap*0.95*sh)*ao;
+  float sh=shadowFactor(v_world,sun);   // 1 lit .. 0 in terrain shadow
+  // Shadowed blades get the same sky-tinted fill as the terrain, so a shadow does
+  // not go black where the grass meets the ground.
+  vec3 col=albedo*(ambient + shadowFill()*u_ambstr*(1.0-clamp(wrap*sh,0.0,1.0)) + sunCol*wrap*0.95*sh)*ao;
 
   vec3 toFrag=v_world-u_campos; float dist=length(toFrag);
   vec3 vdir=dist>1e-4?toFrag/dist:vec3(0.0,0.0,1.0);
@@ -331,9 +417,18 @@ void main(){
 
   float fd=max(dist-u_fogstart,0.0)*u_fogdensity;
   float fog=1.0-exp(-fd*fd);
-  o_color=vec4(mix(col,skyColor(vdir),clamp(fog,0.0,1.0)),1.0);
+  o_color=vec4(mix(col,fogColor(vdir),clamp(fog,0.0,1.0)),1.0);
 }
 )GLSL";
+
+// kFrag with the shared sky/sun GLSL spliced in at its marker, so the grass
+// fades into the same sky as the terrain.
+QByteArray fragmentSource() {
+  QByteArray src(kFrag);
+  src.replace("//@ATMOSPHERE@", kAtmosphereGLSL);
+  src.replace("//@CASCADES@", cascadeShadowSource());
+  return src;
+}
 
 } // namespace
 
@@ -346,6 +441,11 @@ void main(){
 // density contrast at each crossover is far smaller, so the dense->sparse
 // handoff no longer reads as a tonal band/seam, while still reaching the horizon.
 static constexpr int kNumRings = GpuGrass::kRings;
+// Slope-cap node grid: erosion iterations (= procgen kErodeIters), the apron
+// that keeps the nodes in use exact (> iterations), and the largest side.
+static constexpr int kErodeIters = 6;
+static constexpr int kNodeApron = 8;
+static constexpr int kNodeCap = 1024;
 static constexpr float kRingMul[kNumRings] = {1.0f, 2.5f, 6.0f, 14.0f};
 // Blade segment count per ring (LOD): near rings get a smooth arch, far rings a
 // coarse 2-quad blade — far blades are tiny on screen so the silhouette holds.
@@ -358,18 +458,29 @@ bool GpuGrass::init(QOpenGLExtraFunctions *gl) {
   fill_ = std::make_unique<QOpenGLShaderProgram>();
   comp_ = std::make_unique<QOpenGLShaderProgram>();
   draw_ = std::make_unique<QOpenGLShaderProgram>();
-  if (!fill_->addShaderFromSourceCode(QOpenGLShader::Compute, kFill) ||
+  // The node pass shares kFill's terrain functions (everything before main()).
+  const QByteArray fillSrc(kFill);
+  const QByteArray nodesSrc =
+      fillSrc.left(fillSrc.indexOf("void main(){")) + QByteArray(kNodesMain);
+  nodes_ = std::make_unique<QOpenGLShaderProgram>();
+  erode_ = std::make_unique<QOpenGLShaderProgram>();
+  if (!fill_->addShaderFromSourceCode(QOpenGLShader::Compute, fillSrc) ||
       !fill_->link() ||
+      !nodes_->addShaderFromSourceCode(QOpenGLShader::Compute, nodesSrc) ||
+      !nodes_->link() ||
+      !erode_->addShaderFromSourceCode(QOpenGLShader::Compute, kErode) ||
+      !erode_->link() ||
       !comp_->addShaderFromSourceCode(QOpenGLShader::Compute, kCompute) ||
       !comp_->link()) {
     qInfo("[GpuGrass] compute unavailable -> CPU flora fallback. log:\n%s%s",
-          fill_->log().toLocal8Bit().constData(),
+          (fill_->log() + nodes_->log() + erode_->log()).toLocal8Bit().constData(),
           comp_->log().toLocal8Bit().constData());
     release(gl);
     return false; // compute unsupported -> caller falls back to CPU flora
   }
   if (!draw_->addShaderFromSourceCode(QOpenGLShader::Vertex, kVert) ||
-      !draw_->addShaderFromSourceCode(QOpenGLShader::Fragment, kFrag) ||
+      !draw_->addShaderFromSourceCode(QOpenGLShader::Fragment,
+                                      fragmentSource()) ||
       !draw_->link()) {
     qInfo("[GpuGrass] draw program failed: %s",
           draw_->log().toLocal8Bit().constData());
@@ -381,6 +492,7 @@ bool GpuGrass::init(QOpenGLExtraFunctions *gl) {
   gl->glGenBuffers(kNumRings, ssbo_);
   gl->glGenBuffers(kNumRings, indirect_);
   gl->glGenBuffers(kNumRings, counter_);
+  gl->glGenBuffers(1, &waterBuf_);
 
   // Each ring owns a buffer holding up to one grid's worth of blades (a candidate
   // appends at most once). Allocate it BEFORE wiring its vertex attributes (some
@@ -417,6 +529,11 @@ bool GpuGrass::init(QOpenGLExtraFunctions *gl) {
 
 void GpuGrass::setParams(const Params &p) {
   params_ = p;
+  // Spawn-pad level the fill shader flattens toward: the mesh's own height at
+  // the origin (ponds keep clear of it, so no basin is in it).
+  const procgen::FieldParams f = maskField();
+  cpuField_ = std::make_unique<procgen::TerrainField>(f);
+  padH_ = cpuField_->height(0.0f, 0.0f);
   ++maskGen_; // field / palette may have changed: rebuild the cover tiles
 }
 
@@ -430,6 +547,7 @@ procgen::FieldParams GpuGrass::maskField() const {
   f.lacunarity = params_.lacunarity;
   f.gain = params_.gain;
   f.mountainMix = params_.mountainMix;
+  f.ridgeSoft = params_.ridgeSoft;
   return f;
 }
 
@@ -569,11 +687,45 @@ std::vector<GpuGrass::Blade> GpuGrass::readBlades(QOpenGLExtraFunctions *gl,
   return out;
 }
 
+GpuGrass::WaterGrid GpuGrass::waterGrid(float x0, float y0, float x1,
+                                        float y1) const {
+  WaterGrid g;
+  if (!cpuField_ || !cpuField_->water().enabled())
+    return g;
+  const procgen::WaterField &w = cpuField_->water();
+  const float cm = w.params().cellM;
+  g.cellM = cm;
+  g.orgX = int(std::floor(x0 / cm));
+  g.orgY = int(std::floor(y0 / cm));
+  g.nx = std::clamp(int(std::floor(x1 / cm)) - g.orgX + 1, 0, kMaxWaterCells);
+  g.ny = std::clamp(int(std::floor(y1 / cm)) - g.orgY + 1, 0, kMaxWaterCells);
+  g.data.assign(size_t(g.nx) * size_t(g.ny) * 12u, 0.0f);
+  for (int j = 0; j < g.ny; ++j)
+    for (int i = 0; i < g.nx; ++i) {
+      procgen::WaterBody b;
+      // (the cell's centre: a body never leaves its own cell)
+      if (!w.bodyAt(cpuField_->heightSource(), (float(g.orgX + i) + 0.5f) * cm,
+                    (float(g.orgY + j) + 0.5f) * cm, b))
+        continue;
+      float *r = &g.data[(size_t(j) * size_t(g.nx) + size_t(i)) * 12u];
+      r[0] = b.cx; r[1] = b.cy; r[2] = b.radiusM; r[3] = b.bankM;
+      r[4] = b.level; r[5] = b.depthM; r[6] = b.amp[0]; r[7] = b.amp[1];
+      r[8] = b.phase[0]; r[9] = b.phase[1]; r[10] = 1.0f; r[11] = 0.0f;
+    }
+  return g;
+}
+
 void GpuGrass::release(QOpenGLExtraFunctions *gl) {
   ready_ = false;
+  if (waterBuf_)
+    gl->glDeleteBuffers(1, &waterBuf_);
+  waterBuf_ = 0;
   fill_.reset();
+  nodes_.reset();
+  erode_.reset();
   comp_.reset();
   draw_.reset();
+  csmLocs_ = CascadeUniforms();
   if (ssbo_[0])
     gl->glDeleteBuffers(kNumRings, ssbo_);
   if (indirect_[0])
@@ -589,6 +741,11 @@ void GpuGrass::release(QOpenGLExtraFunctions *gl) {
   if (heightTex_)
     gl->glDeleteTextures(1, &heightTex_);
   heightTex_ = 0;
+  for (NodeGrid &g : nodeGrid_) {
+    if (g.tex[0])
+      gl->glDeleteTextures(2, g.tex);
+    g = NodeGrid();
+  }
   for (MaskTile &m : mask_) {
     if (m.pending.valid())
       m.pending.wait(); // the worker only touches its own copy
@@ -600,7 +757,7 @@ void GpuGrass::release(QOpenGLExtraFunctions *gl) {
 
 int GpuGrass::liveObjects() const {
   int n = (fill_ ? 1 : 0) + (comp_ ? 1 : 0) + (draw_ ? 1 : 0) +
-          (heightTex_ ? 1 : 0);
+          (heightTex_ ? 1 : 0) + (waterBuf_ ? 1 : 0);
   for (int i = 0; i < kNumRings; ++i)
     n += (mask_[i].tex ? 1 : 0) + (ssbo_[i] ? 1 : 0) + (indirect_[i] ? 1 : 0) + (counter_[i] ? 1 : 0) +
          (bladeVbo_[i].isCreated() ? 1 : 0) + (vao_[i].isCreated() ? 1 : 0);
@@ -720,7 +877,7 @@ void GpuGrass::buildBlade(QOpenGLExtraFunctions *gl, int ring, int segments) {
 void GpuGrass::render(QOpenGLExtraFunctions *gl, const QMatrix4x4 &proj,
                       const QMatrix4x4 &view, const QVector3D &camPos,
                       const QVector3D &sunDir, float time,
-                      const QMatrix4x4 &lightVP, unsigned int shadowTex,
+                      const ShadowCascadeSet &csm, unsigned int shadowTex,
                       bool shadowOn) {
   if (!ready_)
     return;
@@ -788,21 +945,128 @@ void GpuGrass::render(QOpenGLExtraFunctions *gl, const QMatrix4x4 &proj,
       continue;
     const MaskTile &mk = mask_[i];
 
+    // Ponds over this ring's region (plus the node apron): the height shaders
+    // carve them in, as TerrainField::height() does for the mesh.
+    {
+      const float pad = float(kNodeApron + 4) * std::max(params_.meshStepM, 1.0f);
+      const WaterGrid wg = waterGrid(regionMin.x() - pad, regionMin.y() - pad,
+                                     regionMin.x() + regionSize + pad,
+                                     regionMin.y() + regionSize + pad);
+      waterDim_[0] = wg.nx;
+      waterDim_[1] = wg.ny;
+      waterOrg_[0] = wg.orgX;
+      waterOrg_[1] = wg.orgY;
+      waterCellM_ = wg.cellM > 0.0f ? wg.cellM : 1.0f;
+      const size_t bytes = std::max<size_t>(wg.data.size() * sizeof(float), 48u);
+      std::vector<float> pad48;
+      const float *src = wg.data.data();
+      if (wg.data.empty()) {
+        pad48.assign(12, 0.0f); // the buffer must not be empty
+        src = pad48.data();
+      }
+      gl->glBindBuffer(GL_SHADER_STORAGE_BUFFER, waterBuf_);
+      gl->glBufferData(GL_SHADER_STORAGE_BUFFER, GLsizeiptr(bytes), src,
+                       GL_DYNAMIC_DRAW);
+      gl->glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, waterBuf_);
+      gl->glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+    }
+
+    // The terrain-field uniforms both the node pass and the fill pass read.
+    auto setTerrain = [&](QOpenGLShaderProgram *pr) {
+      gl->glUniform1ui(pr->uniformLocation("u_seed"), params_.seed);
+      pr->setUniformValue("u_heightM", params_.heightM);
+      pr->setUniformValue("u_featureM", params_.featureM);
+      pr->setUniformValue("u_macroM", params_.macroM);
+      pr->setUniformValue("u_octaves", params_.octaves);
+      pr->setUniformValue("u_lacunarity", params_.lacunarity);
+      pr->setUniformValue("u_ridgeSoft", params_.ridgeSoft);
+      pr->setUniformValue("u_mountainBias", params_.field.mountainBias);
+      pr->setUniformValue("u_flatR", params_.field.flatRadiusM);
+      pr->setUniformValue("u_padH", padH_);
+      pr->setUniformValue("u_reliefM", params_.field.shape == 1 ? 0.0f : params_.field.reliefM);
+      pr->setUniformValue("u_gain", params_.gain);
+      pr->setUniformValue("u_mountainMix", params_.mountainMix);
+      gl->glUniform2i(pr->uniformLocation("u_wOrg"), waterOrg_[0], waterOrg_[1]);
+      gl->glUniform2i(pr->uniformLocation("u_wDim"), waterDim_[0], waterDim_[1]);
+      pr->setUniformValue("u_wCellM", waterCellM_);
+    };
+
+    // --- pass 0: the slope-capped mesh surface on its own node lattice ---
+    // The mesh is the field with procgen::erodeSlopeCap applied on a lattice of
+    // meshStepM; erosion reaches 6 nodes, so the nodes cover the region plus an
+    // 8-node apron and the cap is exact where the blades are. Skipped (bare
+    // field) when the world has no cap or the lattice would not fit.
+    const float ms = params_.field.maxSlope;
+    const float step = params_.meshStepM;
+    int nodeN = 0;
+    int nodeOx = 0, nodeOy = 0;
+    if (step > 0.0f && ms > 0.0f && ms < 8.0f) {
+      nodeOx = int(std::floor(regionMin.x() / step)) - kNodeApron;
+      nodeOy = int(std::floor(regionMin.y() / step)) - kNodeApron;
+      nodeN = int(std::ceil(regionSize / step)) + 3 + 2 * kNodeApron;
+      if (nodeN > kNodeCap)
+        nodeN = 0;
+    }
+    NodeGrid &ng_ = nodeGrid_[i];
+    // Same window and params as the last build: the eroded grid is still right.
+    const bool cached = nodeN > 0 && ng_.valid && ng_.ox == nodeOx &&
+                        ng_.oy == nodeOy && ng_.n == nodeN && ng_.gen == maskGen_;
+    if (nodeN > 0 && ng_.size != nodeN) { // (re)allocate to this ring's window
+      if (ng_.tex[0])
+        gl->glDeleteTextures(2, ng_.tex);
+      gl->glGenTextures(2, ng_.tex);
+      for (unsigned int t : ng_.tex) {
+        gl->glBindTexture(GL_TEXTURE_2D, t);
+        gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        gl->glTexStorage2D(GL_TEXTURE_2D, 1, GL_R32F, nodeN, nodeN);
+      }
+      gl->glBindTexture(GL_TEXTURE_2D, 0);
+      ng_.size = nodeN;
+      ng_.valid = false;
+    }
+    if (nodeN > 0 && !cached) {
+      const int ng = (nodeN + 15) / 16;
+      nodes_->bind();
+      setTerrain(nodes_.get());
+      // (Qt's QPoint overload sets a vec2, not the ivec2 the shader has.)
+      gl->glUniform2i(nodes_->uniformLocation("u_nodeOrigin"), nodeOx, nodeOy);
+      nodes_->setUniformValue("u_nodeStep", step);
+      nodes_->setUniformValue("u_nodeN", nodeN);
+      gl->glBindImageTexture(0, ng_.tex[0], 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_R32F);
+      gl->glDispatchCompute(ng, ng, 1);
+      gl->glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+      nodes_->release();
+      erode_->bind();
+      erode_->setUniformValue("u_nodeN", nodeN);
+      erode_->setUniformValue("u_maxStep", ms * step);
+      for (int k = 0; k < kErodeIters; ++k) {
+        gl->glBindImageTexture(0, ng_.tex[k & 1], 0, GL_FALSE, 0, GL_READ_ONLY, GL_R32F);
+        gl->glBindImageTexture(1, ng_.tex[(k + 1) & 1], 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_R32F);
+        gl->glDispatchCompute(ng, ng, 1);
+        gl->glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+      }
+      erode_->release();
+      ng_.ox = nodeOx;
+      ng_.oy = nodeOy;
+      ng_.n = nodeN;
+      ng_.gen = maskGen_;
+      ng_.valid = true;
+      ++nodeBuilds_;
+    }
+
     // --- pass 1: fill the height texture (terrain noise once per texel) ---
     fill_->bind();
-    gl->glUniform1ui(fill_->uniformLocation("u_seed"), params_.seed);
-    fill_->setUniformValue("u_heightM", params_.heightM);
-    fill_->setUniformValue("u_featureM", params_.featureM);
-    fill_->setUniformValue("u_macroM", params_.macroM);
-    fill_->setUniformValue("u_octaves", params_.octaves);
-    fill_->setUniformValue("u_lacunarity", params_.lacunarity);
-    fill_->setUniformValue("u_gain", params_.gain);
-    fill_->setUniformValue("u_mountainMix", params_.mountainMix);
+    setTerrain(fill_.get());
     fill_->setUniformValue("u_texSize", texSize_);
     fill_->setUniformValue("u_regionMin", regionMin);
     fill_->setUniformValue("u_regionSize", regionSize);
+    fill_->setUniformValue("u_capOn", nodeN > 0 ? 1 : 0);
+    gl->glUniform2i(fill_->uniformLocation("u_nodeOrigin"), nodeOx, nodeOy);
+    fill_->setUniformValue("u_nodeStep", step);
     gl->glBindImageTexture(0, heightTex_, 0, GL_FALSE, 0, GL_WRITE_ONLY,
                            GL_R32F);
+    gl->glBindImageTexture(1, nodeN > 0 ? ng_.tex[0] : 0u, 0, GL_FALSE, 0, GL_READ_ONLY, GL_R32F);
     const int fg = (texSize_ + 15) / 16;
     gl->glDispatchCompute(fg, fg, 1);
     gl->glMemoryBarrier(GL_ALL_BARRIER_BITS);
@@ -866,12 +1130,20 @@ void GpuGrass::render(QOpenGLExtraFunctions *gl, const QMatrix4x4 &proj,
   // Height fade only at the very far edge — near grass keeps full height.
   draw_->setUniformValue("u_fadestart", farRadius * 0.85f);
   draw_->setUniformValue("u_fadeend", farRadius * 0.99f);
-  draw_->setUniformValue("u_sundir", sunDir);
+  Atmosphere atmo = atmo_; // the caller's sun wins (it also drives the shadows)
+  atmo.setSunDirection({sunDir.x(), sunDir.y(), sunDir.z()});
+  atmo.forEachUniform([this](const char *name, auto... v) {
+    const float a[] = {static_cast<float>(v)...};
+    if constexpr (sizeof...(v) == 3)
+      draw_->setUniformValue(name, QVector3D(a[0], a[1], a[2]));
+    else
+      draw_->setUniformValue(name, a[0]);
+  });
   draw_->setUniformValue("u_fogdensity", 1.0f / 420.0f);
   draw_->setUniformValue("u_fogstart", 45.0f);
-  draw_->setUniformValue("u_lightvp", lightVP);
-  draw_->setUniformValue("u_shadowon", shadowOn ? 1.0f : 0.0f);
-  draw_->setUniformValue("u_shadowtex", 1); // sampler on texture unit 1
+  if (csmLocs_.vp < 0)
+    csmLocs_.resolve(draw_.get());
+  csmLocs_.upload(draw_.get(), csm, shadowOn);
   // Live look knobs (procgen::GrassLook).
   draw_->setUniformValue("u_sunint", params_.look.sunIntensity);
   draw_->setUniformValue("u_ambstr", params_.look.ambientStrength);

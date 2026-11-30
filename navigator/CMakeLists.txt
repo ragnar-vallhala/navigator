@@ -82,6 +82,14 @@ set(GCS_SOURCES
     src/protocol/NavlinkRouter.cpp
     src/protocol/TelemetryEngine.cpp
     src/protocol/CommandCodec.cpp
+    src/params/ParamCatalog.cpp
+    src/params/ParamCodec.cpp
+    src/params/ParamClient.cpp
+    src/params/ParamService.cpp
+    src/params/ParamApplier.cpp
+    src/params/ParamFile.cpp
+    src/ui/widgets/ParamsPanel.cpp
+    src/ui/widgets/ParamFileDialog.cpp
     src/ui/widgets/AttitudeWidget.cpp
     src/ui/widgets/HorizonHud.cpp
     src/ui/widgets/ImuPanel.cpp
@@ -130,6 +138,9 @@ set(GCS_SOURCES
     src/ui/widgets/Drone3DWidget.cpp
     src/ui/widgets/ControlLoopPlot.cpp
     src/ui/widgets/GyroNotchWidget.cpp
+    src/ui/widgets/MapWidget.cpp
+    src/ui/widgets/PreflightWidget.cpp
+    src/ui/widgets/CollapsibleSection.cpp
     src/ui/widgets/PerfWidget.cpp
     src/ui/widgets/ShortcutsEditorDialog.cpp
     src/ui/widgets/CommandPalette.cpp
@@ -149,6 +160,16 @@ set(GCS_HEADERS
     src/protocol/TelemetryEngine.h
     src/protocol/VehicleState.h
     src/protocol/CommandCodec.h
+    src/params/ParamCatalog.h
+    src/params/ParamCodec.h
+    src/params/ParamClient.h
+    src/params/ParamRoute.h
+    src/params/ParamFile.h
+    src/params/ParamService.h
+    src/params/ParamApplier.h
+    src/ui/widgets/ParamsPanel.h
+    src/ui/widgets/ParamFileDialog.h
+    src/protocol/ParamValueMsg.h
     src/ui/widgets/AttitudeWidget.h
     src/ui/widgets/GlPaintHost.h
     src/ui/widgets/NativeClip.h
@@ -204,6 +225,10 @@ set(GCS_HEADERS
     src/ui/widgets/MotorStatusWidget.h
     src/ui/widgets/Drone3DWidget.h
     src/ui/widgets/ControlLoopPlot.h
+    src/ui/widgets/MapWidget.h
+    src/ui/widgets/PreflightWidget.h
+    src/ui/widgets/CollapsibleSection.h
+    src/core/Preflight.h
     src/ui/widgets/PerfWidget.h
     src/ui/widgets/ShortcutsEditorDialog.h
     src/ui/widgets/CommandPalette.h
@@ -228,6 +253,7 @@ set(GCS_SITL_SOURCES
     src/autotune/RtosEval.cpp
     src/autotune/SysId.cpp
     src/autotune/AutotuneWorker.cpp
+    src/autotune/BackendLocator.cpp
     src/ui/widgets/SimulatorWidget.cpp
     src/ui/widgets/SimViewPanel.cpp
     src/ui/widgets/SimVehiclePanel.cpp
@@ -237,7 +263,6 @@ set(GCS_SITL_SOURCES
     src/ui/widgets/GeometryEditorWidget.cpp
     src/ui/widgets/WorldEditorWidget.cpp
     src/ui/widgets/ContourMinimapWidget.cpp
-    src/ui/widgets/CollapsibleSection.cpp
     src/ui/widgets/SimHudWidget.cpp
     src/vsim/SimWorker.cpp
     src/vsim/VehicleJson.cpp
@@ -249,6 +274,8 @@ set(GCS_SITL_SOURCES
     src/vsim/SimPaths.cpp
     src/vsim/FlightEventLog.cpp
     src/vsim/SimRendererWidget.cpp
+    src/vsim/FarTerrain.cpp
+    src/vsim/TerrainMaterial.cpp
     src/vsim/MeshLoader.cpp
     src/vsim/WorldMeshBuilder.cpp
     src/vsim/ProceduralWorld.cpp
@@ -256,7 +283,13 @@ set(GCS_SITL_SOURCES
     src/vsim/procgen/Noise.cpp
     src/vsim/procgen/TerrainGen.cpp
     src/vsim/procgen/TerrainField.cpp
+    src/vsim/procgen/WaterField.cpp
     src/vsim/procgen/GroundCover.cpp
+    src/vsim/procgen/Vegetation.cpp
+    src/vsim/procgen/TreeColliderWindow.cpp
+    src/vsim/VegetationRenderer.cpp
+    src/vsim/WaterRenderer.cpp
+    src/vsim/WaterRipples.cpp
     src/vsim/procgen/WorldPresets.cpp
     src/vsim/procgen/Helipads.cpp
     src/vsim/MassProperties.cpp
@@ -271,6 +304,7 @@ set(GCS_SITL_HEADERS
     src/autotune/AutotuneEngine.h
     src/autotune/Rollout.h
     src/autotune/RtosEval.h
+    src/autotune/BackendLocator.h
     src/autotune/SysId.h
     src/autotune/AutotuneWorker.h
     src/ui/widgets/SimulatorWidget.h
@@ -286,7 +320,6 @@ set(GCS_SITL_HEADERS
     src/ui/widgets/GeometryEditorWidget.h
     src/ui/widgets/WorldEditorWidget.h
     src/ui/widgets/ContourMinimapWidget.h
-    src/ui/widgets/CollapsibleSection.h
     src/ui/widgets/SimHudWidget.h
     src/vsim/VsimTypes.h
     src/vsim/VehicleJson.h
@@ -299,13 +332,20 @@ set(GCS_SITL_HEADERS
     src/vsim/WorldMeshBuilder.h
     src/vsim/ProceduralWorld.h
     src/vsim/ChunkStreamer.h
+    src/vsim/ChunkWorkQueue.h
     src/vsim/procgen/ProcgenTypes.h
+    src/vsim/procgen/EdgeTrack.h
     src/vsim/procgen/Noise.h
     src/vsim/procgen/Heightfield.h
     src/vsim/procgen/TerrainGen.h
     src/vsim/procgen/TerrainField.h
+    src/vsim/procgen/WaterField.h
     src/vsim/procgen/GroundCover.h
     src/vsim/procgen/Flora.h
+    src/vsim/procgen/Vegetation.h
+    src/vsim/VegetationRenderer.h
+    src/vsim/WaterRenderer.h
+    src/vsim/WaterRipples.h
     src/vsim/procgen/WorldPresets.h
     src/vsim/MassProperties.h
     src/vsim/DroneModel.h
@@ -316,6 +356,23 @@ set(GCS_SITL_HEADERS
 set(GCS_RESOURCES
     resources/resources.qrc
 )
+
+# -------------------------------------------------------
+# Vegetation assets: the processed models and textures under assets/vegetation
+# are embedded as a Qt resource (prefix /vegetation) inside one small static
+# library, so the ~27 MB blob is compiled once and shared by Navigator and by
+# the tests that load it. The file list is globbed at configure time.
+# -------------------------------------------------------
+set(VEG_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/vegetation")
+file(GLOB_RECURSE VEG_ASSET_FILES CONFIGURE_DEPENDS
+     "${VEG_ASSET_DIR}/*.vmesh" "${VEG_ASSET_DIR}/*.jpg"
+     "${VEG_ASSET_DIR}/*.png" "${VEG_ASSET_DIR}/manifest.json")
+add_library(navigator_vegetation STATIC
+    src/vsim/VegetationAssets.cpp src/vsim/VegetationAssets.h)
+target_include_directories(navigator_vegetation PUBLIC src/vsim)
+target_link_libraries(navigator_vegetation PUBLIC Qt6::Core Qt6::Gui)
+qt_add_resources(navigator_vegetation vegetation_assets
+    PREFIX "/vegetation" BASE "${VEG_ASSET_DIR}" FILES ${VEG_ASSET_FILES})
 
 # -------------------------------------------------------
 # Executable
@@ -356,12 +413,21 @@ endif()
 set(VAYU_SITL_SDK "${_vayu_sitl_sdk_default}"
     CACHE PATH "The firmware SITL SDK include dir (4 headers)")
 
+# The parameter catalog of the pinned navlink, built into the app (the vehicle's
+# table is checked against it by CRC; a different table is read-only).
+# (A .qrc in the build tree: the file is generated outside the source tree.)
+set(PARAMS_CATALOG_QRC ${CMAKE_CURRENT_BINARY_DIR}/params_catalog.qrc)
+file(WRITE ${PARAMS_CATALOG_QRC}
+"<RCC><qresource prefix=\"/params\"><file alias=\"params_catalog.json\">${NAVLINK_GEN}/params_catalog.json</file></qresource></RCC>\n")
+target_sources(Navigator PRIVATE ${PARAMS_CATALOG_QRC})
+
 target_include_directories(Navigator PRIVATE
     src
     src/core
     src/core/ui
     src/comm
     src/protocol
+    src/params
     src/replay
     src/autotune
     src/ui/main
@@ -478,7 +544,7 @@ if(NOT TARGET navigator_workspace)
 endif()
 target_sources(Navigator PRIVATE
     src/ui/main/DockShell.cpp src/ui/main/DockShell.h)
-target_link_libraries(Navigator PRIVATE navigator_workspace)
+target_link_libraries(Navigator PRIVATE navigator_workspace navigator_vegetation)
 if(UNIX AND NOT APPLE)
     # An installed copy keeps the dock library in lib/ beside the binary
     # (~/.local/opt/navigator/{Navigator,lib/}); BUILD_RPATH still holds the

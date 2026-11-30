@@ -216,6 +216,12 @@ inline constexpr const char *kRepoRootSettingKey = "simulator/repoRoot";
 inline constexpr const char *kLogDirSettingKey = "simulator/logDir";
 // How many runs (gt-*.bin + ev-*.jsonl pairs) to keep in the log dir; 0 = all.
 inline constexpr const char *kLogKeepRunsSettingKey = "simulator/logKeepRuns";
+// Terrain material quality of the 3D views: "auto" (High, except on a CPU
+// rasteriser), "low" or "high". NAV_TERRAIN_QUALITY overrides it for a run.
+inline constexpr const char *kTerrainQualityKey = "simulator/terrainQuality";
+// Water surface over the ponds: "auto" (as terrain), "low" (no water mesh, the
+// pond is painted ground) or "high". NAV_WATER_QUALITY overrides it for a run.
+inline constexpr const char *kWaterQualityKey = "simulator/waterQuality";
 inline constexpr int kLogKeepRunsDefault = 50;
 inline constexpr const char *kGeomGroup = "simulator/geometry";
 inline constexpr const char *kWorldGroup = "simulator/world";
@@ -244,8 +250,10 @@ inline constexpr const char *kRcPathDefault = "/dev/input/js0";
 inline constexpr const char *kRcUartPathDefault = "/dev/ttyUSB0";
 #endif
 inline constexpr const char *kRcBaudKey = "simulator/rcBaud";
+inline constexpr const char *kRcUartLogKey = "simulator/rcUartLog";
 inline constexpr const char *kRcMapAxisKey = "simulator/rcMapAxis"; // + func
 inline constexpr const char *kRcMapInvKey = "simulator/rcMapInv";   // + func
+inline constexpr const char *kRcThrottleHalfKey = "simulator/rcThrottleHalf";
 
 // Default joystick axis for each function (roll,pitch,throttle,yaw,arm).
 inline constexpr int kRcDefaultAxis[5] = {0, 1, 2, 3, 4};

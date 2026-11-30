@@ -52,6 +52,16 @@ navigator_test(tst_battery_alert tst_battery_alert.cpp)
 target_include_directories(tst_battery_alert PRIVATE ${SRC}/core)
 target_link_libraries(tst_battery_alert PRIVATE navlink_codec)
 
+# ---- FAILSAFE_STATUS display rules (unknown until seen, refusal only disarmed) ----
+navigator_test(tst_failsafe_status tst_failsafe_status.cpp)
+target_include_directories(tst_failsafe_status PRIVATE ${SRC}/core)
+target_link_libraries(tst_failsafe_status PRIVATE navlink_codec)
+
+# ---- Preflight checks: silence is unknown, FC refusal is the last word ----
+navigator_test(tst_preflight tst_preflight.cpp)
+target_include_directories(tst_preflight PRIVATE ${SRC}/core)
+target_link_libraries(tst_preflight PRIVATE navlink_codec)
+
 # ---- Battery calibration: fit, band, 16-byte file, dialog ------------------
 navigator_test(tst_battery_calib
     tst_battery_calib.cpp
@@ -74,6 +84,12 @@ target_link_libraries(tst_xfer_uploader PRIVATE navlink_codec)
 # ---- RC bridge failsafe policy (NO_SIGNAL on link loss, arm gating) --------
 navigator_test(tst_rc_frame tst_rc_frame.cpp)
 target_include_directories(tst_rc_frame PRIVATE ${SRC}/vsim)
+# RcBridge's UART reader end to end over a pty (POSIX only).
+if(NOT WIN32)
+  navigator_test(tst_rc_uart_bridge
+      tst_rc_uart_bridge.cpp ${SRC}/vsim/RcBridge.cpp ${SRC}/vsim/RcBridge.h)
+  target_include_directories(tst_rc_uart_bridge PRIVATE ${SRC}/vsim)
+endif()
 
 # ---- CMD_SET_PID command codec (AT-1 foundation) --------------------------
 navigator_test(tst_command_codec
@@ -85,10 +101,169 @@ target_include_directories(tst_command_codec PRIVATE ${SRC}/protocol ${SRC}/core
 # PUBLIC SYSTEM include carries navlink_msgs.h).
 target_link_libraries(tst_command_codec PRIVATE navlink_codec)
 
+# ---- Command target (heartbeat sysid), geometry validation, ACK text ------
+navigator_test(tst_gcs_targets
+    tst_gcs_targets.cpp
+    ${SRC}/protocol/CommandCodec.cpp
+    ${SRC}/core/crc.cpp)
+target_include_directories(tst_gcs_targets PRIVATE ${SRC}/protocol ${SRC}/core)
+target_link_libraries(tst_gcs_targets PRIVATE navlink_codec)
+
+# ---- Parameter service: catalog, codec and client against a fake FC -------
+navigator_test(tst_param_client
+    tst_param_client.cpp
+    ${SRC}/params/ParamCatalog.cpp
+    ${SRC}/params/ParamCodec.cpp
+    ${SRC}/params/ParamClient.cpp)
+target_include_directories(tst_param_client PRIVATE ${SRC}/params ${SRC}/protocol)
+target_compile_definitions(tst_param_client PRIVATE NAVLINK_GEN_DIR="${NAVLINK_GEN}")
+target_link_libraries(tst_param_client PRIVATE navlink_codec)
+
+# ---- Parameter service: heartbeat, sync and router thread hop -> client -----
+navigator_test(tst_param_service
+    tst_param_service.cpp
+    ${SRC}/params/ParamCatalog.cpp
+    ${SRC}/params/ParamCodec.cpp
+    ${SRC}/params/ParamClient.cpp
+    ${SRC}/params/ParamService.cpp
+    ${SRC}/protocol/NavlinkRouter.cpp)
+target_include_directories(tst_param_service PRIVATE ${SRC}/params ${SRC}/protocol)
+target_link_libraries(tst_param_service PRIVATE navlink_codec)
+target_sources(tst_param_service PRIVATE ${PARAMS_CATALOG_QRC})
+
+navigator_test(tst_params_panel
+    tst_params_panel.cpp
+    ${SRC}/params/ParamCatalog.cpp
+    ${SRC}/params/ParamCodec.cpp
+    ${SRC}/params/ParamClient.cpp
+    ${SRC}/params/ParamService.cpp
+    ${SRC}/params/ParamApplier.cpp
+    ${SRC}/params/ParamFile.cpp
+    ${SRC}/ui/widgets/ParamsPanel.cpp
+    ${SRC}/ui/widgets/ParamFileDialog.cpp
+    ${SRC}/protocol/NavlinkRouter.cpp)
+target_include_directories(tst_params_panel PRIVATE ${SRC}/params ${SRC}/protocol ${SRC}/ui/widgets)
+target_link_libraries(tst_params_panel PRIVATE navlink_codec)
+target_sources(tst_params_panel PRIVATE ${PARAMS_CATALOG_QRC})
+
+navigator_test(tst_gyro_notch_widget
+    tst_gyro_notch_widget.cpp
+    ${SRC}/ui/widgets/GyroNotchWidget.cpp
+    ${SRC}/protocol/DroneProtocol.cpp
+    ${SRC}/protocol/NavlinkRouter.cpp
+    ${SRC}/protocol/TelemetryEngine.cpp
+    ${SRC}/protocol/CommandCodec.cpp
+    ${SRC}/params/ParamCatalog.cpp
+    ${SRC}/params/ParamCodec.cpp
+    ${SRC}/params/ParamClient.cpp
+    ${SRC}/params/ParamService.cpp
+    ${SRC}/params/ParamApplier.cpp
+    ${SRC}/core/Notify.cpp
+    ${SRC}/core/ToastOverlay.cpp
+    ${SRC}/replay/RecordSink.cpp
+    ${SRC}/comm/SerialManager.cpp
+    ${SRC}/comm/UdpManager.cpp)
+target_include_directories(tst_gyro_notch_widget PRIVATE ${SRC}/params ${SRC}/protocol ${SRC}/ui/widgets ${SRC}/ui/main ${SRC}/core ${SRC}/replay ${SRC}/comm)
+target_link_libraries(tst_gyro_notch_widget PRIVATE navlink_codec)
+target_sources(tst_gyro_notch_widget PRIVATE ${PARAMS_CATALOG_QRC})
+
+navigator_test(tst_preflight_widget
+    tst_preflight_widget.cpp
+    ${SRC}/ui/widgets/PreflightWidget.cpp
+    ${SRC}/ui/widgets/CollapsibleSection.cpp
+    ${SRC}/ui/main/MainStatusBar.cpp
+    ${SRC}/protocol/DroneProtocol.cpp
+    ${SRC}/protocol/NavlinkRouter.cpp
+    ${SRC}/protocol/TelemetryEngine.cpp
+    ${SRC}/protocol/CommandCodec.cpp
+    ${SRC}/params/ParamCatalog.cpp
+    ${SRC}/params/ParamCodec.cpp
+    ${SRC}/params/ParamClient.cpp
+    ${SRC}/params/ParamService.cpp
+    ${SRC}/params/ParamApplier.cpp
+    ${SRC}/core/Notify.cpp
+    ${SRC}/core/ToastOverlay.cpp
+    ${SRC}/replay/RecordSink.cpp
+    ${SRC}/comm/SerialManager.cpp
+    ${SRC}/comm/UdpManager.cpp)
+target_include_directories(tst_preflight_widget PRIVATE ${SRC}/params ${SRC}/protocol ${SRC}/ui/widgets ${SRC}/ui/main ${SRC}/core ${SRC}/replay ${SRC}/comm)
+target_link_libraries(tst_preflight_widget PRIVATE navlink_codec)
+target_sources(tst_preflight_widget PRIVATE ${PARAMS_CATALOG_QRC})
+
+navigator_test(tst_nav_state
+    tst_nav_state.cpp
+    ${SRC}/protocol/DroneProtocol.cpp
+    ${SRC}/protocol/NavlinkRouter.cpp
+    ${SRC}/protocol/TelemetryEngine.cpp
+    ${SRC}/protocol/CommandCodec.cpp
+    ${SRC}/params/ParamCatalog.cpp
+    ${SRC}/params/ParamCodec.cpp
+    ${SRC}/params/ParamClient.cpp
+    ${SRC}/params/ParamService.cpp
+    ${SRC}/params/ParamApplier.cpp
+    ${SRC}/core/Notify.cpp
+    ${SRC}/core/ToastOverlay.cpp
+    ${SRC}/replay/RecordSink.cpp
+    ${SRC}/comm/SerialManager.cpp
+    ${SRC}/comm/UdpManager.cpp)
+target_include_directories(tst_nav_state PRIVATE ${SRC}/params ${SRC}/protocol ${SRC}/ui/widgets ${SRC}/ui/main ${SRC}/core ${SRC}/replay ${SRC}/comm)
+target_link_libraries(tst_nav_state PRIVATE navlink_codec)
+target_sources(tst_nav_state PRIVATE ${PARAMS_CATALOG_QRC})
+
+navigator_test(tst_calibration_widget
+    tst_calibration_widget.cpp
+    ${SRC}/ui/widgets/CalibrationWidget.cpp
+    ${SRC}/core/ui/Buttons.h
+    ${SRC}/core/CalibrationWizard.cpp
+    ${SRC}/protocol/DroneProtocol.cpp
+    ${SRC}/protocol/NavlinkRouter.cpp
+    ${SRC}/protocol/TelemetryEngine.cpp
+    ${SRC}/protocol/CommandCodec.cpp
+    ${SRC}/params/ParamCatalog.cpp
+    ${SRC}/params/ParamCodec.cpp
+    ${SRC}/params/ParamClient.cpp
+    ${SRC}/params/ParamService.cpp
+    ${SRC}/params/ParamApplier.cpp
+    ${SRC}/core/Notify.cpp
+    ${SRC}/core/ToastOverlay.cpp
+    ${SRC}/replay/RecordSink.cpp
+    ${SRC}/comm/SerialManager.cpp
+    ${SRC}/comm/UdpManager.cpp)
+target_include_directories(tst_calibration_widget PRIVATE ${SRC}/params ${SRC}/protocol ${SRC}/ui/widgets ${SRC}/ui/main ${SRC}/core ${SRC}/replay ${SRC}/comm)
+target_link_libraries(tst_calibration_widget PRIVATE navlink_codec)
+target_sources(tst_calibration_widget PRIVATE ${PARAMS_CATALOG_QRC})
+
+navigator_test(tst_param_file
+    tst_param_file.cpp
+    ${SRC}/params/ParamCatalog.cpp
+    ${SRC}/params/ParamFile.cpp)
+target_include_directories(tst_param_file PRIVATE ${SRC}/params ${SRC}/protocol)
+target_compile_definitions(tst_param_file PRIVATE NAVLINK_GEN_DIR="${NAVLINK_GEN}")
+target_link_libraries(tst_param_file PRIVATE navlink_codec)
+
+navigator_test(tst_param_applier
+    tst_param_applier.cpp
+    ${SRC}/params/ParamCatalog.cpp
+    ${SRC}/params/ParamCodec.cpp
+    ${SRC}/params/ParamClient.cpp
+    ${SRC}/params/ParamService.cpp
+    ${SRC}/params/ParamApplier.cpp
+    ${SRC}/protocol/NavlinkRouter.cpp)
+target_include_directories(tst_param_applier PRIVATE ${SRC}/params ${SRC}/protocol)
+target_link_libraries(tst_param_applier PRIVATE navlink_codec)
+target_sources(tst_param_applier PRIVATE ${PARAMS_CATALOG_QRC})
+
 # ---- AT-1: autotune gains -> CMD_SET_PID mapping --------------------------
 navigator_test(tst_autotune_gains
     tst_autotune_gains.cpp)
 target_include_directories(tst_autotune_gains PRIVATE ${SRC}/ui/widgets)
+
+navigator_test(tst_autotune_param_map
+    tst_autotune_param_map.cpp
+    ${SRC}/params/ParamCatalog.cpp)
+target_include_directories(tst_autotune_param_map PRIVATE ${SRC}/ui/widgets ${SRC}/params ${SRC}/protocol)
+target_compile_definitions(tst_autotune_param_map PRIVATE NAVLINK_GEN_DIR="${NAVLINK_GEN}")
+target_link_libraries(tst_autotune_param_map PRIVATE navlink_codec)
 
 # ---- C++ autotune optimizer port ------------------------------------------
 # Space.cpp: the all-optimizer convergence test runs on the real param bounds.
@@ -135,6 +310,12 @@ navigator_test(tst_flight_event_log
     tst_flight_event_log.cpp ${SRC}/vsim/FlightEventLog.cpp)
 target_include_directories(tst_flight_event_log PRIVATE ${SRC}/vsim)
 
+# ---- crash status: pose read zeroes first, banner text (pose proto v5) -----
+if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vsim_proto.h")
+  navigator_test(tst_crash_status tst_crash_status.cpp)
+  target_include_directories(tst_crash_status PRIVATE ${SRC}/vsim ${VAYU_SITL_SDK})
+endif()
+
 # ---- SitlModule load-failure text (needs only the ABI header) ---------------
 if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
   navigator_test(tst_sitl_module_error
@@ -153,7 +334,19 @@ target_include_directories(tst_start_gate PRIVATE ${SRC}/ui/widgets)
 navigator_test(tst_custom_vehicle_warning tst_custom_vehicle_warning.cpp)
 target_include_directories(tst_custom_vehicle_warning PRIVATE ${SRC}/ui/widgets)
 
+# ---- Prop audio: stale-feed gate (silence after Stop) ----------------------
+navigator_test(tst_prop_audio_gate
+    tst_prop_audio_gate.cpp
+    ${SRC}/audio/PropAudio.cpp)
+target_include_directories(tst_prop_audio_gate PRIVATE ${SRC}/audio)
+
 # ---- C++ autotune engine (Space + orchestration, synthetic rollout) -------
+# Where the autotune backend is looked for (installed app has no repo to walk up to).
+navigator_test(tst_autotune_backend_locator
+    tst_autotune_backend_locator.cpp
+    ${SRC}/autotune/BackendLocator.cpp ${SRC}/autotune/BackendLocator.h)
+target_include_directories(tst_autotune_backend_locator PRIVATE ${SRC}/autotune)
+
 navigator_test(tst_autotune_engine
     tst_autotune_engine.cpp
     ${SRC}/autotune/AutotuneEngine.cpp
@@ -207,6 +400,14 @@ navigator_test(tst_view_history
     tst_view_history.cpp
     ${SRC}/core/ViewHistory.cpp)
 
+# ---- In-flight command gates (disarm confirm, calibration state) -----------
+navigator_test(tst_arm_gate tst_arm_gate.cpp)
+target_include_directories(tst_arm_gate PRIVATE ${SRC}/core)
+
+# ---- Host -> engine actions run on the stepping thread -----------------------
+navigator_test(tst_engine_router tst_engine_router.cpp)
+target_include_directories(tst_engine_router PRIVATE ${SRC}/vsim)
+
 # ---- Calibration wizard step machine --------------------------------------
 navigator_test(tst_calibration_wizard
     tst_calibration_wizard.cpp
@@ -243,7 +444,7 @@ navigator_test(tst_procgen
     tst_procgen.cpp
     ${SRC}/vsim/procgen/Noise.cpp
     ${SRC}/vsim/procgen/TerrainGen.cpp
-    ${SRC}/vsim/procgen/TerrainField.cpp
+    ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp
     ${SRC}/vsim/procgen/GroundCover.cpp
     ${SRC}/vsim/procgen/WorldPresets.cpp
     ${SRC}/vsim/procgen/Flora.cpp
@@ -251,11 +452,53 @@ navigator_test(tst_procgen
     ${SRC}/vsim/ChunkStreamer.cpp)
 target_include_directories(tst_procgen PRIVATE ${SRC}/vsim)
 
+# ---- Water basins: WaterField carve, shore, spawn exclusion, helipad veto ---
+navigator_test(tst_waterfield
+    tst_waterfield.cpp
+    ${SRC}/vsim/procgen/Noise.cpp
+    ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp
+    ${SRC}/vsim/procgen/GroundCover.cpp
+    ${SRC}/vsim/procgen/Helipads.cpp)
+target_include_directories(tst_waterfield PRIVATE ${SRC}/vsim)
+
+# ---- Prop-wash ripple sim (Qt-free, headless) -------------------------------
+navigator_test(tst_waterripples tst_waterripples.cpp ${SRC}/vsim/WaterRipples.cpp
+    ${SRC}/vsim/procgen/WaterField.cpp)
+target_include_directories(tst_waterripples PRIVATE ${SRC}/vsim)
+
+# ---- Terrain material: splat rule + quality default (header only) ----------
+navigator_test(tst_terrainmaterial tst_terrainmaterial.cpp)
+target_include_directories(tst_terrainmaterial PRIVATE ${SRC}/vsim)
+
+# ---- Procedural vegetation placement (Qt-free core, headless) ---------------
+navigator_test(tst_noise_ridged
+    tst_noise_ridged.cpp
+    ${SRC}/vsim/procgen/Noise.cpp)
+target_include_directories(tst_noise_ridged PRIVATE ${SRC}/vsim)
+
+navigator_test(tst_vegetation
+    tst_vegetation.cpp
+    ${SRC}/vsim/procgen/Noise.cpp
+    ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp
+    ${SRC}/vsim/procgen/GroundCover.cpp
+    ${SRC}/vsim/procgen/Vegetation.cpp)
+target_include_directories(tst_vegetation PRIVATE ${SRC}/vsim)
+
+# ---- Collider window around the drone (Qt-free, engine-free) ----------------
+navigator_test(tst_treecolliderwindow
+    tst_treecolliderwindow.cpp
+    ${SRC}/vsim/procgen/TreeColliderWindow.cpp
+    ${SRC}/vsim/procgen/Noise.cpp
+    ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp
+    ${SRC}/vsim/procgen/GroundCover.cpp
+    ${SRC}/vsim/procgen/Vegetation.cpp)
+target_include_directories(tst_treecolliderwindow PRIVATE ${SRC}/vsim/procgen ${SRC}/vsim)
+
 # ---- Procedural world presets (Qt-free core, headless) ----------------------
 navigator_test(tst_worldpresets
     tst_worldpresets.cpp
     ${SRC}/vsim/procgen/Noise.cpp
-    ${SRC}/vsim/procgen/TerrainField.cpp
+    ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp
     ${SRC}/vsim/procgen/GroundCover.cpp
     ${SRC}/vsim/procgen/WorldPresets.cpp)
 target_include_directories(tst_worldpresets PRIVATE ${SRC}/vsim)
@@ -266,6 +509,15 @@ navigator_test(tst_dronemodel
     ${SRC}/vsim/DroneModel.cpp)
 target_include_directories(tst_dronemodel PRIVATE ${SRC}/vsim)
 
+# ---- Cascaded shadow-map fitting (pure maths, headless) --------------------
+navigator_test(tst_shadow_cascades tst_shadow_cascades.cpp)
+target_include_directories(tst_shadow_cascades PRIVATE ${SRC}/vsim)
+
+# ---- Vegetation assets load from the embedded resource (no GL) ----------------
+navigator_test(tst_vegetation_assets tst_vegetation_assets.cpp)
+target_include_directories(tst_vegetation_assets PRIVATE ${SRC}/vsim)
+target_link_libraries(tst_vegetation_assets PRIVATE navigator_vegetation)
+
 # ---- 3D sim view survives its GL context being recreated ------------------
 # Needs a real GL platform (xcb on an Xvfb, LIBGL_ALWAYS_SOFTWARE=1): it skips on
 # the offscreen platform ctest uses, which crashes QOpenGLWidget/QOpenGLWindow.
@@ -274,16 +526,59 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
   navigator_test(tst_sim_gl_context
       tst_sim_gl_context.cpp
       ${SRC}/vsim/SimRendererWidget.cpp ${SRC}/vsim/SimRendererWidget.h
+      ${SRC}/vsim/FarTerrain.cpp ${SRC}/vsim/FarTerrain.h
+      ${SRC}/vsim/TerrainMaterial.cpp ${SRC}/vsim/TerrainTextures.h
+      ${CMAKE_SOURCE_DIR}/resources/resources.qrc
+      ${SRC}/vsim/procgen/Noise.cpp ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp
+      ${SRC}/vsim/procgen/GroundCover.cpp
       ${SRC}/ui/widgets/SimHudWidget.cpp ${SRC}/ui/widgets/SimHudWidget.h
       ${SRC}/core/Units.cpp
       ${SRC}/vsim/DroneModel.cpp)
   target_include_directories(tst_sim_gl_context PRIVATE ${SRC}/vsim ${SRC}/ui/widgets ${VAYU_SITL_SDK})
   target_link_libraries(tst_sim_gl_context PRIVATE Qt6::OpenGL Qt6::OpenGLWidgets)
   if(NAVIGATOR_SIM_GRASS) # same renderer configuration as the app
-    target_sources(tst_sim_gl_context PRIVATE ${SRC}/vsim/GpuGrass.cpp
-        ${SRC}/vsim/procgen/Noise.cpp ${SRC}/vsim/procgen/TerrainField.cpp
-        ${SRC}/vsim/procgen/GroundCover.cpp)
+    target_sources(tst_sim_gl_context PRIVATE ${SRC}/vsim/GpuGrass.cpp)
     target_compile_definitions(tst_sim_gl_context PRIVATE VAYU_SIM_GRASS=1)
+  endif()
+  target_sources(tst_sim_gl_context PRIVATE ${SRC}/vsim/VegetationRenderer.cpp ${SRC}/vsim/WaterRenderer.cpp ${SRC}/vsim/WaterRipples.cpp
+      ${SRC}/vsim/procgen/Vegetation.cpp ${SRC}/vsim/procgen/Noise.cpp
+      ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp ${SRC}/vsim/procgen/GroundCover.cpp)
+  target_link_libraries(tst_sim_gl_context PRIVATE navigator_vegetation)
+
+  # Colliders match the rendered size (no GL context needed).
+  navigator_test(tst_vegetation_scale
+      tst_vegetation_scale.cpp
+      ${SRC}/vsim/VegetationRenderer.cpp
+      ${SRC}/vsim/procgen/Vegetation.cpp ${SRC}/vsim/procgen/Noise.cpp
+      ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp ${SRC}/vsim/procgen/GroundCover.cpp)
+  target_include_directories(tst_vegetation_scale PRIVATE ${SRC}/vsim)
+  target_link_libraries(tst_vegetation_scale PRIVATE Qt6::OpenGL navigator_vegetation)
+
+  # ---- Vegetation renderer in the real 3D view (xvfb software GL) -----------
+  # Forest scene with vegetation on vs off, instance counts per palette, LOD
+  # selection, billboards, GL teardown. Skips on the offscreen platform.
+  navigator_test(tst_vegetation_render
+      tst_vegetation_render.cpp
+      ${SRC}/vsim/FarTerrain.cpp ${SRC}/vsim/FarTerrain.h
+      ${SRC}/vsim/SimRendererWidget.cpp ${SRC}/vsim/SimRendererWidget.h
+      ${SRC}/vsim/VegetationRenderer.cpp ${SRC}/vsim/WaterRenderer.cpp ${SRC}/vsim/WaterRipples.cpp
+      ${SRC}/vsim/TerrainMaterial.cpp ${SRC}/vsim/TerrainTextures.h
+      ${CMAKE_SOURCE_DIR}/resources/resources.qrc
+      ${SRC}/ui/widgets/SimHudWidget.cpp ${SRC}/ui/widgets/SimHudWidget.h
+      ${SRC}/core/Units.cpp
+      ${SRC}/vsim/DroneModel.cpp
+      ${SRC}/vsim/ChunkStreamer.cpp
+      ${SRC}/vsim/procgen/Noise.cpp ${SRC}/vsim/procgen/TerrainGen.cpp
+      ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp ${SRC}/vsim/procgen/GroundCover.cpp
+      ${SRC}/vsim/procgen/Vegetation.cpp)
+  target_include_directories(tst_vegetation_render PRIVATE ${SRC}/vsim
+      ${SRC}/ui/widgets ${VAYU_SITL_SDK})
+  target_link_libraries(tst_vegetation_render PRIVATE Qt6::OpenGL
+      Qt6::OpenGLWidgets navigator_vegetation)
+  if(NAVIGATOR_SIM_GRASS)
+    target_sources(tst_vegetation_render PRIVATE ${SRC}/vsim/GpuGrass.cpp
+        ${SRC}/vsim/procgen/Flora.cpp)
+    target_compile_definitions(tst_vegetation_render PRIVATE VAYU_SIM_GRASS=1)
   endif()
 endif()
 
@@ -307,8 +602,8 @@ if(NAVIGATOR_SIM_GRASS)
       tst_gpu_grass.cpp
       ${SRC}/vsim/GpuGrass.cpp
       ${SRC}/vsim/procgen/Noise.cpp
-      ${SRC}/vsim/procgen/TerrainField.cpp
-      ${SRC}/vsim/procgen/GroundCover.cpp)
+      ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp
+      ${SRC}/vsim/procgen/GroundCover.cpp ${SRC}/vsim/procgen/WorldPresets.cpp)
   target_include_directories(tst_gpu_grass PRIVATE ${SRC}/vsim)
   target_link_libraries(tst_gpu_grass PRIVATE Qt6::OpenGL)
 endif()
@@ -324,7 +619,7 @@ if(NAVIGATOR_SITL)
       ${SRC}/vsim/ProceduralWorld.cpp
       ${SRC}/vsim/procgen/Noise.cpp
       ${SRC}/vsim/procgen/TerrainGen.cpp
-      ${SRC}/vsim/procgen/TerrainField.cpp
+      ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp
       ${SRC}/vsim/procgen/GroundCover.cpp
       ${SRC}/vsim/UserPresets.cpp
       ${SRC}/vsim/procgen/WorldPresets.cpp)
@@ -351,6 +646,7 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
       ${SRC}/vsim/SitlModule.cpp ${SRC}/vsim/SitlModule.h
       ${SRC}/vsim/VfsDir.cpp ${SRC}/vsim/VfsDir.h
       ${SRC}/vsim/SimWorker.cpp ${SRC}/vsim/SimWorker.h
+      ${SRC}/vsim/procgen/TreeColliderWindow.cpp
       ${SRC}/vsim/RcBridge.cpp ${SRC}/vsim/RcBridge.h)
   target_include_directories(tst_sitl_engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SRC}/vsim ${VAYU_SITL_SDK})
   target_link_libraries(tst_sitl_engine PRIVATE navlink_codec)
@@ -360,6 +656,48 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
   set_tests_properties(tst_sitl_engine PROPERTIES
       ENVIRONMENT "QT_QPA_PLATFORM=offscreen;VAYU_SITL_MODULE=${CMAKE_BINARY_DIR}/libvayu_sitl${CMAKE_SHARED_MODULE_SUFFIX}"
       TIMEOUT 60)
+endif()
+
+# ---- Crash path end to end against the real module (SITL builds only) ------
+# SimWorker sends the crash limit, a 20 m fall reports CRASHED in the pose tail,
+# a reset clears it. Skips without a module, like tst_sitl_engine.
+if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vsim_proto.h")
+  navigator_test(tst_sitl_crash
+      tst_sitl_crash.cpp
+      ${SRC}/vsim/SitlModule.cpp ${SRC}/vsim/SitlModule.h
+      ${SRC}/vsim/VfsDir.cpp ${SRC}/vsim/VfsDir.h
+      ${SRC}/vsim/SimWorker.cpp ${SRC}/vsim/SimWorker.h
+      ${SRC}/vsim/procgen/TreeColliderWindow.cpp)
+  target_include_directories(tst_sitl_crash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SRC}/vsim ${VAYU_SITL_SDK})
+  target_link_libraries(tst_sitl_crash PRIVATE navlink_codec)
+  if(WIN32)
+    target_link_libraries(tst_sitl_crash PRIVATE winmm)
+  endif()
+  set_tests_properties(tst_sitl_crash PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;VAYU_SITL_MODULE=${CMAKE_BINARY_DIR}/libvayu_sitl${CMAKE_SHARED_MODULE_SUFFIX}"
+      TIMEOUT 90)
+endif()
+
+# ---- Tree colliders against the real engine (SITL builds only) --------------
+# The ENV frames SimWorker sends make a trunk solid, leave a line beside it free
+# and go away on a clear. Skips, saying why, without the engine module or on an
+# SDK that has no ENV messages (older than v0.3.0; the pinned one has them).
+if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
+  navigator_test(tst_treecolliders_engine
+      tst_treecolliders_engine.cpp
+      ${SRC}/vsim/SitlModule.cpp ${SRC}/vsim/SitlModule.h
+      ${SRC}/vsim/VfsDir.cpp ${SRC}/vsim/VfsDir.h
+      ${SRC}/vsim/SimWorker.cpp ${SRC}/vsim/SimWorker.h
+      ${SRC}/vsim/procgen/TreeColliderWindow.cpp
+      ${SRC}/vsim/RcBridge.cpp ${SRC}/vsim/RcBridge.h)
+  target_include_directories(tst_treecolliders_engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SRC}/vsim ${SRC}/vsim/procgen ${VAYU_SITL_SDK})
+  target_link_libraries(tst_treecolliders_engine PRIVATE navlink_codec)
+  if(WIN32)
+    target_link_libraries(tst_treecolliders_engine PRIVATE winmm)
+  endif()
+  set_tests_properties(tst_treecolliders_engine PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;VAYU_SITL_MODULE=${CMAKE_BINARY_DIR}/libvayu_sitl${CMAKE_SHARED_MODULE_SUFFIX}"
+      TIMEOUT 120)
 endif()
 
 # ---- Airframe presets: data checks (no engine needed) ---------------------
@@ -395,6 +733,7 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
       ${SRC}/vsim/SitlModule.cpp ${SRC}/vsim/SitlModule.h
       ${SRC}/vsim/VfsDir.cpp ${SRC}/vsim/VfsDir.h
       ${SRC}/vsim/SimWorker.cpp ${SRC}/vsim/SimWorker.h
+      ${SRC}/vsim/procgen/TreeColliderWindow.cpp
       ${SRC}/vsim/AirframePresets.cpp
       ${SRC}/protocol/CommandCodec.cpp
       ${SRC}/core/crc.cpp)
@@ -422,6 +761,42 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
   target_link_libraries(tst_geometry_editor_preset PRIVATE assimp::assimp)
 endif()
 
+# ---- A geometry push carries the body drag (stub engine api) ----------------
+if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
+  navigator_test(tst_sim_atmos
+      tst_sim_atmos.cpp
+      ${SRC}/vsim/SitlModule.cpp ${SRC}/vsim/SitlModule.h
+      ${SRC}/vsim/VfsDir.cpp ${SRC}/vsim/VfsDir.h
+      ${SRC}/vsim/SimWorker.cpp ${SRC}/vsim/SimWorker.h
+      ${SRC}/vsim/procgen/TreeColliderWindow.cpp
+      ${SRC}/protocol/CommandCodec.cpp ${SRC}/protocol/CommandCodec.h
+      ${SRC}/core/crc.cpp)
+  target_include_directories(tst_sim_atmos PRIVATE
+      ${SRC}/vsim ${SRC}/ui/widgets ${VAYU_SITL_SDK})
+  target_link_libraries(tst_sim_atmos PRIVATE navlink_codec)
+  if(WIN32)
+    target_link_libraries(tst_sim_atmos PRIVATE winmm)
+  endif()
+endif()
+
+# ---- Engine shutdown at exit: once, after the workers stop (stub api) ----------------
+if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
+  navigator_test(tst_sim_shutdown
+      tst_sim_shutdown.cpp
+      ${SRC}/vsim/SitlModule.cpp ${SRC}/vsim/SitlModule.h
+      ${SRC}/vsim/VfsDir.cpp ${SRC}/vsim/VfsDir.h
+      ${SRC}/vsim/SimWorker.cpp ${SRC}/vsim/SimWorker.h
+      ${SRC}/vsim/procgen/TreeColliderWindow.cpp
+      ${SRC}/protocol/CommandCodec.cpp ${SRC}/protocol/CommandCodec.h
+      ${SRC}/core/crc.cpp)
+  target_include_directories(tst_sim_shutdown PRIVATE
+      ${SRC}/vsim ${SRC}/ui/widgets ${VAYU_SITL_SDK})
+  target_link_libraries(tst_sim_shutdown PRIVATE navlink_codec)
+  if(WIN32)
+    target_link_libraries(tst_sim_shutdown PRIVATE winmm)
+  endif()
+endif()
+
 # ---- Simulator Stop -> Start twice against the real engine ------------------
 # Spawn pose, Start commands ACK OK, a single RC feeder, a steady arm state.
 # Needs the engine module like tst_sitl_engine; skips, saying why, without one.
@@ -431,6 +806,7 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
       ${SRC}/vsim/SitlModule.cpp ${SRC}/vsim/SitlModule.h
       ${SRC}/vsim/VfsDir.cpp ${SRC}/vsim/VfsDir.h
       ${SRC}/vsim/SimWorker.cpp ${SRC}/vsim/SimWorker.h
+      ${SRC}/vsim/procgen/TreeColliderWindow.cpp
       ${SRC}/protocol/CommandCodec.cpp ${SRC}/protocol/CommandCodec.h
       ${SRC}/core/crc.cpp)
   target_include_directories(tst_sim_restart PRIVATE
@@ -515,6 +891,40 @@ navigator_test(tst_statustext
     ${SRC}/protocol/NavlinkRouter.cpp)
 target_link_libraries(tst_statustext PRIVATE navlink_codec)
 
+# ---- NavLink char[N] fields: NUL-padded, never read past their array -------
+navigator_test(tst_navlink_text
+    tst_navlink_text.cpp
+    ${SRC}/protocol/NavlinkRouter.cpp
+    ${SRC}/params/ParamCatalog.cpp
+    ${SRC}/params/ParamCodec.cpp)
+target_include_directories(tst_navlink_text PRIVATE ${SRC}/params ${SRC}/protocol)
+target_link_libraries(tst_navlink_text PRIVATE navlink_codec)
+
+# ---- FAILSAFE_STATUS decode: a real frame through the router ---------------
+navigator_test(tst_failsafe_decode
+    tst_failsafe_decode.cpp
+    ${SRC}/protocol/NavlinkRouter.cpp)
+target_link_libraries(tst_failsafe_decode PRIVATE navlink_codec)
+
+# ---- Body drag from the prop radius (Aero.h) --------------------------------
+navigator_test(tst_aero
+    tst_aero.cpp
+)
+target_include_directories(tst_aero PRIVATE ${SRC}/vsim)
+
+# ---- Web Mercator maths of the map panel ------------------------------------
+navigator_test(tst_web_mercator
+    tst_web_mercator.cpp
+)
+target_include_directories(tst_web_mercator PRIVATE ${SRC}/core)
+
+# ---- GPS_RAW: decode through the router and the status text ----------------
+navigator_test(tst_gps_raw
+    tst_gps_raw.cpp
+    ${SRC}/protocol/NavlinkRouter.cpp)
+target_include_directories(tst_gps_raw PRIVATE ${SRC}/core)
+target_link_libraries(tst_gps_raw PRIVATE navlink_codec)
+
 # ---- NavLink 3: COMMAND_ACK frame seq shares the GCS tx counter -----------
 navigator_test(tst_ack_seq
     tst_ack_seq.cpp
@@ -532,11 +942,15 @@ if(TARGET Navigator AND NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_ab
   get_target_property(_nav_srcs Navigator SOURCES)
   set(_wf_srcs "")
   foreach(_s ${_nav_srcs})
+    if(_s STREQUAL "${PARAMS_CATALOG_QRC}")
+      continue() # absolute, in the build tree: added as it is below
+    endif()
     if(NOT _s MATCHES "(^|/)app/main\\.cpp$")
       list(APPEND _wf_srcs "${CMAKE_SOURCE_DIR}/${_s}")
     endif()
   endforeach()
   navigator_test(tst_world_change_floor tst_world_change_floor.cpp ${_wf_srcs})
+  target_sources(tst_world_change_floor PRIVATE ${PARAMS_CATALOG_QRC})
   get_target_property(_nav_inc Navigator INCLUDE_DIRECTORIES)
   get_target_property(_nav_def Navigator COMPILE_DEFINITIONS)
   get_target_property(_nav_lib Navigator LINK_LIBRARIES)
@@ -547,6 +961,7 @@ if(TARGET Navigator AND NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_ab
   set_tests_properties(tst_world_change_floor PROPERTIES
       ENVIRONMENT "QT_QPA_PLATFORM=offscreen;VAYU_SITL_MODULE=${CMAKE_BINARY_DIR}/libvayu_sitl${CMAKE_SHARED_MODULE_SUFFIX}"
       TIMEOUT 600)
+
 
   # ---- Per-run log files of the real SimulatorWidget ------------------------
   # One file pair per Start (unique stamp), none left by a failed Start. Same
@@ -577,6 +992,9 @@ if(TARGET Navigator AND NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_ab
   get_target_property(_nav_srcs Navigator SOURCES)
   set(_wf_srcs "")
   foreach(_s ${_nav_srcs})
+    if(_s STREQUAL "${PARAMS_CATALOG_QRC}")
+      continue() # absolute, in the build tree: added as it is below
+    endif()
     if(NOT _s MATCHES "(^|/)app/main\\.cpp$")
       list(APPEND _wf_srcs "${CMAKE_SOURCE_DIR}/${_s}")
     endif()
@@ -602,11 +1020,15 @@ if(TARGET Navigator AND TARGET navigator_workspace)
   get_target_property(_pr_srcs Navigator SOURCES)
   set(_pr_wf "")
   foreach(_s ${_pr_srcs})
+    if(_s STREQUAL "${PARAMS_CATALOG_QRC}")
+      continue() # absolute, in the build tree: added as it is below
+    endif()
     if(NOT _s MATCHES "(^|/)app/main\\.cpp$")
       list(APPEND _pr_wf "${CMAKE_SOURCE_DIR}/${_s}")
     endif()
   endforeach()
   navigator_test(tst_panel_real_min tst_panel_real_min.cpp ${_pr_wf})
+  target_sources(tst_panel_real_min PRIVATE ${PARAMS_CATALOG_QRC})
   get_target_property(_pr_inc Navigator INCLUDE_DIRECTORIES)
   get_target_property(_pr_def Navigator COMPILE_DEFINITIONS)
   get_target_property(_pr_lib Navigator LINK_LIBRARIES)

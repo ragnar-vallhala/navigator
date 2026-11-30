@@ -31,6 +31,10 @@
 #include <mutex>
 #include <vector>
 
+namespace vsim::procgen {
+struct ColliderWindow;
+}
+
 namespace vsim {
 
 // Snapshot of "what the renderer needs to draw the drone". Decoded from
@@ -52,10 +56,18 @@ struct SimSnapshot {
   Vec3 wind_w = {0, 0, 0};    // instantaneous world wind [m/s] NED
   float airspeed = 0.0f;      // ‖v_rel‖ [m/s]
   float ge_factor = 1.0f;     // ground-effect multiplier
+  float air_density_ratio = 1.0f; // live rho / rho_0 (pose proto v4)
   float batt_voltage = 0.0f;  // [V]
   float batt_current = 0.0f;  // [A]
   float batt_mah_used = 0.0f; // [mAh]
   float batt_soc = 0.0f;      // [0,1]
+  // impact and crash (pose proto v5); zero from a module without the tail.
+  uint32_t crash_flags = 0;   // VSIM_POSE_CRASHED
+  float peak_impact = 0.0f;   // strongest contact normal speed since reset [m/s]
+  // what the engine supports (pose proto v6): VSIM_CAP_* bits, and the count of
+  // control messages whose subtype it did not recognise (it ignored them).
+  uint32_t ctl_caps = 0;
+  uint32_t ctl_unknown = 0;
 };
 
 // SimWorker -- in-process RTOS SITL engine driver (+ external pose-stream attach).
@@ -148,6 +160,22 @@ public:
   // mesh/scale/com fields of `g` stay GCS-side; only mass, the inertia
   // tensor, and the 4-motor params cross the wire.
   void sendGeometry(const GeometryConfig &g);
+  // Body drag (VSIM_CTL_SET_ATMOS) for an airframe of this prop radius [m].
+  // sendGeometry calls it, so every geometry push (start, edit, re-assert)
+  // carries the drag with it.
+  void sendAtmosphere(float propRadius);
+
+  // Tests only: run the queued engine ops now, on the calling thread, as the
+  // worker loop would. The engine api (SitlModule::setApiForTest) is a stub.
+  void runQueuedForTest();
+
+  // At process exit, after every worker is gone: stop the engine's own threads
+  // (SitlModule::shutdownIfLoaded). The engine's stop_and_join must not run
+  // while a worker is still stepping, so with one running this does nothing,
+  // logs it, and returns false. Never call it on a simulator Stop: the engine
+  // cannot be restarted afterwards.
+  static bool shutdownEngine();
+  static void setSteppingForTest(int workers); // tests only
 
   // Push environment + aerodynamics (VSIM_CTL_SET_WORLD).
   void sendWorld(const WorldConfig &w);
@@ -155,6 +183,35 @@ public:
   // Replace the physics obstacle set: a CLEAR frame then one ADD per shape
   // (VSIM_CTL_CLEAR_OBSTACLES / VSIM_CTL_ADD_OBSTACLE).
   void sendObstacles(const QVector<Obstacle> &obs);
+
+  // Replace the engine's environment-cylinder set (trunks) with `w`: ENV_BEGIN,
+  // every ENV_ADD (12 per frame) and ENV_COMMIT run as ONE queued op between
+  // two steps, so the engine never holds a half-built set. An empty window is
+  // ENV_CLEAR. A window that was cut at the engine's cap (w.dropped > 0) is
+  // logged with the count. The user obstacles of sendObstacles are separate
+  // and untouched. Without ENV support in the SDK this was built against
+  // (envCollidersAvailable()) it logs a warning once and sends nothing.
+  void sendTreeColliders(const procgen::ColliderWindow &w);
+
+  // Test seam: while set, every window handed to sendTreeColliders is also
+  // given to `sink` (empty cylinders = a clear), before the SDK gate, so a test
+  // sees what the GUI asked to send on an SDK without ENV too. GUI thread only.
+  static void setTreeColliderSinkForTest(
+      std::function<void(const procgen::ColliderWindow &)> sink);
+
+  // True when this build can send the environment cylinders: the SDK headers
+  // it compiled against carry the generic ctl entry (ABI >= 5) and the ENV
+  // messages (VSIM_ENV_CAP). The module is loaded for exactly that ABI
+  // (SitlModule), so a loaded module has the entry. The engine offers no query
+  // for ENV itself, so this is a compile-time fact about the headers.
+  static bool envCollidersAvailable();
+
+  // The ctl sequences sendTreeColliders queues, run on the engine's thread.
+  // Return false (and send nothing) when envCollidersAvailable() is false.
+  static bool applyEnvSet(const vayu_sitl_api_t *api,
+                          const std::vector<std::vector<uint8_t>> &adds,
+                          const std::vector<uint8_t> &commit);
+  static bool applyEnvClear(const vayu_sitl_api_t *api);
 
   // Set sim loop rates (VSIM_CTL_SET_RATES). imuHz = firmware loop rate;
   // physicsHz/imuHz RK4 substeps run per sample; poseHz = render rate.
@@ -178,6 +235,50 @@ public:
   // Push the world wind field (VSIM_CTL_SET_WIND): steady + gust + turbulence.
   void sendWind(const WindConfig &w);
 
+  // The engine's own limits for the barometer error (VSIM_CTL_SET_BARO_ERR). A
+  // field outside them, or a non-finite one, makes the engine drop the whole
+  // message and only count a reject, which nothing here can read back; so the
+  // check is made before sending. On success fills `out`; on failure leaves it
+  // alone and, when `why` is given, says which field.
+  static bool baroErrBody(const BaroErrConfig &c, vsim_ctl_baro_err_t &out,
+                          QString *why = nullptr);
+
+  // Send the barometer error, queued between steps like the other config. A
+  // value the engine would drop is refused here: nothing is sent, false is
+  // returned and the reason is logged. All zero is a valid "off".
+  bool sendBaroErr(const BaroErrConfig &c);
+
+  // The engine's own limits for the modelled GPS receiver (VSIM_CTL_SET_GPS).
+  // With `enabled` set, a field outside them or non-finite makes the engine drop
+  // the whole message and only count a reject, so the check is made here before
+  // sending. Disabled is always valid and fills an all-zero body (the engine's
+  // "off"; the other fields are ignored). On failure `out` is left alone and,
+  // when `why` is given, says which field.
+  static bool gpsBody(const GpsConfig &c, vsim_ctl_gps_t &out,
+                      QString *why = nullptr);
+
+  // Same for the receiver fault (VSIM_CTL_SET_GPS_GLITCH). Mode None clears the
+  // glitch and ignores the other fields. For Offset mode each axis is held to
+  // 100000 m, which is exactly what the engine checks.
+  static bool gpsGlitchBody(const GpsGlitchConfig &c,
+                            vsim_ctl_gps_glitch_t &out,
+                            QString *why = nullptr);
+
+  // Send the receiver setting, queued between steps. A setting the engine would
+  // drop is refused: nothing is sent, false is returned and the reason is
+  // logged. A valid one also ends any glitch in progress (engine behaviour).
+  bool sendGps(const GpsConfig &c);
+
+  // Send a receiver fault. Same refusal rule as sendGps.
+  bool sendGpsGlitch(const GpsGlitchConfig &c);
+
+  // Test seam: while set, every generic ctl message built by the send* calls
+  // that use it (sendBaroErr, sendGps, sendGpsGlitch) is also given to `sink` (opcode and body bytes)
+  // before it is queued, so a test sees what the GUI asked for without an
+  // engine. GUI thread only.
+  static void setCtlSinkForTest(
+      std::function<void(uint32_t subtype, const void *body, size_t len)> sink);
+
 signals:
   void poseUpdated(SimSnapshot snap);
   void logLine(QString line);
@@ -200,6 +301,7 @@ private:
   QString vsim_bin_; // retained, unused (engine is in-process)
   vayu_sitl_telemetry_fn telemetry_cb_ = nullptr;
   void *telemetry_user_ = nullptr;
+  bool env_unsupported_logged_ = false;
   bool attach_only_ = false; // read an existing pose FIFO, don't run engine
   QString attach_pose_path_; // pose FIFO to attach to in attach-only mode
 

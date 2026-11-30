@@ -16,6 +16,7 @@
  */
 #pragma once
 
+#include "EngineRouter.h"
 #include <QByteArray>
 #include <QString>
 #include <QStringList>
@@ -50,6 +51,21 @@ public:
 
   // Human-readable reason the load failed, for the UI and the log. Empty when
   // the module loaded.
+  // At process exit: stop the engine's own threads (the RC feeder and the UART2
+  // reader) and wait for them, so they do not run on into a torn-down process.
+  // Final: the engine cannot be restarted afterwards, so call it once the last
+  // SimWorker has stopped, never on a simulator Stop (Stop then Start reuses
+  // the same engine). Does nothing when no module was ever loaded (it does not
+  // load one), when the module predates the call (ABI < 6), or on a second call.
+  static void shutdownIfLoaded();
+
+  // Tests only: stand in for the loaded module with a stub vtable (null clears
+  // it). Lets a test see which engine calls a SimWorker call makes.
+  void setApiForTest(const vayu_sitl_api_t *api) {
+    api_ = api;
+    stopped_ = false;
+  }
+
   QString error() const { return error_; }
 
   // Absolute path of the module actually loaded; empty if none was.
@@ -70,6 +86,11 @@ public:
   // command once looked applied while the firmware flew the default mix.
   bool send(const QByteArray &frame) const;
 
+  // Where send() runs the injection. SimWorker installs its enqueue while the
+  // engine loop runs, so the frame reaches the UART on the stepping thread
+  // instead of racing run_step() from the GUI thread; empty = run at once.
+  vsim::EngineRouter &router() const { return router_; }
+
   // The paths that were tried, in order, for a "why can't it find it" message.
   static QStringList searchPaths();
 
@@ -85,7 +106,9 @@ private:
   SitlModule();
 
   const vayu_sitl_api_t *api_ = nullptr;
+  bool stopped_ = false; // stop_and_join has run
   QString error_;
   QString path_;
   QString buildId_;
+  mutable vsim::EngineRouter router_;
 };

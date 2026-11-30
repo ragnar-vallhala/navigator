@@ -28,6 +28,8 @@
 // error was raised, no GL object leaks, and no stray top-level window remains.
 #include "SimHudWidget.h"
 #include "SimRendererWidget.h"
+#include "WaterRenderer.h"
+#include "procgen/TerrainField.h"
 
 #include <QGuiApplication>
 #include <QSurfaceFormat>
@@ -70,6 +72,34 @@ Soup heightField(float cx, float cy, float half, int n) {
       const float x1 = x0 + st, y1 = y0 + st;
       for (auto [x, y] : {std::pair{x0, y0}, {x1, y0}, {x1, y1}, {x0, y0}, {x1, y1}, {x0, y1}})
         vert(s, x, y);
+    }
+  return s;
+}
+
+// The terrain field's own ground (NED, up = -z) around (cx, cy) as a triangle
+// soup, so a test sees the banks and hills the water sits in.
+template <class Field>
+Soup fieldPatch(const Field &f, float cx, float cy, float half, int n) {
+  auto h = [&](float x, float y) { return -f.height(x, y); };
+  Soup s;
+  const float st = 2.0f * half / float(n);
+  auto vert = [&](float x, float y) {
+    const float e = 0.5f;
+    const QVector3D dx(2 * e, 0, h(x + e, y) - h(x - e, y));
+    const QVector3D dy(0, 2 * e, h(x, y + e) - h(x, y - e));
+    QVector3D nn = QVector3D::crossProduct(dy, dx).normalized();
+    if (nn.z() > 0)
+      nn = -nn;
+    s.pos.push_back({x, y, h(x, y)});
+    s.nrm.push_back(nn);
+    s.col.push_back({0.22f, 0.42f, 0.16f});
+  };
+  for (int i = 0; i < n; ++i)
+    for (int j = 0; j < n; ++j) {
+      const float x0 = cx - half + float(i) * st, y0 = cy - half + float(j) * st;
+      const float x1 = x0 + st, y1 = y0 + st;
+      for (auto [x, y] : {std::pair{x0, y0}, {x1, y0}, {x1, y1}, {x0, y0}, {x1, y1}, {x0, y1}})
+        vert(x, y);
     }
   return s;
 }
@@ -551,6 +581,313 @@ private slots:
     QVERIFY(QTest::qWaitForWindowExposed(rig.r));
     QVERIFY2(sameScene(ref, capture(rig.r), &why), why);
     QCOMPARE(rig.r->glErrorCount(), 0);
+  }
+
+  // The textured ground (High) compiles, binds its six textures from the
+  // resources without a GL error, and shows something other than the plain
+  // ground (Low). Forced on both ways: the default is Low on this software GL.
+  void terrainMaterialRendersAndDiffersFromLow() {
+    Rig rig;
+    QVERIFY(rig.showDocked());
+    rig.r->setTerrainQuality(vsim::terrain::Quality::Low);
+    const Views low = capture(rig.r);
+    rig.r->setTerrainQuality(vsim::terrain::Quality::High);
+    const Views high = capture(rig.r);
+    QCOMPARE(rig.r->glErrorCount(), 0);
+    QVERIFY2(distinctColours(high.mesh) >= 40 && distinctColours(high.chunk) >= 40,
+             "textured frame is blank");
+    QVERIFY2(meanDiff(signature(low.chunk), signature(high.chunk)) > 1.0f,
+             "High looks the same as Low: the material was not applied");
+    // And back: the plain look returns exactly.
+    rig.r->setTerrainQuality(vsim::terrain::Quality::Low);
+    const char *why = nullptr;
+    QVERIFY2(sameScene(low, capture(rig.r), &why), why);
+  }
+
+  // The polar grid of a water body: valid indices, deepest at the centre,
+  // exactly the carved bowl's depth profile, nothing past the rim scale.
+  void waterMeshFollowsTheBowl() {
+    vsim::procgen::WaterBody b;
+    b.cx = 100.0f;
+    b.cy = -40.0f;
+    b.radiusM = 20.0f;
+    b.level = 5.0f;
+    b.depthM = 2.5f;
+    b.amp[0] = 0.15f;
+    b.phase[0] = 1.0f;
+    vsim::WaterMesh m;
+    vsim::appendWaterBody(m, b);
+    vsim::appendWaterBody(m, b); // a second body's indices are offset
+    const int n = m.vertexCount();
+    QCOMPARE(n, 2 * (1 + vsim::kWaterRings * vsim::kWaterSegments));
+    for (uint32_t i : m.indices)
+      QVERIFY(i < uint32_t(n));
+    QCOMPARE(m.indices.size() % 3, size_t(0));
+    float maxQ = 0.0f;
+    for (int i = 0; i < n; ++i) {
+      const float *v = &m.vertices[size_t(i) * vsim::kWaterVertexFloats];
+      const float depth = v[3], q = v[4];
+      // Flat at the level (NED); the rim past the shore a hair below it.
+      QVERIFY(v[2] == -5.0f || (q > 1.0f && std::fabs(v[2] - (-5.0f + 0.06f)) < 1e-4f));
+      QVERIFY(depth >= 0.0f && depth <= 2.5f + 1e-4f);
+      QVERIFY(std::fabs(depth - vsim::waterDepthAtQ(b, q)) < 1e-4f);
+      maxQ = std::max(maxQ, q);
+      const float d = std::hypot(v[0] - b.cx, v[1] - b.cy);
+      // Metres to the shore: positive over water, zero on it, negative past it.
+      if (q > 0.0f) // (a body's centre vertex only carries a nominal distance)
+        QVERIFY(std::fabs(v[5] - (b.shoreRadius(std::atan2(v[1] - b.cy, v[0] - b.cx)) - d)) < 2e-3f);
+      QVERIFY(d <= b.shoreRadius(std::atan2(v[1] - b.cy, v[0] - b.cx)) *
+                           vsim::kWaterRimScale + 1e-3f);
+    }
+    QVERIFY(std::fabs(maxQ - vsim::kWaterRimScale) < 1e-4f);
+    QCOMPARE(m.vertices[3], 2.5f); // the centre vertex is the deepest
+  }
+
+  // High draws the water over a carved pond; Low draws none and builds nothing.
+  void waterSurfaceRendersAtHighAndNotAtLow() {
+    vsim::procgen::FieldParams fp;
+    fp.seed = 7u;
+    fp.palette = vsim::procgen::kPalHills;
+    fp.heightM = 70.0f;
+    fp.flatRadiusM = 12.0f;
+    auto field = std::make_shared<const vsim::procgen::TerrainField>(fp);
+    const auto bodies =
+        field->water().bodiesIn(field->heightSource(), -1500, -1500, 1500, 1500);
+    QVERIFY(!bodies.empty());
+    const vsim::procgen::WaterBody b = bodies.front();
+
+    Rig rig;
+    QVERIFY(rig.showDocked());
+    rig.r->setTerrainField(field);
+    // Looking north (+x) at the pond from its south bank, a few metres up.
+    rig.r->setCameraPoseForTest({b.cx - b.radiusM - 12.0f, b.cy, -(b.level + 3.5f)},
+                                0.0f, 0.22f);
+    rig.r->setWaterQuality(vsim::terrain::Quality::Low);
+    const QImage low = rig.r->grabFrame();
+    QVERIFY(!rig.r->waterRenderer()->glReady());
+    QCOMPARE(rig.r->waterRenderer()->liveObjects(), 0);
+
+    rig.r->setWaterQuality(vsim::terrain::Quality::High);
+    const QImage high = rig.r->grabFrame();
+    QCOMPARE(rig.r->glErrorCount(), 0);
+    QVERIFY(rig.r->waterRenderer()->glReady());
+    QVERIFY(rig.r->waterRenderer()->bodyCount() >= 1);
+    QVERIFY(rig.r->waterRenderer()->liveObjects() >= 4); // program + VAO + 2 buffers
+    QVERIFY2(meanDiff(signature(low), signature(high)) > 1.0f,
+             "High looks the same as Low: the water was not drawn");
+
+    // The GL objects go with the context and come back on demand.
+    rig.r->resetGlResources();
+    const QImage again = rig.r->grabFrame();
+    QCOMPARE(rig.r->glErrorCount(), 0);
+    // The surface animates, so compare against the plain frame, not the earlier one.
+    QVERIFY2(meanDiff(signature(low), signature(again)) > 1.0f,
+             "the water did not come back after the context reset");
+
+    // And off again: the surface disappears, the plain frame returns.
+    rig.r->setWaterQuality(vsim::terrain::Quality::Low);
+    // Judge only the band of the frame where the pond sits (the sky and other
+    // animated content above it may change between frames).
+    const QImage off = rig.r->grabFrame();
+    const auto band = [](const QImage &im) {
+      return im.copy(0, im.height() * 36 / 100, im.width(), im.height() * 30 / 100);
+    };
+    QVERIFY2(meanDiff(signature(band(low)), signature(band(off))) < 8.0f,
+             "the water is still drawn after switching to Low");
+  }
+
+  // Prop wash: a spinning drone low over a pond stirs the ripple sim and the
+  // renderer uploads it; a calm pond uploads nothing; Low runs no sim at all.
+  void propWashRipplesThePond() {
+    vsim::procgen::FieldParams fp;
+    fp.seed = 7u;
+    fp.palette = vsim::procgen::kPalHills;
+    fp.heightM = 70.0f;
+    fp.flatRadiusM = 12.0f;
+    auto field = std::make_shared<const vsim::procgen::TerrainField>(fp);
+    const auto bodies =
+        field->water().bodiesIn(field->heightSource(), -1500, -1500, 1500, 1500);
+    QVERIFY(!bodies.empty());
+    const vsim::procgen::WaterBody b = bodies.front();
+
+    Rig rig;
+    QVERIFY(rig.showDocked());
+    rig.r->setTerrainField(field);
+    rig.r->setCameraPoseForTest({b.cx - b.radiusM - 12.0f, b.cy, -(b.level + 3.5f)},
+                                0.0f, 0.22f);
+    rig.r->setWaterQuality(vsim::terrain::Quality::High);
+    const auto ripples = rig.r->ripples();
+
+    // Drone far away: the sim stays unbound and nothing is uploaded.
+    rig.r->grabFrame();
+    QVERIFY(rig.r->waterRenderer()->glReady());
+    QVERIFY(!ripples->bound());
+    QCOMPARE(rig.r->waterRenderer()->rippleUploads(), 0);
+
+    // Hovering 0.4 m above the pond centre with the motors up.
+    vsim::SimSnapshot s;
+    s.pos_w = {b.cx, b.cy, -(b.level + 0.4f)};
+    s.motor_duty = {0.6f, 0.6f, 0.6f, 0.6f};
+    s.motor_omega = {2000.0f, 2000.0f, 2000.0f, 2000.0f};
+    rig.r->setSnapshot(s);
+    rig.r->grabFrame(); // binds the pond and sets the rotors
+    QVERIFY(ripples->bound());
+    QCOMPARE(ripples->centreX(), b.cx);
+    ripples->stepFixed(120);
+    QVERIFY2(ripples->maxAbsHeight() > 0.003f,
+             qPrintable(QString("max=%1").arg(ripples->maxAbsHeight())));
+    rig.r->grabFrame();
+    QCOMPARE(rig.r->glErrorCount(), 0);
+    const int ups = rig.r->waterRenderer()->rippleUploads();
+    QVERIFY2(ups >= 1, "the ripple field was never uploaded");
+
+    // Motors off: it settles, and once it has the uploads stop.
+    s.motor_duty = {0, 0, 0, 0};
+    rig.r->setSnapshot(s);
+    rig.r->grabFrame();
+    ripples->stepFixed(60 * 40);
+    rig.r->grabFrame(); // the last frame uploads the settled field
+    rig.r->grabFrame();
+    QVERIFY(!ripples->active());
+    const int settled = rig.r->waterRenderer()->rippleUploads();
+    rig.r->grabFrame();
+    QCOMPARE(rig.r->waterRenderer()->rippleUploads(), settled);
+    QCOMPARE(rig.r->glErrorCount(), 0);
+
+    // Low draws no water, so the sim is not fed or stepped.
+    s.motor_duty = {0.6f, 0.6f, 0.6f, 0.6f};
+    rig.r->setSnapshot(s);
+    rig.r->setWaterQuality(vsim::terrain::Quality::Low);
+    const uint64_t steps = ripples->stepCount();
+    rig.r->grabFrame();
+    rig.r->grabFrame();
+    QCOMPARE(ripples->stepCount(), steps);
+    QCOMPARE(rig.r->waterRenderer()->rippleUploads(), settled);
+  }
+
+  // Screen-space reflections: the opaque scene is copied each frame (High only),
+  // the copy never raises a GL error, and turning it off or dropping to Low
+  // stops the copying. The clock is frozen, so two SSR-off frames are identical
+  // and the frame with it on must differ from them (the bank shows in the
+  // water). (Without the freeze the waves move a phase step per grab, which
+  // swamped the reflection and made this depend on test order.)
+  void waterReflectsTheBankWhenSsrIsOn() {
+    vsim::procgen::FieldParams fp;
+    fp.seed = 7u;
+    fp.palette = vsim::procgen::kPalHills;
+    fp.heightM = 70.0f;
+    fp.flatRadiusM = 12.0f;
+    auto field = std::make_shared<const vsim::procgen::TerrainField>(fp);
+    const auto bodies =
+        field->water().bodiesIn(field->heightSource(), -1500, -1500, 1500, 1500);
+    QVERIFY(!bodies.empty());
+    const vsim::procgen::WaterBody b = bodies.front();
+
+    Rig rig;
+    QVERIFY(rig.showDocked());
+    rig.r->setTerrainField(field);
+    // On the water near the south shore, looking north across it at the far bank.
+    rig.r->setCameraPoseForTest({b.cx - b.radiusM * 0.8f, b.cy, -(b.level + 1.2f)}, 0.0f, 0.04f);
+    rig.r->setWaterQuality(vsim::terrain::Quality::High);
+    rig.r->freezeAnimationForTest(true);
+    {
+      const Soup g = fieldPatch(*field, b.cx, b.cy, 80.0f, 80);
+      rig.r->setWorldChunk(0x200000001LL, g.pos, g.nrm, g.col);
+    }
+
+    const auto bandDiff = [](const QImage &x, const QImage &y) {
+      qint64 sum = 0;
+      for (int py = 0; py < x.height(); ++py)
+        for (int px = 0; px < x.width(); ++px)
+          sum += qAbs(qGray(x.pixel(px, py)) - qGray(y.pixel(px, py)));
+      return sum;
+    };
+
+    rig.r->setWaterSsr(false);
+    const QImage off1 = rig.r->grabFrame();
+    QVERIFY(rig.r->waterRenderer()->glReady());
+    QVERIFY(!rig.r->waterRenderer()->ssrActive());
+    QCOMPARE(rig.r->waterRenderer()->sceneCaptures(), 0);
+    const QImage off2 = rig.r->grabFrame();
+    QCOMPARE(bandDiff(off1, off2), qint64(0)); // nothing else moves between grabs
+
+    rig.r->setWaterSsr(true);
+    const QImage on = rig.r->grabFrame();
+    QVERIFY(rig.r->waterRenderer()->ssrActive());
+    QVERIFY(rig.r->waterRenderer()->sceneCaptures() >= 1);
+    QVERIFY(!rig.r->waterRenderer()->ssrBroken());
+    QCOMPARE(rig.r->glErrorCount(), 0);
+    const qint64 withSsr = bandDiff(off2, on);
+    QVERIFY2(withSsr > 1000, qPrintable(QString("ssr diff=%1").arg(withSsr)));
+
+    // Low draws no water, so nothing is copied.
+    const int caps = rig.r->waterRenderer()->sceneCaptures();
+    rig.r->setWaterQuality(vsim::terrain::Quality::Low);
+    rig.r->grabFrame();
+    QCOMPARE(rig.r->waterRenderer()->sceneCaptures(), caps);
+    QCOMPARE(rig.r->glErrorCount(), 0);
+  }
+
+  // Shore polish: looking down across the pond, the water stays soft and
+  // see-through over the shallows instead of an opaque sheet with a hard foam
+  // rim. The clock is frozen, so the frame with water differs from the one
+  // without only where the water is drawn.
+  void shoreWaterIsSoftAndSeeThrough() {
+    vsim::procgen::FieldParams fp;
+    fp.seed = 7u;
+    fp.palette = vsim::procgen::kPalHills;
+    fp.heightM = 70.0f;
+    fp.flatRadiusM = 12.0f;
+    auto field = std::make_shared<const vsim::procgen::TerrainField>(fp);
+    const auto bodies =
+        field->water().bodiesIn(field->heightSource(), -1500, -1500, 1500, 1500);
+    QVERIFY(!bodies.empty());
+    const vsim::procgen::WaterBody b = bodies.front();
+
+    Rig rig;
+    QVERIFY(rig.showDocked());
+    rig.r->setTerrainField(field);
+    rig.r->setCameraPoseForTest({b.cx - b.radiusM * 1.7f, b.cy, -(b.level + 30.0f)}, 0.0f, 0.75f);
+    rig.r->freezeAnimationForTest(true);
+    {
+      const Soup g = fieldPatch(*field, b.cx, b.cy, 80.0f, 80);
+      rig.r->setWorldChunk(0x200000001LL, g.pos, g.nrm, g.col);
+    }
+    rig.r->setWaterSsr(false);
+    rig.r->setWaterQuality(vsim::terrain::Quality::Low);
+    const QImage dry = rig.r->grabFrame();
+    rig.r->setWaterQuality(vsim::terrain::Quality::High);
+    const QImage wet = rig.r->grabFrame();
+    QVERIFY(rig.r->waterRenderer()->glReady());
+    QCOMPARE(rig.r->glErrorCount(), 0);
+
+    // Mean |wet - dry| per image row (the camera looks north, so rows run from
+    // the far side of the pond down to the near, dry bank).
+    QVector<double> prof;
+    for (int py = 0; py < wet.height(); ++py) {
+      double sum = 0;
+      for (int px = 0; px < wet.width(); ++px)
+        sum += qAbs(qGray(wet.pixel(px, py)) - qGray(dry.pixel(px, py)));
+      prof << sum / wet.width();
+    }
+    // The near shore (the band of rows where the pond meets the grass in front
+    // of the camera) is where the foam and the shallows sit. With a soft foam
+    // and a 1.1 m see-through ramp the water there stays close to the ground
+    // beneath it; an opaque, bright foam rim pushes the mean difference far up.
+    // Software GL with a frozen clock is deterministic; the old hard-foam,
+    // half-metre-veil shader measures about 30 here, the limit is 27.
+    double nearBand = 0;
+    for (int py = 240; py < 312; ++py)
+      nearBand += prof[py];
+    nearBand /= 72.0;
+    QString dump;
+    for (int py = 0; py < prof.size(); py += 12)
+      dump += QString::number(prof[py], 'f', 1) + ' ';
+    const QString info = QString("nearBand=%1 profile: %2").arg(nearBand).arg(dump);
+    QVERIFY2(prof[0] < 1.0 && prof[wet.height() - 1] < 1.0,
+             qPrintable("the frame has no dry ground at both ends; " + info));
+    QVERIFY2(nearBand > 8.0, qPrintable("the water is not drawn; " + info));
+    QVERIFY2(nearBand < 27.0, qPrintable("the shallows are opaque / the foam is hard; " + info));
   }
 };
 

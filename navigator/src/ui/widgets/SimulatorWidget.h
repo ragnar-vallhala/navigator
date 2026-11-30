@@ -24,7 +24,10 @@
 #include <QElapsedTimer>
 #include "vsim/SimRendererWidget.h"
 #include "vsim/ChunkStreamer.h"
+#include "vsim/ChunkWorkQueue.h"
 #include "vsim/procgen/Flora.h"
+#include "vsim/procgen/Vegetation.h"
+#include "vsim/procgen/TreeColliderWindow.h"
 #include "vsim/RcBridge.h"
 #include "vsim/FlightEventLog.h"
 #include "GeometryEditorWidget.h"
@@ -104,6 +107,79 @@ struct LoadedMesh;
 struct BuiltChunk {
   vsim::procgen::ProcMesh mesh;     // fine, for rendering
   vsim::procgen::ProcMesh collMesh; // coarse, for the collision BVH
+  std::vector<vsim::procgen::VegInstance> veg; // trees, shrubs, rocks, grass
+};
+
+// What a chunk-building worker needs besides the chunk itself. Published with
+// every hand-out, so workers pulling from the queue never touch widget state.
+struct ChunkJobCtx {
+  std::shared_ptr<const vsim::procgen::TerrainField> field;
+  float chunkM = 0;
+  int res = 0;
+  int collRes = 0;
+  std::shared_ptr<const vsim::procgen::VegParams> veg; // null: no vegetation
+  int gen = 0;
+};
+
+// Where finished chunks wait for the GUI thread, and the only thing a worker
+// shares with the widget. Workers push under the mutex and ask for ONE queued
+// wake-up; the widget closes it (under the same mutex) before it is destroyed,
+// so a worker can never wake a widget that is gone.
+struct ChunkSink {
+  struct Done {
+    int gen = 0;
+    qint64 key = 0;
+    BuiltChunk built;
+  };
+  void setCtx(std::shared_ptr<const ChunkJobCtx> c) {
+    std::lock_guard<std::mutex> g(m);
+    ctx_ = std::move(c);
+  }
+  std::shared_ptr<const ChunkJobCtx> ctx() const {
+    std::lock_guard<std::mutex> g(m);
+    return ctx_;
+  }
+  void setNotify(std::function<void()> f) {
+    std::lock_guard<std::mutex> g(m);
+    notify_ = std::move(f);
+  }
+  void post(Done &&d) {
+    std::lock_guard<std::mutex> g(m);
+    if (closed_)
+      return;
+    out_.push_back(std::move(d));
+    ++posted_;
+    if (!wakeQueued_ && notify_) {
+      wakeQueued_ = true;
+      notify_();
+    }
+  }
+  std::vector<Done> take() {
+    std::lock_guard<std::mutex> g(m);
+    wakeQueued_ = false;
+    std::vector<Done> v;
+    v.swap(out_);
+    return v;
+  }
+  void close() {
+    std::lock_guard<std::mutex> g(m);
+    closed_ = true;
+    notify_ = nullptr;
+    out_.clear();
+  }
+  int posted() const { // chunks finished by workers, ever (a test hook)
+    std::lock_guard<std::mutex> g(m);
+    return posted_;
+  }
+
+private:
+  mutable std::mutex m;
+  std::shared_ptr<const ChunkJobCtx> ctx_;
+  std::function<void()> notify_;
+  std::vector<Done> out_;
+  bool wakeQueued_ = false;
+  bool closed_ = false;
+  int posted_ = 0;
 };
 
 class SimulatorWidget : public QWidget {
@@ -237,6 +313,15 @@ private:
   // headless vayu_sitl_rtos run — without booting the in-process engine.
   void attachExternalSim();
   void pushRatesToSim(); // read persisted rates → m_sim->sendRates
+  void applyTerrainQuality(); // persisted/env terrain quality → the 3D views
+  void applyWaterQuality();   // persisted/env water quality → the 3D views
+  void applyVegetationTrees(); // persisted/env trees on/off → the 3D views
+  void applySurveyGrid();      // persisted survey grid on/off → the 3D views
+  // The trunks near the drone as the engine's environment cylinders. Cheap to
+  // call per pose: it rebuilds and sends only when colliderWindowNeedsRebuild
+  // says so (drone moved a quarter of the margin, Trees flag or world change),
+  // or `force`. No-op while the engine is not running; Trees off sends a clear.
+  void updateTreeColliders(bool force);
   // Load the configured world mesh (baking up-axis/scale into NED) and push
   // it to the renderer; empty path clears it. When the sim is running, also
   // builds the collision BVH and ships it to the daemon (sendWorldMeshToSim).
@@ -281,9 +366,16 @@ private:
     std::shared_ptr<const vsim::LoadedMesh> mesh;
     std::vector<std::shared_ptr<const vsim::procgen::ProcMesh>> chunks;
     std::vector<QVector3D> extra;
+    // More of the soup, made by the worker (the pad search is too slow for the
+    // GUI thread). Called at most once, on the worker.
+    std::function<std::vector<QVector3D>()> makeExtra;
     bool doubleSided = false;
     bool lift = false;
     std::optional<QRectF> coverage;
+    // A recentre of the streamed terrain (same world, the window moved), as
+    // opposed to a new mesh or a world change: such a request may let a running
+    // recentre ship finish when that one already covers the vehicle.
+    bool recentre = false;
   };
   struct WorldShipResult {
     bool ok = false;
@@ -322,6 +414,7 @@ private:
   std::optional<QRectF> m_shippedCover; // its window (none: whole world)
   static constexpr int kHoldTimeoutMs = 10000;
   int m_testShipDelayMs = 0; // TEST ONLY: make the collision build slow
+  std::function<void()> m_testOnPadSearch; // TEST ONLY: runs where pads are searched
   // Start owes a spawn reset, but only once the collision under the spawn has
   // shipped (otherwise the drone is placed over terrain the engine lacks).
   bool spawnResetWaitsForCollision() const;
@@ -374,6 +467,10 @@ private:
   vsim::WorldConfig restoreWorld();
   void persistWind(const vsim::WindConfig &w);
   vsim::WindConfig restoreWind();
+  void persistBaro(const vsim::BaroErrConfig &b);
+  vsim::BaroErrConfig restoreBaro();
+  void persistGps(const vsim::GpsConfig &g);
+  vsim::GpsConfig restoreGps();
 
   // Switch the right-hand properties panel: 0 = Vehicle, 1 = World.
   // Vehicle is locked while the sim is running.
@@ -432,6 +529,20 @@ private:
   std::unordered_map<qint64, std::shared_ptr<const vsim::procgen::ProcMesh>>
       m_chunkCache; // shared so the collision worker can read without a copy
   int m_streamGen = 0; // bumped on (re)configure to drop stale builds
+  // The chunks still to mesh and the workers that pull them (nearest first),
+  // so a GUI frame that takes seconds does not leave the mesh pool idle.
+  std::shared_ptr<vsim::ChunkWorkQueue> m_chunkQueue =
+      std::make_shared<vsim::ChunkWorkQueue>();
+  std::shared_ptr<ChunkSink> m_chunkSink = std::make_shared<ChunkSink>();
+  void drainChunkResults(); // finished chunks -> renderer (GUI thread)
+  void startChunkRunners(); // wake pulling workers while work is queued
+  void releaseStreamedWorld(); // stop streaming, drop chunks, flora, caches
+  // Trunk colliders of the streamed chunks (same keys as m_chunkCache), the
+  // revision that changes whenever that set does, and what the engine holds.
+  std::unordered_map<qint64, std::vector<vsim::procgen::VegCollider>>
+      m_chunkColliders;
+  quint32 m_colliderRev = 0;
+  vsim::procgen::ColliderBuildKey m_colliderBuilt;
   bool m_collisionPending = false; // a crossing asked for a collision rebuild
   int m_colCx = 0, m_colCy = 0;    // cell that collision should cover
   // Async collision ship: generation counter shared with the worker (bumped by
@@ -441,6 +552,7 @@ private:
   QFutureWatcher<WorldShipResult> *m_shipWatcher = nullptr;
   QString m_shipRunningTmp;
   bool m_shipRunningLift = false;
+  bool m_shipRunningRecentre = false;
   std::optional<QRectF> m_shipRunningCover;
   std::optional<WorldShipReq> m_shipPending;
   bool m_worldRespawnNoted = false; // in-flight respawn already logged
@@ -466,8 +578,17 @@ private:
   // Raw field height for bulk, display-only sampling (minimap, slope screen);
   // m_terrainHeightAt is the exact meshed surface and costs ~0.3 ms a call.
   std::function<float(float, float)> m_terrainRawHeightAt;
+  // The GUI's copy of the last pose it was handed (updateHud). It is for
+  // drawing and it LAGS: the pose is a queued event, so a GUI thread that is
+  // busy (a render, a terrain build, software GL on a loaded PC) shows it
+  // seconds late. Decisions about where the vehicle is (lift, stream arrival,
+  // collision cover) must use dronePos()/droneVel(), which read the engine's
+  // own newest pose; this copy is only their fallback when no engine runs.
   QVector3D m_lastDronePos{0, 0, 0};
   QVector3D m_lastDroneVel; // NED [m/s]; feeds the collision look-ahead
+  QVector3D dronePos() const;
+  QVector3D droneVel() const;
+  bool m_crashLogged = false; // the crash line is logged once per crash
   void liftDroneToSurface(); // re-drop the drone above the surface if buried
 
   // Helipad landing platforms scattered deterministically on flat ground. Each
@@ -478,13 +599,32 @@ private:
   QVector3D m_lastHelipadCenter{1e9f, 1e9f,
                                 0}; // recompute only when view moves
   void recomputeHelipads(float cx, float cy);
+  // The same as the view roams: the search runs on a worker and the list is
+  // swapped in when it lands (a list that lags a fraction of a second is fine:
+  // it is centred 260 m around the view and refreshed every 35 m). One search at
+  // a time; a request that arrives meanwhile waits and then uses the newest
+  // centre. A result for a world that has since changed is dropped.
+  void refreshHelipadsAsync(float cx, float cy);
+  QFutureWatcher<std::vector<QVector3D>> *m_padWatcher = nullptr;
+  std::optional<QPointF> m_padPending;
+  // What the pad search needs of the world, captured by value: with it the search
+  // and the collision soup touch no widget state, so the collision worker can run
+  // them (they cost 150-650 ms of GUI thread per world change when run there).
+  struct PadWorld {
+    std::shared_ptr<const vsim::procgen::TerrainField> field;
+    float chunkM = 0.0f;
+    int collisionRes = 0;
+  };
+  PadWorld padWorld() const;
   // The pads within `range` metres of (cx, cy), home pad first: a pure function
   // of the world's terrain, so any window can ask for exactly its own pads.
+  static std::vector<QVector3D> padsOf(const PadWorld &w, float cx, float cy,
+                                       float range);
   std::vector<QVector3D> helipadsAround(float cx, float cy, float range) const;
-  // Append each helipad's solid cylinder (deck cap + side wall, double-sided) to
-  // a collision triangle-soup so the drone physically lands on the pads.
-  void appendHelipadCollision(std::vector<QVector3D> &positions,
-                              const QRectF &window) const;
+  // Every helipad of `window` as a solid cylinder (deck cap + side wall,
+  // double-sided) for the collision triangle soup, so the drone lands on them.
+  static std::vector<QVector3D> padCollisionSoup(const PadWorld &w,
+                                                 const QRectF &window);
   // NED z of the landing surface at (x,y): pad top when over a helipad, else
   // the terrain surface. Used by spawn/reset and the lift-onto-surface logic.
   float landingSurfaceZ(float x, float y) const;
@@ -501,6 +641,8 @@ private:
   QLabel *m_flightModeLabel = nullptr; // shows effective mode + source
   QComboBox *m_rcAxisCombo[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
   QCheckBox *m_rcInvert[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+  QCheckBox *m_rcThrottleHalf = nullptr; // throttle stick rests at centre
+  QCheckBox *m_rcUartLog = nullptr;      // raw UART line log
   QCheckBox *m_swArm = nullptr; // software arm (no hardware switch)
   void pushRcMapping(int func); // combo/invert → bridge + persist
   // Apply the selected RC source (joystick vs UART CSV) to the bridge and the

@@ -1,0 +1,2400 @@
+{
+ "version": 1,
+ "units": "metres",
+ "frame": "glTF: right-handed, +Y up; each variant has its base at y=0 and pivot at base centre (x,z)",
+ "uv": "glTF convention: (0,0) = top-left of the image, v down; upload QImage unflipped; wrap=repeat",
+ "colorSpace": {
+  "diffuse": "sRGB",
+  "normal": "linear, tangent space, OpenGL (+Y up)",
+  "arm": "linear; R=ambient occlusion, G=roughness, B=0",
+  "alpha": "linear 8-bit coverage, alpha test at alphaCutoff"
+ },
+ "meshFormat": "vmesh v1 little endian, see tools/vegetation/build_vegetation.py",
+ "lodBudgetsConifers": [
+  32000,
+  7000,
+  1200
+ ],
+ "lodBudgetsBroadleaf": [
+  36000,
+  7000,
+  1200
+ ],
+ "lodBudgetsSmall": [
+  3000,
+  800,
+  150
+ ],
+ "species": [
+  {
+   "id": "fir_tree_01",
+   "title": "Fir (card conifer, Poly Haven fir_tree_01 textures)",
+   "category": "tree",
+   "directory": "fir_tree_01",
+   "source": "https://polyhaven.com/a/fir_tree_01",
+   "license": "CC0",
+   "authors": {
+    "Rob Tuytel": "photography",
+    "Rico Cilliers": "modeling"
+   },
+   "materials": [
+    {
+     "name": "fir_tree_01_bark",
+     "diffuse": "fir_tree_01_bark_diff.jpg",
+     "normal": "fir_tree_01_bark_nor.jpg",
+     "arm": "fir_tree_01_bark_arm.jpg",
+     "alpha": null,
+     "alphaMode": "OPAQUE",
+     "alphaCutoff": null,
+     "sourceAlphaMode": "OPAQUE",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 512,
+     "alphaCoverage": null
+    },
+    {
+     "name": "fir_tree_01_needles",
+     "diffuse": "fir_tree_01_needles_diff.jpg",
+     "normal": "fir_tree_01_needles_nor.jpg",
+     "arm": "fir_tree_01_needles_arm.jpg",
+     "alpha": "fir_tree_01_needles_alpha.png",
+     "alphaMode": "MASK",
+     "alphaCutoff": 0.5,
+     "sourceAlphaMode": "BLEND",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 512,
+     "alphaCoverage": 0.14583206176757812,
+     "meanLuminance": 0.0589
+    }
+   ],
+   "variants": [
+    {
+     "name": "fir_tree_01_card_a",
+     "sourceTriangles": 0,
+     "lods": [
+      {
+       "file": "fir_tree_01_card_a_lod0.vmesh",
+       "triangles": 1364,
+       "vertices": 1502,
+       "tiers": 10,
+       "bboxMin": [
+        -6.654618263244629,
+        0.0,
+        -6.11749792098999
+       ],
+       "bboxMax": [
+        5.9245381355285645,
+        16.559999465942383,
+        6.122647285461426
+       ]
+      },
+      {
+       "file": "fir_tree_01_card_a_lod1.vmesh",
+       "triangles": 376,
+       "vertices": 540,
+       "tiers": 7,
+       "bboxMin": [
+        -7.7013092041015625,
+        0.0,
+        -7.688192367553711
+       ],
+       "bboxMax": [
+        6.95197057723999,
+        16.559999465942383,
+        7.521350860595703
+       ]
+      },
+      {
+       "file": "fir_tree_01_card_a_lod2.vmesh",
+       "triangles": 180,
+       "vertices": 263,
+       "tiers": 5,
+       "bboxMin": [
+        -8.433273315429688,
+        0.0,
+        -7.795983791351318
+       ],
+       "bboxMax": [
+        8.567447662353516,
+        16.559999465942383,
+        8.669644355773926
+       ]
+      }
+     ],
+     "bboxMin": [
+      -6.654618263244629,
+      0.0,
+      -6.11749792098999
+     ],
+     "bboxMax": [
+      5.9245381355285645,
+      16.559999465942383,
+      6.122647285461426
+     ],
+     "nominalHeight": 16.56,
+     "trunkRadius": 0.1435,
+     "footprint": [
+      12.5792,
+      12.2401
+     ]
+    },
+    {
+     "name": "fir_tree_01_card_b",
+     "sourceTriangles": 0,
+     "lods": [
+      {
+       "file": "fir_tree_01_card_b_lod0.vmesh",
+       "triangles": 1108,
+       "vertices": 1214,
+       "tiers": 8,
+       "bboxMin": [
+        -6.201624870300293,
+        0.0,
+        -5.9998345375061035
+       ],
+       "bboxMax": [
+        5.777469635009766,
+        16.639999389648438,
+        6.059815406799316
+       ]
+      },
+      {
+       "file": "fir_tree_01_card_b_lod1.vmesh",
+       "triangles": 328,
+       "vertices": 468,
+       "tiers": 6,
+       "bboxMin": [
+        -6.989765644073486,
+        0.0,
+        -7.0187764167785645
+       ],
+       "bboxMax": [
+        6.751403331756592,
+        16.639999389648438,
+        6.960773468017578
+       ]
+      },
+      {
+       "file": "fir_tree_01_card_b_lod2.vmesh",
+       "triangles": 148,
+       "vertices": 215,
+       "tiers": 4,
+       "bboxMin": [
+        -7.852935791015625,
+        0.0,
+        -8.300410270690918
+       ],
+       "bboxMax": [
+        8.590649604797363,
+        16.639999389648438,
+        8.433316230773926
+       ]
+      }
+     ],
+     "bboxMin": [
+      -6.201624870300293,
+      0.0,
+      -5.9998345375061035
+     ],
+     "bboxMax": [
+      5.777469635009766,
+      16.639999389648438,
+      6.059815406799316
+     ],
+     "nominalHeight": 16.64,
+     "trunkRadius": 0.1435,
+     "footprint": [
+      11.9791,
+      12.0596
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pine_sapling_medium",
+   "title": "Pine (card conifer, Poly Haven pine_sapling_medium textures)",
+   "category": "tree",
+   "directory": "pine_sapling_medium",
+   "source": "https://polyhaven.com/a/pine_sapling_medium",
+   "license": "CC0",
+   "authors": {
+    "Rob Tuytel": "photography",
+    "Rico Cilliers": "modeling"
+   },
+   "materials": [
+    {
+     "name": "pine_sapling_medium_bark",
+     "diffuse": "pine_sapling_medium_bark_diff.jpg",
+     "normal": "pine_sapling_medium_bark_nor.jpg",
+     "arm": "pine_sapling_medium_bark_arm.jpg",
+     "alpha": null,
+     "alphaMode": "OPAQUE",
+     "alphaCutoff": null,
+     "sourceAlphaMode": "OPAQUE",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 512,
+     "alphaCoverage": null
+    },
+    {
+     "name": "pine_sapling_medium_needles",
+     "diffuse": "pine_sapling_medium_needles_diff.jpg",
+     "normal": "pine_sapling_medium_needles_nor.jpg",
+     "arm": "pine_sapling_medium_needles_arm.jpg",
+     "alpha": "pine_sapling_medium_needles_alpha.png",
+     "alphaMode": "MASK",
+     "alphaCutoff": 0.5,
+     "sourceAlphaMode": "BLEND",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 512,
+     "alphaCoverage": 0.14626693725585938,
+     "meanLuminance": 0.0689
+    }
+   ],
+   "variants": [
+    {
+     "name": "pine_sapling_medium_card_a",
+     "sourceTriangles": 0,
+     "lods": [
+      {
+       "file": "pine_sapling_medium_card_a_lod0.vmesh",
+       "triangles": 540,
+       "vertices": 575,
+       "tiers": 7,
+       "bboxMin": [
+        -6.148687839508057,
+        0.0,
+        -6.782621383666992
+       ],
+       "bboxMax": [
+        7.102358341217041,
+        12.420000076293945,
+        6.493871212005615
+       ]
+      },
+      {
+       "file": "pine_sapling_medium_card_a_lod1.vmesh",
+       "triangles": 400,
+       "vertices": 441,
+       "tiers": 6,
+       "bboxMin": [
+        -7.047243118286133,
+        0.0,
+        -7.448371887207031
+       ],
+       "bboxMax": [
+        7.713833808898926,
+        12.420000076293945,
+        7.08409309387207
+       ]
+      },
+      {
+       "file": "pine_sapling_medium_card_a_lod2.vmesh",
+       "triangles": 260,
+       "vertices": 293,
+       "tiers": 6,
+       "bboxMin": [
+        -8.140755653381348,
+        0.0,
+        -8.77873706817627
+       ],
+       "bboxMax": [
+        8.854073524475098,
+        12.420000076293945,
+        7.935028553009033
+       ]
+      }
+     ],
+     "bboxMin": [
+      -6.148687839508057,
+      0.0,
+      -6.782621383666992
+     ],
+     "bboxMax": [
+      7.102358341217041,
+      12.420000076293945,
+      6.493871212005615
+     ],
+     "nominalHeight": 12.42,
+     "trunkRadius": 0.2815,
+     "footprint": [
+      13.251,
+      13.2765
+     ]
+    },
+    {
+     "name": "pine_sapling_medium_card_b",
+     "sourceTriangles": 0,
+     "lods": [
+      {
+       "file": "pine_sapling_medium_card_b_lod0.vmesh",
+       "triangles": 532,
+       "vertices": 566,
+       "tiers": 7,
+       "bboxMin": [
+        -6.610383033752441,
+        0.0,
+        -7.105544090270996
+       ],
+       "bboxMax": [
+        6.806739330291748,
+        12.420000076293945,
+        6.3494977951049805
+       ]
+      },
+      {
+       "file": "pine_sapling_medium_card_b_lod1.vmesh",
+       "triangles": 408,
+       "vertices": 450,
+       "tiers": 6,
+       "bboxMin": [
+        -6.89979887008667,
+        0.0,
+        -7.566597938537598
+       ],
+       "bboxMax": [
+        7.693005561828613,
+        12.420000076293945,
+        6.471124172210693
+       ]
+      },
+      {
+       "file": "pine_sapling_medium_card_b_lod2.vmesh",
+       "triangles": 260,
+       "vertices": 293,
+       "tiers": 6,
+       "bboxMin": [
+        -7.843439102172852,
+        0.0,
+        -7.91295862197876
+       ],
+       "bboxMax": [
+        8.81384563446045,
+        12.420000076293945,
+        8.46766471862793
+       ]
+      }
+     ],
+     "bboxMin": [
+      -6.610383033752441,
+      0.0,
+      -7.105544090270996
+     ],
+     "bboxMax": [
+      6.806739330291748,
+      12.420000076293945,
+      6.3494977951049805
+     ],
+     "nominalHeight": 12.42,
+     "trunkRadius": 0.2815,
+     "footprint": [
+      13.4171,
+      13.455
+     ]
+    },
+    {
+     "name": "pine_sapling_medium_card_c",
+     "sourceTriangles": 0,
+     "lods": [
+      {
+       "file": "pine_sapling_medium_card_c_lod0.vmesh",
+       "triangles": 540,
+       "vertices": 575,
+       "tiers": 7,
+       "bboxMin": [
+        -6.7099289894104,
+        0.0,
+        -6.3358941078186035
+       ],
+       "bboxMax": [
+        7.035205364227295,
+        12.420000076293945,
+        7.084964752197266
+       ]
+      },
+      {
+       "file": "pine_sapling_medium_card_c_lod1.vmesh",
+       "triangles": 408,
+       "vertices": 450,
+       "tiers": 6,
+       "bboxMin": [
+        -7.257437705993652,
+        0.0,
+        -7.3476481437683105
+       ],
+       "bboxMax": [
+        8.068279266357422,
+        12.420000076293945,
+        7.831175804138184
+       ]
+      },
+      {
+       "file": "pine_sapling_medium_card_c_lod2.vmesh",
+       "triangles": 252,
+       "vertices": 284,
+       "tiers": 6,
+       "bboxMin": [
+        -8.184928894042969,
+        0.0,
+        -7.476210594177246
+       ],
+       "bboxMax": [
+        8.595417022705078,
+        12.420000076293945,
+        8.340895652770996
+       ]
+      }
+     ],
+     "bboxMin": [
+      -6.7099289894104,
+      0.0,
+      -6.3358941078186035
+     ],
+     "bboxMax": [
+      7.035205364227295,
+      12.420000076293945,
+      7.084964752197266
+     ],
+     "nominalHeight": 12.42,
+     "trunkRadius": 0.2815,
+     "footprint": [
+      13.7451,
+      13.4209
+     ]
+    }
+   ]
+  },
+  {
+   "id": "jacaranda_tree",
+   "title": "Jacaranda tree (broadleaf)",
+   "category": "tree",
+   "directory": "jacaranda_tree",
+   "source": "https://polyhaven.com/a/jacaranda_tree",
+   "license": "CC0",
+   "authors": {
+    "Rob Tuytel": "guidance",
+    "Rico Cilliers": "All"
+   },
+   "materials": [
+    {
+     "name": "jacaranda_tree_trunk",
+     "diffuse": "jacaranda_tree_trunk_diff.jpg",
+     "normal": "jacaranda_tree_trunk_nor.jpg",
+     "arm": "jacaranda_tree_trunk_arm.jpg",
+     "alpha": null,
+     "alphaMode": "OPAQUE",
+     "alphaCutoff": null,
+     "sourceAlphaMode": "OPAQUE",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 512,
+     "alphaCoverage": null
+    },
+    {
+     "name": "jacaranda_tree_leaves",
+     "diffuse": "jacaranda_tree_leaves_diff.jpg",
+     "normal": "jacaranda_tree_leaves_nor.jpg",
+     "arm": "jacaranda_tree_leaves_arm.jpg",
+     "alpha": "jacaranda_tree_leaves_alpha.png",
+     "alphaMode": "MASK",
+     "alphaCutoff": 0.5,
+     "sourceAlphaMode": "BLEND",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 1024,
+     "alphaCoverage": 0.2532062530517578
+    },
+    {
+     "name": "jacaranda_tree_branches",
+     "diffuse": "jacaranda_tree_branches_diff.jpg",
+     "normal": "jacaranda_tree_branches_nor.jpg",
+     "arm": "jacaranda_tree_branches_arm.jpg",
+     "alpha": null,
+     "alphaMode": "OPAQUE",
+     "alphaCutoff": null,
+     "sourceAlphaMode": "OPAQUE",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 512,
+     "alphaCoverage": null
+    }
+   ],
+   "variants": [
+    {
+     "name": "jacaranda_tree_LOD0",
+     "sourceTriangles": 3863832,
+     "lods": [
+      {
+       "file": "jacaranda_tree_LOD0_lod0.vmesh",
+       "triangles": 35580,
+       "vertices": 92063,
+       "bboxMin": [
+        -12.620326042175293,
+        0.04550546407699585,
+        -9.517064094543457
+       ],
+       "bboxMax": [
+        12.00300407409668,
+        19.46118927001953,
+        11.32529067993164
+       ]
+      },
+      {
+       "file": "jacaranda_tree_LOD0_lod1.vmesh",
+       "triangles": 9297,
+       "vertices": 18947,
+       "bboxMin": [
+        -12.578262329101562,
+        0.04550546407699585,
+        -9.773394584655762
+       ],
+       "bboxMax": [
+        12.002100944519043,
+        19.449560165405273,
+        10.133912086486816
+       ]
+      },
+      {
+       "file": "jacaranda_tree_LOD0_lod2.vmesh",
+       "triangles": 5819,
+       "vertices": 8122,
+       "bboxMin": [
+        -10.32771110534668,
+        0.04550546407699585,
+        -8.957690238952637
+       ],
+       "bboxMax": [
+        12.050467491149902,
+        19.347871780395508,
+        9.834315299987793
+       ]
+      }
+     ],
+     "bboxMin": [
+      -12.620326042175293,
+      0.04550546407699585,
+      -9.517064094543457
+     ],
+     "bboxMax": [
+      12.00300407409668,
+      19.46118927001953,
+      11.32529067993164
+     ],
+     "nominalHeight": 19.4612,
+     "trunkRadius": 0.6084,
+     "footprint": [
+      24.6233,
+      20.8424
+     ]
+    },
+    {
+     "name": "jacaranda_tree_LOD0_wide",
+     "sourceTriangles": 3863832,
+     "lods": [
+      {
+       "file": "jacaranda_tree_LOD0_wide_lod0.vmesh",
+       "triangles": 34929,
+       "vertices": 92353,
+       "bboxMin": [
+        -13.435078620910645,
+        0.03913469985127449,
+        -12.022589683532715
+       ],
+       "bboxMax": [
+        12.019146919250488,
+        16.74110221862793,
+        8.553712844848633
+       ]
+      },
+      {
+       "file": "jacaranda_tree_LOD0_wide_lod1.vmesh",
+       "triangles": 9324,
+       "vertices": 18522,
+       "bboxMin": [
+        -13.185770988464355,
+        0.03913469985127449,
+        -11.868213653564453
+       ],
+       "bboxMax": [
+        12.368176460266113,
+        16.54930877685547,
+        8.63819408416748
+       ]
+      },
+      {
+       "file": "jacaranda_tree_LOD0_wide_lod2.vmesh",
+       "triangles": 5868,
+       "vertices": 8486,
+       "bboxMin": [
+        -14.207365989685059,
+        0.03913469985127449,
+        -12.06249713897705
+       ],
+       "bboxMax": [
+        11.824929237365723,
+        15.510189056396484,
+        8.85410213470459
+       ]
+      }
+     ],
+     "bboxMin": [
+      -13.435078620910645,
+      0.03913469985127449,
+      -12.022589683532715
+     ],
+     "bboxMax": [
+      12.019146919250488,
+      16.74110221862793,
+      8.553712844848633
+     ],
+     "nominalHeight": 16.7411,
+     "trunkRadius": 0.6537,
+     "footprint": [
+      25.4542,
+      20.5763
+     ]
+    }
+   ]
+  },
+  {
+   "id": "island_tree_01",
+   "title": "Island tree 01 (broadleaf)",
+   "category": "tree",
+   "directory": "island_tree_01",
+   "source": "https://polyhaven.com/a/island_tree_01",
+   "license": "CC0",
+   "authors": {
+    "Rob Tuytel": "scanning, processing",
+    "Rico Cilliers": "cleanup, processing"
+   },
+   "materials": [
+    {
+     "name": "island_tree_01",
+     "diffuse": "island_tree_01_diff.jpg",
+     "normal": "island_tree_01_nor.jpg",
+     "arm": "island_tree_01_arm.jpg",
+     "alpha": null,
+     "alphaMode": "OPAQUE",
+     "alphaCutoff": null,
+     "sourceAlphaMode": "OPAQUE",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 512,
+     "alphaCoverage": null
+    },
+    {
+     "name": "island_tree_01_leaves",
+     "diffuse": "island_tree_01_leaves_diff.jpg",
+     "normal": "island_tree_01_leaves_nor.jpg",
+     "arm": "island_tree_01_leaves_arm.jpg",
+     "alpha": "island_tree_01_leaves_alpha.png",
+     "alphaMode": "MASK",
+     "alphaCutoff": 0.5,
+     "sourceAlphaMode": "BLEND",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 1024,
+     "alphaCoverage": 0.25102710723876953,
+     "impostorCutoff": 0.7
+    },
+    {
+     "name": "island_tree_01_branches",
+     "diffuse": "island_tree_01_branches_diff.jpg",
+     "normal": "island_tree_01_branches_nor.jpg",
+     "arm": "island_tree_01_branches_arm.jpg",
+     "alpha": null,
+     "alphaMode": "OPAQUE",
+     "alphaCutoff": null,
+     "sourceAlphaMode": "OPAQUE",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 512,
+     "alphaCoverage": null
+    }
+   ],
+   "variants": [
+    {
+     "name": "island_tree_01_LOD0",
+     "sourceTriangles": 1599403,
+     "lods": [
+      {
+       "file": "island_tree_01_LOD0_lod0.vmesh",
+       "triangles": 35996,
+       "vertices": 70599,
+       "bboxMin": [
+        -2.6041526794433594,
+        0.0038953199982643127,
+        -2.5434329509735107
+       ],
+       "bboxMax": [
+        2.388636350631714,
+        5.011423110961914,
+        2.4228250980377197
+       ]
+      },
+      {
+       "file": "island_tree_01_LOD0_lod1.vmesh",
+       "triangles": 7000,
+       "vertices": 13832,
+       "bboxMin": [
+        -2.3785839080810547,
+        0.0038953199982643127,
+        -2.6314029693603516
+       ],
+       "bboxMax": [
+        2.4649171829223633,
+        5.125065803527832,
+        2.328476667404175
+       ]
+      },
+      {
+       "file": "island_tree_01_LOD0_lod2.vmesh",
+       "triangles": 1485,
+       "vertices": 2783,
+       "bboxMin": [
+        -2.496931791305542,
+        0.008537298999726772,
+        -2.33400297164917
+       ],
+       "bboxMax": [
+        2.615440607070923,
+        5.244611740112305,
+        2.459491491317749
+       ]
+      }
+     ],
+     "bboxMin": [
+      -2.6041526794433594,
+      0.0038953199982643127,
+      -2.5434329509735107
+     ],
+     "bboxMax": [
+      2.388636350631714,
+      5.011423110961914,
+      2.4228250980377197
+     ],
+     "nominalHeight": 5.0114,
+     "trunkRadius": 0.2692,
+     "footprint": [
+      4.9928,
+      4.9663
+     ]
+    },
+    {
+     "name": "island_tree_01_LOD0_slim",
+     "sourceTriangles": 1599403,
+     "lods": [
+      {
+       "file": "island_tree_01_LOD0_slim_lod0.vmesh",
+       "triangles": 35998,
+       "vertices": 70926,
+       "bboxMin": [
+        -2.4679160118103027,
+        0.004284852184355259,
+        -2.586557626724243
+       ],
+       "bboxMax": [
+        1.8545913696289062,
+        5.5551934242248535,
+        2.724008083343506
+       ]
+      },
+      {
+       "file": "island_tree_01_LOD0_slim_lod1.vmesh",
+       "triangles": 6998,
+       "vertices": 13972,
+       "bboxMin": [
+        -2.4469971656799316,
+        0.004284852184355259,
+        -2.528733491897583
+       ],
+       "bboxMax": [
+        1.882261872291565,
+        5.5336012840271,
+        2.742414712905884
+       ]
+      },
+      {
+       "file": "island_tree_01_LOD0_slim_lod2.vmesh",
+       "triangles": 1395,
+       "vertices": 2743,
+       "bboxMin": [
+        -2.381915330886841,
+        0.004284852184355259,
+        -2.687993049621582
+       ],
+       "bboxMax": [
+        1.9775184392929077,
+        5.587957859039307,
+        2.732191801071167
+       ]
+      }
+     ],
+     "bboxMin": [
+      -2.4679160118103027,
+      0.004284852184355259,
+      -2.586557626724243
+     ],
+     "bboxMax": [
+      1.8545913696289062,
+      5.5551934242248535,
+      2.724008083343506
+     ],
+     "nominalHeight": 5.5552,
+     "trunkRadius": 0.2386,
+     "footprint": [
+      4.3225,
+      5.3106
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shrub_03",
+   "title": "Shrub 03",
+   "category": "shrub",
+   "directory": "shrub_03",
+   "source": "https://polyhaven.com/a/shrub_03",
+   "license": "CC0",
+   "authors": {
+    "Rico Cilliers": "All"
+   },
+   "materials": [
+    {
+     "name": "shrub_03",
+     "diffuse": "shrub_03_diff.jpg",
+     "normal": "shrub_03_nor.jpg",
+     "arm": "shrub_03_arm.jpg",
+     "alpha": "shrub_03_alpha.png",
+     "alphaMode": "MASK",
+     "alphaCutoff": 0.5,
+     "sourceAlphaMode": "MASK",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 1024,
+     "alphaCoverage": 0.3312644958496094
+    }
+   ],
+   "variants": [
+    {
+     "name": "shrub_03_a",
+     "sourceTriangles": 2385,
+     "lods": [
+      {
+       "file": "shrub_03_a_lod0.vmesh",
+       "triangles": 2385,
+       "vertices": 1697,
+       "bboxMin": [
+        -0.10031192004680634,
+        0.0,
+        -0.07560151815414429
+       ],
+       "bboxMax": [
+        0.10031192004680634,
+        0.4027838110923767,
+        0.07560151815414429
+       ]
+      },
+      {
+       "file": "shrub_03_a_lod1.vmesh",
+       "triangles": 798,
+       "vertices": 762,
+       "bboxMin": [
+        -0.10031192004680634,
+        0.10715354979038239,
+        -0.0754447877407074
+       ],
+       "bboxMax": [
+        0.10004597902297974,
+        0.4027838110923767,
+        0.07560151815414429
+       ]
+      },
+      {
+       "file": "shrub_03_a_lod2.vmesh",
+       "triangles": 150,
+       "vertices": 188,
+       "bboxMin": [
+        -0.08294593542814255,
+        0.1063617616891861,
+        -0.07562149316072464
+       ],
+       "bboxMax": [
+        0.04970619082450867,
+        0.27955204248428345,
+        0.04820087179541588
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.10031192004680634,
+      0.0,
+      -0.07560151815414429
+     ],
+     "bboxMax": [
+      0.10031192004680634,
+      0.4027838110923767,
+      0.07560151815414429
+     ],
+     "nominalHeight": 0.4028,
+     "trunkRadius": null,
+     "footprint": [
+      0.2006,
+      0.1512
+     ]
+    },
+    {
+     "name": "shrub_03_b",
+     "sourceTriangles": 2134,
+     "lods": [
+      {
+       "file": "shrub_03_b_lod0.vmesh",
+       "triangles": 2134,
+       "vertices": 1530,
+       "bboxMin": [
+        -0.09215153753757477,
+        0.0,
+        -0.06128007918596268
+       ],
+       "bboxMax": [
+        0.09215153753757477,
+        0.35250383615493774,
+        0.06128007918596268
+       ]
+      },
+      {
+       "file": "shrub_03_b_lod1.vmesh",
+       "triangles": 800,
+       "vertices": 746,
+       "bboxMin": [
+        -0.09215153753757477,
+        0.044824615120887756,
+        -0.060540571808815
+       ],
+       "bboxMax": [
+        0.09215153753757477,
+        0.35121363401412964,
+        0.05714315176010132
+       ]
+      },
+      {
+       "file": "shrub_03_b_lod2.vmesh",
+       "triangles": 150,
+       "vertices": 177,
+       "bboxMin": [
+        -0.06670115888118744,
+        0.045011963695287704,
+        -0.061648670583963394
+       ],
+       "bboxMax": [
+        0.05345068499445915,
+        0.29374122619628906,
+        0.05270371958613396
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.09215153753757477,
+      0.0,
+      -0.06128007918596268
+     ],
+     "bboxMax": [
+      0.09215153753757477,
+      0.35250383615493774,
+      0.06128007918596268
+     ],
+     "nominalHeight": 0.3525,
+     "trunkRadius": null,
+     "footprint": [
+      0.1843,
+      0.1226
+     ]
+    },
+    {
+     "name": "shrub_03_c",
+     "sourceTriangles": 1790,
+     "lods": [
+      {
+       "file": "shrub_03_c_lod0.vmesh",
+       "triangles": 1790,
+       "vertices": 1281,
+       "bboxMin": [
+        -0.04790659621357918,
+        0.0,
+        -0.05657792091369629
+       ],
+       "bboxMax": [
+        0.04790659621357918,
+        0.30439478158950806,
+        0.05657792091369629
+       ]
+      },
+      {
+       "file": "shrub_03_c_lod1.vmesh",
+       "triangles": 798,
+       "vertices": 695,
+       "bboxMin": [
+        -0.04779826104640961,
+        0.023057768121361732,
+        -0.05657792091369629
+       ],
+       "bboxMax": [
+        0.04790659621357918,
+        0.3027978241443634,
+        0.05657792091369629
+       ]
+      },
+      {
+       "file": "shrub_03_c_lod2.vmesh",
+       "triangles": 150,
+       "vertices": 173,
+       "bboxMin": [
+        -0.045479197055101395,
+        0.039123475551605225,
+        -0.05625560134649277
+       ],
+       "bboxMax": [
+        0.02051232010126114,
+        0.17948752641677856,
+        0.045949239283800125
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.04790659621357918,
+      0.0,
+      -0.05657792091369629
+     ],
+     "bboxMax": [
+      0.04790659621357918,
+      0.30439478158950806,
+      0.05657792091369629
+     ],
+     "nominalHeight": 0.3044,
+     "trunkRadius": null,
+     "footprint": [
+      0.0958,
+      0.1132
+     ]
+    },
+    {
+     "name": "shrub_03_d",
+     "sourceTriangles": 1978,
+     "lods": [
+      {
+       "file": "shrub_03_d_lod0.vmesh",
+       "triangles": 1978,
+       "vertices": 1397,
+       "bboxMin": [
+        -0.05638623982667923,
+        0.0,
+        -0.04463928937911987
+       ],
+       "bboxMax": [
+        0.05638623982667923,
+        0.25555121898651123,
+        0.04463928937911987
+       ]
+      },
+      {
+       "file": "shrub_03_d_lod1.vmesh",
+       "triangles": 799,
+       "vertices": 702,
+       "bboxMin": [
+        -0.05638623982667923,
+        0.03143933787941933,
+        -0.04456038028001785
+       ],
+       "bboxMax": [
+        0.05638623982667923,
+        0.2546319365501404,
+        0.04463928937911987
+       ]
+      },
+      {
+       "file": "shrub_03_d_lod2.vmesh",
+       "triangles": 150,
+       "vertices": 181,
+       "bboxMin": [
+        -0.05647455155849457,
+        0.05081372335553169,
+        -0.040996745228767395
+       ],
+       "bboxMax": [
+        0.035939570516347885,
+        0.17838166654109955,
+        0.04460909590125084
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.05638623982667923,
+      0.0,
+      -0.04463928937911987
+     ],
+     "bboxMax": [
+      0.05638623982667923,
+      0.25555121898651123,
+      0.04463928937911987
+     ],
+     "nominalHeight": 0.2556,
+     "trunkRadius": null,
+     "footprint": [
+      0.1128,
+      0.0893
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shrub_04",
+   "title": "Shrub 04",
+   "category": "shrub",
+   "directory": "shrub_04",
+   "source": "https://polyhaven.com/a/shrub_04",
+   "license": "CC0",
+   "authors": {
+    "Rico Cilliers": "All"
+   },
+   "materials": [
+    {
+     "name": "shrub_04",
+     "diffuse": "shrub_04_diff.jpg",
+     "normal": "shrub_04_nor.jpg",
+     "arm": "shrub_04_arm.jpg",
+     "alpha": "shrub_04_alpha.png",
+     "alphaMode": "MASK",
+     "alphaCutoff": 0.5,
+     "sourceAlphaMode": "MASK",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 1024,
+     "alphaCoverage": 0.13545799255371094
+    }
+   ],
+   "variants": [
+    {
+     "name": "shrub_04",
+     "sourceTriangles": 27327,
+     "lods": [
+      {
+       "file": "shrub_04_lod0.vmesh",
+       "triangles": 2993,
+       "vertices": 3362,
+       "bboxMin": [
+        -0.2901389002799988,
+        0.0032866725232452154,
+        -0.07304864376783371
+       ],
+       "bboxMax": [
+        0.29184508323669434,
+        0.21919968724250793,
+        0.07304864376783371
+       ]
+      },
+      {
+       "file": "shrub_04_lod1.vmesh",
+       "triangles": 800,
+       "vertices": 990,
+       "bboxMin": [
+        -0.27671951055526733,
+        0.03230571001768112,
+        -0.08154786378145218
+       ],
+       "bboxMax": [
+        0.2991558313369751,
+        0.2265767604112625,
+        0.08128166943788528
+       ]
+      },
+      {
+       "file": "shrub_04_lod2.vmesh",
+       "triangles": 149,
+       "vertices": 191,
+       "bboxMin": [
+        -0.2832092344760895,
+        0.05857580900192261,
+        -0.06896999478340149
+       ],
+       "bboxMax": [
+        0.32479989528656006,
+        0.2524535357952118,
+        0.10374736040830612
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.2901389002799988,
+      0.0032866725232452154,
+      -0.07304864376783371
+     ],
+     "bboxMax": [
+      0.29184508323669434,
+      0.21919968724250793,
+      0.07304864376783371
+     ],
+     "nominalHeight": 0.2192,
+     "trunkRadius": null,
+     "footprint": [
+      0.582,
+      0.1461
+     ]
+    }
+   ]
+  },
+  {
+   "id": "weed_plant_02",
+   "title": "Weed plant 02",
+   "category": "ground_plant",
+   "directory": "weed_plant_02",
+   "source": "https://polyhaven.com/a/weed_plant_02",
+   "license": "CC0",
+   "authors": {
+    "Rob Tuytel": "Photography",
+    "Rico Cilliers": "Modeling"
+   },
+   "materials": [
+    {
+     "name": "weed_plant_02",
+     "diffuse": "weed_plant_02_diff.jpg",
+     "normal": "weed_plant_02_nor.jpg",
+     "arm": "weed_plant_02_arm.jpg",
+     "alpha": "weed_plant_02_alpha.png",
+     "alphaMode": "MASK",
+     "alphaCutoff": 0.5,
+     "sourceAlphaMode": "MASK",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 512,
+     "alphaCoverage": 0.48987579345703125
+    }
+   ],
+   "variants": [
+    {
+     "name": "weed_plant_02_a_LOD0",
+     "sourceTriangles": 2967,
+     "lods": [
+      {
+       "file": "weed_plant_02_a_LOD0_lod0.vmesh",
+       "triangles": 2967,
+       "vertices": 2059,
+       "bboxMin": [
+        -0.10970016568899155,
+        0.0,
+        -0.14545971155166626
+       ],
+       "bboxMax": [
+        0.10970016568899155,
+        0.07245764136314392,
+        0.14545971155166626
+       ]
+      },
+      {
+       "file": "weed_plant_02_a_LOD0_lod1.vmesh",
+       "triangles": 799,
+       "vertices": 819,
+       "bboxMin": [
+        -0.10970016568899155,
+        0.0,
+        -0.14527904987335205
+       ],
+       "bboxMax": [
+        0.10960140079259872,
+        0.07245764136314392,
+        0.1448509395122528
+       ]
+      },
+      {
+       "file": "weed_plant_02_a_LOD0_lod2.vmesh",
+       "triangles": 150,
+       "vertices": 201,
+       "bboxMin": [
+        -0.10970016568899155,
+        0.0,
+        -0.14527904987335205
+       ],
+       "bboxMax": [
+        0.09501638263463974,
+        0.07245764136314392,
+        0.03461713343858719
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.10970016568899155,
+      0.0,
+      -0.14545971155166626
+     ],
+     "bboxMax": [
+      0.10970016568899155,
+      0.07245764136314392,
+      0.14545971155166626
+     ],
+     "nominalHeight": 0.0725,
+     "trunkRadius": null,
+     "footprint": [
+      0.2194,
+      0.2909
+     ]
+    },
+    {
+     "name": "weed_plant_02_b_LOD0",
+     "sourceTriangles": 2273,
+     "lods": [
+      {
+       "file": "weed_plant_02_b_LOD0_lod0.vmesh",
+       "triangles": 2273,
+       "vertices": 1656,
+       "bboxMin": [
+        -0.0937739908695221,
+        0.0,
+        -0.09926804900169373
+       ],
+       "bboxMax": [
+        0.0937739908695221,
+        0.0676928460597992,
+        0.09926804900169373
+       ]
+      },
+      {
+       "file": "weed_plant_02_b_LOD0_lod1.vmesh",
+       "triangles": 799,
+       "vertices": 818,
+       "bboxMin": [
+        -0.0937739908695221,
+        0.0,
+        -0.09908737987279892
+       ],
+       "bboxMax": [
+        0.0937739908695221,
+        0.06727800518274307,
+        0.09878899157047272
+       ]
+      },
+      {
+       "file": "weed_plant_02_b_LOD0_lod2.vmesh",
+       "triangles": 150,
+       "vertices": 213,
+       "bboxMin": [
+        -0.0937739908695221,
+        0.0,
+        -0.09908737987279892
+       ],
+       "bboxMax": [
+        0.06370464712381363,
+        0.0441691055893898,
+        0.09878899157047272
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.0937739908695221,
+      0.0,
+      -0.09926804900169373
+     ],
+     "bboxMax": [
+      0.0937739908695221,
+      0.0676928460597992,
+      0.09926804900169373
+     ],
+     "nominalHeight": 0.0677,
+     "trunkRadius": null,
+     "footprint": [
+      0.1875,
+      0.1985
+     ]
+    },
+    {
+     "name": "weed_plant_02_c_LOD0",
+     "sourceTriangles": 1766,
+     "lods": [
+      {
+       "file": "weed_plant_02_c_LOD0_lod0.vmesh",
+       "triangles": 1766,
+       "vertices": 1199,
+       "bboxMin": [
+        -0.07118816673755646,
+        0.0,
+        -0.0717257410287857
+       ],
+       "bboxMax": [
+        0.07118816673755646,
+        0.05492379888892174,
+        0.0717257410287857
+       ]
+      },
+      {
+       "file": "weed_plant_02_c_LOD0_lod1.vmesh",
+       "triangles": 800,
+       "vertices": 669,
+       "bboxMin": [
+        -0.07118816673755646,
+        0.0,
+        -0.0717257410287857
+       ],
+       "bboxMax": [
+        0.07118816673755646,
+        0.05492379888892174,
+        0.0717257410287857
+       ]
+      },
+      {
+       "file": "weed_plant_02_c_LOD0_lod2.vmesh",
+       "triangles": 150,
+       "vertices": 186,
+       "bboxMin": [
+        -0.07118816673755646,
+        0.0,
+        -0.0717257410287857
+       ],
+       "bboxMax": [
+        0.07118816673755646,
+        0.05492379888892174,
+        0.0717257410287857
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.07118816673755646,
+      0.0,
+      -0.0717257410287857
+     ],
+     "bboxMax": [
+      0.07118816673755646,
+      0.05492379888892174,
+      0.0717257410287857
+     ],
+     "nominalHeight": 0.0549,
+     "trunkRadius": null,
+     "footprint": [
+      0.1424,
+      0.1435
+     ]
+    },
+    {
+     "name": "weed_plant_02_d_LOD0",
+     "sourceTriangles": 1928,
+     "lods": [
+      {
+       "file": "weed_plant_02_d_LOD0_lod0.vmesh",
+       "triangles": 1928,
+       "vertices": 1428,
+       "bboxMin": [
+        -0.0770326554775238,
+        0.0,
+        -0.05405430123209953
+       ],
+       "bboxMax": [
+        0.0770326554775238,
+        0.038946133106946945,
+        0.05405430123209953
+       ]
+      },
+      {
+       "file": "weed_plant_02_d_LOD0_lod1.vmesh",
+       "triangles": 799,
+       "vertices": 796,
+       "bboxMin": [
+        -0.07686257362365723,
+        0.00012859224807471037,
+        -0.05405430123209953
+       ],
+       "bboxMax": [
+        0.0770326554775238,
+        0.038946133106946945,
+        0.05405430123209953
+       ]
+      },
+      {
+       "file": "weed_plant_02_d_LOD0_lod2.vmesh",
+       "triangles": 150,
+       "vertices": 189,
+       "bboxMin": [
+        -0.07686257362365723,
+        0.0019244365394115448,
+        -0.05072318762540817
+       ],
+       "bboxMax": [
+        0.0724363625049591,
+        0.038946133106946945,
+        0.05405430123209953
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.0770326554775238,
+      0.0,
+      -0.05405430123209953
+     ],
+     "bboxMax": [
+      0.0770326554775238,
+      0.038946133106946945,
+      0.05405430123209953
+     ],
+     "nominalHeight": 0.0389,
+     "trunkRadius": null,
+     "footprint": [
+      0.1541,
+      0.1081
+     ]
+    },
+    {
+     "name": "weed_plant_02_e_LOD0",
+     "sourceTriangles": 2182,
+     "lods": [
+      {
+       "file": "weed_plant_02_e_LOD0_lod0.vmesh",
+       "triangles": 2182,
+       "vertices": 1614,
+       "bboxMin": [
+        -0.05962493270635605,
+        0.0,
+        -0.03049318864941597
+       ],
+       "bboxMax": [
+        0.05962493270635605,
+        0.04007921740412712,
+        0.03049318864941597
+       ]
+      },
+      {
+       "file": "weed_plant_02_e_LOD0_lod1.vmesh",
+       "triangles": 799,
+       "vertices": 822,
+       "bboxMin": [
+        -0.05962493270635605,
+        0.0,
+        -0.03049318864941597
+       ],
+       "bboxMax": [
+        0.05962493270635605,
+        0.04007921740412712,
+        0.03049318864941597
+       ]
+      },
+      {
+       "file": "weed_plant_02_e_LOD0_lod2.vmesh",
+       "triangles": 150,
+       "vertices": 186,
+       "bboxMin": [
+        -0.05702758580446243,
+        0.0,
+        -0.02915230393409729
+       ],
+       "bboxMax": [
+        0.05962493270635605,
+        0.04007921740412712,
+        0.029694028198719025
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.05962493270635605,
+      0.0,
+      -0.03049318864941597
+     ],
+     "bboxMax": [
+      0.05962493270635605,
+      0.04007921740412712,
+      0.03049318864941597
+     ],
+     "nominalHeight": 0.0401,
+     "trunkRadius": null,
+     "footprint": [
+      0.1192,
+      0.061
+     ]
+    }
+   ]
+  },
+  {
+   "id": "grass_bermuda_01",
+   "title": "Bermuda grass clumps",
+   "category": "ground_plant",
+   "directory": "grass_bermuda_01",
+   "source": "https://polyhaven.com/a/grass_bermuda_01",
+   "license": "CC0",
+   "authors": {
+    "Rico Cilliers": "All"
+   },
+   "materials": [
+    {
+     "name": "grass_bermuda_01",
+     "diffuse": "grass_bermuda_01_diff.jpg",
+     "normal": "grass_bermuda_01_nor.jpg",
+     "arm": "grass_bermuda_01_arm.jpg",
+     "alpha": "grass_bermuda_01_alpha.png",
+     "alphaMode": "MASK",
+     "alphaCutoff": 0.5,
+     "sourceAlphaMode": "OPAQUE",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 512,
+     "alphaCoverage": 0.07041072845458984
+    }
+   ],
+   "variants": [
+    {
+     "name": "grass_bermuda_01_medium_c",
+     "sourceTriangles": 20,
+     "lods": [
+      {
+       "file": "grass_bermuda_01_medium_c_lod0.vmesh",
+       "triangles": 20,
+       "vertices": 21,
+       "bboxMin": [
+        -0.028490711003541946,
+        0.0,
+        -0.04580944776535034
+       ],
+       "bboxMax": [
+        0.028490711003541946,
+        0.06667336076498032,
+        0.04580944776535034
+       ]
+      },
+      {
+       "file": "grass_bermuda_01_medium_c_lod1.vmesh",
+       "triangles": 10,
+       "vertices": 14,
+       "bboxMin": [
+        -0.028490711003541946,
+        0.0,
+        -0.04580944776535034
+       ],
+       "bboxMax": [
+        0.028490711003541946,
+        0.06667336076498032,
+        0.04580944776535034
+       ]
+      },
+      {
+       "file": "grass_bermuda_01_medium_c_lod2.vmesh",
+       "triangles": 5,
+       "vertices": 7,
+       "bboxMin": [
+        -0.022183049470186234,
+        -0.005273325368762016,
+        -0.06890138238668442
+       ],
+       "bboxMax": [
+        0.020737936720252037,
+        0.056327976286411285,
+        0.0687359869480133
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.028490711003541946,
+      0.0,
+      -0.04580944776535034
+     ],
+     "bboxMax": [
+      0.028490711003541946,
+      0.06667336076498032,
+      0.04580944776535034
+     ],
+     "nominalHeight": 0.0667,
+     "trunkRadius": null,
+     "footprint": [
+      0.057,
+      0.0916
+     ]
+    },
+    {
+     "name": "grass_bermuda_01_medium_e",
+     "sourceTriangles": 24,
+     "lods": [
+      {
+       "file": "grass_bermuda_01_medium_e_lod0.vmesh",
+       "triangles": 24,
+       "vertices": 24,
+       "bboxMin": [
+        -0.033018216490745544,
+        0.0,
+        -0.01843762770295143
+       ],
+       "bboxMax": [
+        0.033018216490745544,
+        0.082661472260952,
+        0.01843762770295143
+       ]
+      },
+      {
+       "file": "grass_bermuda_01_medium_e_lod1.vmesh",
+       "triangles": 12,
+       "vertices": 16,
+       "bboxMin": [
+        -0.033018216490745544,
+        0.0,
+        -0.01843762770295143
+       ],
+       "bboxMax": [
+        0.033018216490745544,
+        0.07145347446203232,
+        0.01843762770295143
+       ]
+      },
+      {
+       "file": "grass_bermuda_01_medium_e_lod2.vmesh",
+       "triangles": 6,
+       "vertices": 8,
+       "bboxMin": [
+        -0.017343169078230858,
+        -0.008856934495270252,
+        -0.024763422086834908
+       ],
+       "bboxMax": [
+        0.04159359633922577,
+        0.05469817295670509,
+        0.026866432279348373
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.033018216490745544,
+      0.0,
+      -0.01843762770295143
+     ],
+     "bboxMax": [
+      0.033018216490745544,
+      0.082661472260952,
+      0.01843762770295143
+     ],
+     "nominalHeight": 0.0827,
+     "trunkRadius": null,
+     "footprint": [
+      0.066,
+      0.0369
+     ]
+    },
+    {
+     "name": "grass_bermuda_01_medium_f",
+     "sourceTriangles": 30,
+     "lods": [
+      {
+       "file": "grass_bermuda_01_medium_f_lod0.vmesh",
+       "triangles": 30,
+       "vertices": 28,
+       "bboxMin": [
+        -0.02035042643547058,
+        0.0,
+        -0.01305130124092102
+       ],
+       "bboxMax": [
+        0.02035042643547058,
+        0.11300424486398697,
+        0.01305130124092102
+       ]
+      },
+      {
+       "file": "grass_bermuda_01_medium_f_lod1.vmesh",
+       "triangles": 14,
+       "vertices": 18,
+       "bboxMin": [
+        -0.019269168376922607,
+        0.0,
+        -0.01305130124092102
+       ],
+       "bboxMax": [
+        0.02035042643547058,
+        0.08227323740720749,
+        0.01305130124092102
+       ]
+      },
+      {
+       "file": "grass_bermuda_01_medium_f_lod2.vmesh",
+       "triangles": 7,
+       "vertices": 9,
+       "bboxMin": [
+        -0.020318107679486275,
+        -0.007437504827976227,
+        -0.01104283332824707
+       ],
+       "bboxMax": [
+        0.02386745810508728,
+        0.09420239180326462,
+        0.015877418220043182
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.02035042643547058,
+      0.0,
+      -0.01305130124092102
+     ],
+     "bboxMax": [
+      0.02035042643547058,
+      0.11300424486398697,
+      0.01305130124092102
+     ],
+     "nominalHeight": 0.113,
+     "trunkRadius": null,
+     "footprint": [
+      0.0407,
+      0.0261
+     ]
+    },
+    {
+     "name": "grass_bermuda_01_seedling_d",
+     "sourceTriangles": 268,
+     "lods": [
+      {
+       "file": "grass_bermuda_01_seedling_d_lod0.vmesh",
+       "triangles": 268,
+       "vertices": 226,
+       "bboxMin": [
+        -0.03482352942228317,
+        0.0,
+        -0.041566889733076096
+       ],
+       "bboxMax": [
+        0.03482352942228317,
+        0.1521890014410019,
+        0.041566889733076096
+       ]
+      },
+      {
+       "file": "grass_bermuda_01_seedling_d_lod1.vmesh",
+       "triangles": 134,
+       "vertices": 158,
+       "bboxMin": [
+        -0.03482352942228317,
+        0.0,
+        -0.041566889733076096
+       ],
+       "bboxMax": [
+        0.03482352942228317,
+        0.15157826244831085,
+        0.041566889733076096
+       ]
+      },
+      {
+       "file": "grass_bermuda_01_seedling_d_lod2.vmesh",
+       "triangles": 60,
+       "vertices": 101,
+       "bboxMin": [
+        -0.03482352942228317,
+        0.0,
+        -0.03962855413556099
+       ],
+       "bboxMax": [
+        0.03482352942228317,
+        0.15157826244831085,
+        0.03998416289687157
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.03482352942228317,
+      0.0,
+      -0.041566889733076096
+     ],
+     "bboxMax": [
+      0.03482352942228317,
+      0.1521890014410019,
+      0.041566889733076096
+     ],
+     "nominalHeight": 0.1522,
+     "trunkRadius": null,
+     "footprint": [
+      0.0696,
+      0.0831
+     ]
+    },
+    {
+     "name": "grass_bermuda_01_seedling_a",
+     "sourceTriangles": 147,
+     "lods": [
+      {
+       "file": "grass_bermuda_01_seedling_a_lod0.vmesh",
+       "triangles": 147,
+       "vertices": 125,
+       "bboxMin": [
+        -0.03391752019524574,
+        0.0,
+        -0.02279060333967209
+       ],
+       "bboxMax": [
+        0.03391752019524574,
+        0.1508864462375641,
+        0.02279060333967209
+       ]
+      },
+      {
+       "file": "grass_bermuda_01_seedling_a_lod1.vmesh",
+       "triangles": 72,
+       "vertices": 87,
+       "bboxMin": [
+        -0.03391752019524574,
+        0.0,
+        -0.02279060333967209
+       ],
+       "bboxMax": [
+        0.03391752019524574,
+        0.15026114881038666,
+        0.02279060333967209
+       ]
+      },
+      {
+       "file": "grass_bermuda_01_seedling_a_lod2.vmesh",
+       "triangles": 36,
+       "vertices": 59,
+       "bboxMin": [
+        -0.03132569044828415,
+        0.0,
+        -0.02279060333967209
+       ],
+       "bboxMax": [
+        0.03391752019524574,
+        0.15026114881038666,
+        0.019879642874002457
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.03391752019524574,
+      0.0,
+      -0.02279060333967209
+     ],
+     "bboxMax": [
+      0.03391752019524574,
+      0.1508864462375641,
+      0.02279060333967209
+     ],
+     "nominalHeight": 0.1509,
+     "trunkRadius": null,
+     "footprint": [
+      0.0678,
+      0.0456
+     ]
+    },
+    {
+     "name": "grass_bermuda_01_small_c",
+     "sourceTriangles": 18,
+     "lods": [
+      {
+       "file": "grass_bermuda_01_small_c_lod0.vmesh",
+       "triangles": 18,
+       "vertices": 20,
+       "bboxMin": [
+        -0.026999805122613907,
+        0.0,
+        -0.020732959732413292
+       ],
+       "bboxMax": [
+        0.026999805122613907,
+        0.055165212601423264,
+        0.020732959732413292
+       ]
+      },
+      {
+       "file": "grass_bermuda_01_small_c_lod1.vmesh",
+       "triangles": 8,
+       "vertices": 13,
+       "bboxMin": [
+        -0.026999805122613907,
+        0.0,
+        -0.01974017731845379
+       ],
+       "bboxMax": [
+        0.026999805122613907,
+        0.055165212601423264,
+        0.0195911955088377
+       ]
+      },
+      {
+       "file": "grass_bermuda_01_small_c_lod2.vmesh",
+       "triangles": 4,
+       "vertices": 7,
+       "bboxMin": [
+        -0.03299107402563095,
+        -0.004844195209443569,
+        -0.024934062734246254
+       ],
+       "bboxMax": [
+        0.03527023270726204,
+        0.0643303245306015,
+        0.024315351620316505
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.026999805122613907,
+      0.0,
+      -0.020732959732413292
+     ],
+     "bboxMax": [
+      0.026999805122613907,
+      0.055165212601423264,
+      0.020732959732413292
+     ],
+     "nominalHeight": 0.0552,
+     "trunkRadius": null,
+     "footprint": [
+      0.054,
+      0.0415
+     ]
+    }
+   ]
+  },
+  {
+   "id": "rock_09",
+   "title": "Rock 09",
+   "category": "rock",
+   "directory": "rock_09",
+   "source": "https://polyhaven.com/a/rock_09",
+   "license": "CC0",
+   "authors": {
+    "Jenelle van Heerden": "All"
+   },
+   "materials": [
+    {
+     "name": "rock_09",
+     "diffuse": "rock_09_diff.jpg",
+     "normal": "rock_09_nor.jpg",
+     "arm": "rock_09_arm.jpg",
+     "alpha": null,
+     "alphaMode": "OPAQUE",
+     "alphaCutoff": null,
+     "sourceAlphaMode": "OPAQUE",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 1024,
+     "alphaCoverage": null
+    }
+   ],
+   "variants": [
+    {
+     "name": "rock_09_LOD0",
+     "sourceTriangles": 12416,
+     "lods": [
+      {
+       "file": "rock_09_LOD0_lod0.vmesh",
+       "triangles": 3000,
+       "vertices": 1849,
+       "bboxMin": [
+        -0.03700493276119232,
+        7.781991735100746e-05,
+        -0.07231225818395615
+       ],
+       "bboxMax": [
+        0.03690510243177414,
+        0.03286941349506378,
+        0.07230376452207565
+       ]
+      },
+      {
+       "file": "rock_09_LOD0_lod1.vmesh",
+       "triangles": 800,
+       "vertices": 610,
+       "bboxMin": [
+        -0.03700493276119232,
+        7.781991735100746e-05,
+        -0.07231225818395615
+       ],
+       "bboxMax": [
+        0.036687321960926056,
+        0.03286941349506378,
+        0.07176177948713303
+       ]
+      },
+      {
+       "file": "rock_09_LOD0_lod2.vmesh",
+       "triangles": 150,
+       "vertices": 166,
+       "bboxMin": [
+        -0.03700493276119232,
+        0.00036913249641656876,
+        -0.07231225818395615
+       ],
+       "bboxMax": [
+        0.03610432147979736,
+        0.031572528183460236,
+        0.07176177948713303
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.03700493276119232,
+      7.781991735100746e-05,
+      -0.07231225818395615
+     ],
+     "bboxMax": [
+      0.03690510243177414,
+      0.03286941349506378,
+      0.07230376452207565
+     ],
+     "nominalHeight": 0.0329,
+     "trunkRadius": null,
+     "footprint": [
+      0.0739,
+      0.1446
+     ]
+    }
+   ]
+  },
+  {
+   "id": "rock_07",
+   "title": "Rock 07",
+   "category": "rock",
+   "directory": "rock_07",
+   "source": "https://polyhaven.com/a/rock_07",
+   "license": "CC0",
+   "authors": {
+    "Jenelle van Heerden": "All"
+   },
+   "materials": [
+    {
+     "name": "rock_07",
+     "diffuse": "rock_07_diff.jpg",
+     "normal": "rock_07_nor.jpg",
+     "arm": "rock_07_arm.jpg",
+     "alpha": null,
+     "alphaMode": "OPAQUE",
+     "alphaCutoff": null,
+     "sourceAlphaMode": "OPAQUE",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 1024,
+     "alphaCoverage": null
+    }
+   ],
+   "variants": [
+    {
+     "name": "rock_07",
+     "sourceTriangles": 14844,
+     "lods": [
+      {
+       "file": "rock_07_lod0.vmesh",
+       "triangles": 3000,
+       "vertices": 1883,
+       "bboxMin": [
+        -0.08444095402956009,
+        0.0,
+        -0.16005611419677734
+       ],
+       "bboxMax": [
+        0.08444095402956009,
+        0.14372014999389648,
+        0.15981972217559814
+       ]
+      },
+      {
+       "file": "rock_07_lod1.vmesh",
+       "triangles": 800,
+       "vertices": 630,
+       "bboxMin": [
+        -0.08412723243236542,
+        0.00023832917213439941,
+        -0.16005611419677734
+       ],
+       "bboxMax": [
+        0.08287601917982101,
+        0.14372014999389648,
+        0.15981972217559814
+       ]
+      },
+      {
+       "file": "rock_07_lod2.vmesh",
+       "triangles": 150,
+       "vertices": 159,
+       "bboxMin": [
+        -0.07545609027147293,
+        0.001488901674747467,
+        -0.15474346280097961
+       ],
+       "bboxMax": [
+        0.08271274715662003,
+        0.1408396065235138,
+        0.15981972217559814
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.08444095402956009,
+      0.0,
+      -0.16005611419677734
+     ],
+     "bboxMax": [
+      0.08444095402956009,
+      0.14372014999389648,
+      0.15981972217559814
+     ],
+     "nominalHeight": 0.1437,
+     "trunkRadius": null,
+     "footprint": [
+      0.1689,
+      0.3199
+     ]
+    }
+   ]
+  },
+  {
+   "id": "namaqualand_boulders_01",
+   "title": "Namaqualand boulders 01",
+   "category": "rock",
+   "directory": "namaqualand_boulders_01",
+   "source": "https://polyhaven.com/a/namaqualand_boulders_01",
+   "license": "CC0",
+   "authors": {
+    "Greg Zaal": "Photography",
+    "Jenelle van Heerden": "modeling"
+   },
+   "materials": [
+    {
+     "name": "namaqualand_rocks_01",
+     "diffuse": "namaqualand_rocks_01_diff.jpg",
+     "normal": "namaqualand_rocks_01_nor.jpg",
+     "arm": "namaqualand_rocks_01_arm.jpg",
+     "alpha": null,
+     "alphaMode": "OPAQUE",
+     "alphaCutoff": null,
+     "sourceAlphaMode": "OPAQUE",
+     "doubleSided": true,
+     "wrap": "repeat",
+     "textureSize": 1024,
+     "alphaCoverage": null
+    }
+   ],
+   "variants": [
+    {
+     "name": "namaqualand_rocks_01_a",
+     "sourceTriangles": 16058,
+     "lods": [
+      {
+       "file": "namaqualand_rocks_01_a_lod0.vmesh",
+       "triangles": 3000,
+       "vertices": 1826,
+       "bboxMin": [
+        -0.18120504915714264,
+        0.0,
+        -0.27539607882499695
+       ],
+       "bboxMax": [
+        0.18149389326572418,
+        0.25161874294281006,
+        0.2755146920681
+       ]
+      },
+      {
+       "file": "namaqualand_rocks_01_a_lod1.vmesh",
+       "triangles": 800,
+       "vertices": 597,
+       "bboxMin": [
+        -0.18076550960540771,
+        0.0,
+        -0.27357643842697144
+       ],
+       "bboxMax": [
+        0.18149389326572418,
+        0.25161874294281006,
+        0.27491411566734314
+       ]
+      },
+      {
+       "file": "namaqualand_rocks_01_a_lod2.vmesh",
+       "triangles": 150,
+       "vertices": 145,
+       "bboxMin": [
+        -0.18076550960540771,
+        0.0,
+        -0.26178106665611267
+       ],
+       "bboxMax": [
+        0.18040215969085693,
+        0.25161874294281006,
+        0.2700880169868469
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.18120504915714264,
+      0.0,
+      -0.27539607882499695
+     ],
+     "bboxMax": [
+      0.18149389326572418,
+      0.25161874294281006,
+      0.2755146920681
+     ],
+     "nominalHeight": 0.2516,
+     "trunkRadius": null,
+     "footprint": [
+      0.3627,
+      0.5509
+     ]
+    },
+    {
+     "name": "namaqualand_rocks_01_b",
+     "sourceTriangles": 24792,
+     "lods": [
+      {
+       "file": "namaqualand_rocks_01_b_lod0.vmesh",
+       "triangles": 3000,
+       "vertices": 1850,
+       "bboxMin": [
+        -0.16969668865203857,
+        0.0010128915309906006,
+        -0.29331544041633606
+       ],
+       "bboxMax": [
+        0.1671549677848816,
+        0.20795032382011414,
+        0.2916730046272278
+       ]
+      },
+      {
+       "file": "namaqualand_rocks_01_b_lod1.vmesh",
+       "triangles": 800,
+       "vertices": 592,
+       "bboxMin": [
+        -0.1695183515548706,
+        0.0010128915309906006,
+        -0.29331544041633606
+       ],
+       "bboxMax": [
+        0.16583240032196045,
+        0.20795032382011414,
+        0.2886025011539459
+       ]
+      },
+      {
+       "file": "namaqualand_rocks_01_b_lod2.vmesh",
+       "triangles": 192,
+       "vertices": 191,
+       "bboxMin": [
+        -0.16457617282867432,
+        0.0010128915309906006,
+        -0.28958219289779663
+       ],
+       "bboxMax": [
+        0.16583240032196045,
+        0.20795032382011414,
+        0.2886025011539459
+       ]
+      }
+     ],
+     "bboxMin": [
+      -0.16969668865203857,
+      0.0010128915309906006,
+      -0.29331544041633606
+     ],
+     "bboxMax": [
+      0.1671549677848816,
+      0.20795032382011414,
+      0.2916730046272278
+     ],
+     "nominalHeight": 0.208,
+     "trunkRadius": null,
+     "footprint": [
+      0.3369,
+      0.585
+     ]
+    }
+   ]
+  }
+ ]
+}

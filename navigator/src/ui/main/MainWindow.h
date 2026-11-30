@@ -29,6 +29,8 @@
 #include "../widgets/ControlLoopPlot.h"
 #include "../widgets/GyroNotchWidget.h"
 #include "../../audio/ChimeAudio.h"
+#include "../widgets/MapWidget.h"
+#include "../widgets/PreflightWidget.h"
 #include "../widgets/PerfWidget.h"
 #include "AttitudeWidget.h"
 #include "CommandRegistry.h"
@@ -40,6 +42,8 @@
 #include "ViewHistory.h"
 #include "core/BatteryAlert.h"
 #include "core/BatteryEstimator.h"
+#include "core/FailsafeStatus.h"
+#include "core/GpsStatus.h"
 #include <QPointer>
 #include "Drone3DWidget.h"   // Added
 #include "TelemetryEngine.h" // owns DroneProtocol + the VehicleState store
@@ -59,6 +63,10 @@
 #include "SimulatorWidget.h"
 #endif
 
+namespace params {
+class ParamService;
+class ParamApplier;
+}
 class QToolBar;
 class DockShell;
 class QAction;
@@ -93,6 +101,8 @@ private slots:
   void onConnectRequested(const QString &port, int baud);
   void onDisconnectRequested();
   void onArmClicked();
+  void requestArm();
+  void requestDisarm();
   void onToggle3d(bool checked);
 
   // Data callbacks. Per-packet telemetry (imu/attitude/rc/motor/status/flight-
@@ -180,6 +190,10 @@ private:
   // Send a command frame to the FC over whichever transport is connected
   // (UDP bridge or serial). Used by every ARM/PID/calibrate/time-sync path.
   void sendToFc(const QByteArray &pkt);
+#ifdef NAVIGATOR_HAS_SITL
+  // The autotuner's Apply as parameters (staged, committed, reported once).
+  void applyPidGainsAsParams(const QVector<PidSetCmd> &cmds);
+#endif
 
   // ---- Toolbar / status bar (extracted in Phase-1 1a) ----
   MainToolbar *m_toolbar = nullptr;
@@ -195,6 +209,11 @@ private:
   battery::AlertTracker m_batteryAlert;
   QPointer<class BatteryCalibDialog> m_batteryCalibDialog;
   void announceBattery(const battery::AlertTracker::Result &r);
+  // FAILSAFE_STATUS from the FC: authoritative once it arrives; the local
+  // battery alert above is only the fallback for an FC that never sends it.
+  FailsafeStatusData m_lastFailsafe{};
+  bool m_failsafeSeen = false;
+  void announceFailsafe(const FailsafeStatusData &now, bool armed);
   void openBatteryCalibration();
   // XFER file upload (battery calibration). Only a real vehicle link is used:
   // the in-app simulator and replay are refused (see xferUploadAvailability).
@@ -214,6 +233,8 @@ private:
   ControlLoopPlot *m_controlLoopWidget = nullptr;
   GyroNotchWidget *m_gyroNotchWidget = nullptr;
   PerfWidget *m_perfWidget = nullptr;
+  MapWidget *m_mapWidget = nullptr;
+  PreflightWidget *m_preflightWidget = nullptr;
 #ifdef NAVIGATOR_HAS_SITL
   SimulatorWidget *m_simulatorWidget = nullptr;
 #endif
@@ -297,6 +318,10 @@ private:
 
   // ---- State ----
   bool m_armed = false;
+  params::ParamService *m_params = nullptr; // the vehicle parameter service
+#ifdef NAVIGATOR_HAS_SITL
+  params::ParamApplier *m_applier = nullptr; // the autotune Apply writes through it
+#endif
   // Link caches (the transports live on the worker thread; the GUI must not read
   // them directly). Updated from the engine's forwarded signals / at connect.
   bool m_serialOpen = false;
@@ -316,6 +341,7 @@ private:
   // heartbeat on a live link (non-destructive; the transport stays open).
   int m_linkLossTimeoutMs = 1500;
   bool m_linkLost = false;
+  int m_foreignSysid = -1; // last other-vehicle heartbeat warned about
   // Units & Display launch behaviour (set by applyAllSettings, read by
   // restoreUiState). startupPage: 0 last-viewed, 1 dashboard, 2 simulator.
   int m_startupPage = 0;

@@ -60,7 +60,10 @@ env:
   # intended, an unverifiable binary is not bundled.
   NAV_VERSION: '1.4.0'
   # Firmware the SITL module comes from: keep equal to VAYU_FW_VERSION in ci.yml.
-  VAYU_FW_VERSION: v0.2.1
+  VAYU_FW_VERSION: v0.4.0
+  # SHA-256 of that release's SDK tarball (see the qt-build action): a release
+  # asset can be replaced under the same tag. Bump it with VAYU_FW_VERSION.
+  VAYU_SDK_SHA256: 3d4b103b16e7e0ed1f4d7d67977ba6b073ee35d9987c08ecf4c0d0f729b17873
 
 jobs:
   meta:
@@ -118,28 +121,18 @@ jobs:
         with:
           submodules: recursive
       - name: Install build and packaging dependencies
-        timeout-minutes: 20
-        run: |
-          apt_retry() { # bounded attempts: a hung mirror must not eat the job
-            for a in 1 2 3; do
-              sudo timeout -k 10 300 apt-get -o Acquire::Retries=3 \
-                -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
-                -o DPkg::Lock::Timeout=120 "$@" && return 0
-              echo "apt-get $1 failed or timed out (attempt $a), retrying"
-              sudo dpkg --configure -a || true
-              sleep 10
-            done
-            return 1
-          }
-          apt_retry update
-          # Build deps as in ci.yml; the flashing tools nav drives (st-flash,
-          # openocd, avrdude) are bundled from these packages; the xcb libs are
-          # what the Qt xcb platform plugin needs to be deployed with.
-          apt_retry install -y cmake ninja-build curl file desktop-file-utils \
-            qt6-base-dev qt6-base-private-dev qt6-base-dev-tools qt6-serialport-dev \
-            libgl1-mesa-dev libassimp-dev libpulse-dev \
-            libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
-            libxcb-render-util0 libxcb-shape0 libxcb-xkb1 \
+        # Build deps as in ci.yml; the flashing tools nav drives (st-flash,
+        # openocd, avrdude) are bundled from these packages; the xcb libs are
+        # what the Qt xcb platform plugin needs to be deployed with.
+        uses: ./.github/actions/apt-install
+        with:
+          cache-id: release-linux
+          packages: >-
+            cmake ninja-build curl file desktop-file-utils
+            qt6-base-dev qt6-base-private-dev qt6-base-dev-tools qt6-serialport-dev
+            libgl1-mesa-dev libassimp-dev libpulse-dev
+            libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
+            libxcb-render-util0 libxcb-shape0 libxcb-xkb1
             stlink-tools openocd avrdude
       - name: Fetch the firmware SITL SDK
         env:
@@ -155,10 +148,15 @@ jobs:
           ASSET="vayu-sitl-sdk-${VAYU_FW_VERSION}-linux-x86_64.tar.gz"
           gh release download "${VAYU_FW_VERSION}" \
             --repo ragnar-vallhala/vayu --pattern "${ASSET}"
+          echo "${VAYU_SDK_SHA256}  ${ASSET}" | sha256sum -c -
           tar xzf "$ASSET"
           rm -f "$ASSET"
           echo "engine build id: $(cat vayu-sitl-sdk/BUILD_ID)"
-          grep -q "^${VAYU_FW_VERSION} " vayu-sitl-sdk/BUILD_ID \
+          # v0.3.0 was stamped "firmware-v0.3.0" (nearest tag; the firmware tag
+          # is on the same commit): accept the tag with or without that
+          # prefix, nothing looser. Same check as the qt-build action.
+          VER_RE="${VAYU_FW_VERSION//./\\.}"
+          grep -Eq "^(firmware-)?${VER_RE} " vayu-sitl-sdk/BUILD_ID \
             || { echo "SDK is not ${VAYU_FW_VERSION}"; exit 1; }
           test -f vayu-sitl-sdk/include/vayu_sitl_abi.h
           test -f vayu-sitl-sdk/lib/libvayu_sitl.so
@@ -190,6 +188,12 @@ jobs:
           cp "$RUNNER_TEMP/work/AppDir/usr/share/doc/navigator/THIRD-PARTY-NOTICES.md" \
              "$RUNNER_TEMP/out/navigator-${VERSION}-${CHANNEL}-THIRD-PARTY-NOTICES-linux.md"
           ls -l "$RUNNER_TEMP/out"
+      - name: Install Xvfb for the smoke test
+        uses: ./.github/actions/apt-install
+        with:
+          cache-id: release-smoke
+          packages: xvfb libgl1-mesa-dri
+          update: "false"
       - name: Smoke test the AppImage (xcb on Xvfb, software GL, 10 s)
         # It must start and stay up. A crash on start exits early, a healthy
         # app is stopped by the timeout (exit 124).
@@ -198,9 +202,6 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |
-          sudo timeout -k 10 300 apt-get -o Acquire::Retries=3 \
-            -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
-            -o DPkg::Lock::Timeout=120 install -y xvfb libgl1-mesa-dri >/dev/null
           img="$RUNNER_TEMP/out/navigator-${VERSION}-${CHANNEL}-linux-x86_64.AppImage"
           priv=$(mktemp -d)
           rc=0

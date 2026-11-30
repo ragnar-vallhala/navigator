@@ -22,8 +22,11 @@
 // the bilinear sampler agrees with the lattice it was built from.
 #include <QtTest/QtTest>
 
+#include "vsim/procgen/GroundCover.h"
 #include "ChunkStreamer.h"
+#include "ChunkWorkQueue.h"
 #include "procgen/Flora.h"
+#include "procgen/EdgeTrack.h"
 #include "procgen/GroundCover.h"
 #include "procgen/Heightfield.h"
 #include "procgen/Helipads.h"
@@ -32,7 +35,11 @@
 #include "procgen/TerrainField.h"
 #include "procgen/TerrainGen.h"
 
+#include <algorithm>
 #include <cmath>
+#include <memory>
+#include <set>
+#include <thread>
 #include <vector>
 
 using namespace vsim::procgen;
@@ -69,13 +76,27 @@ private slots:
   void sameSeedSameMesh();
   void differentSeedDiffersMesh();
   void fieldIsDeterministicAndBounded();
+  void slopeCapIsTheSameInEveryDirection();
+  void parcelBordersAreBlendedNotHardSteps();
+  void parcelBordersAreRaggedButResolved();
+  void rockPaintOnlyWhereItReadsAsScree();
+  void chunkKeysKeepTheirLayoutForNegativeCells();
+  void racingLawnIsMownInPatchesNotEverywhere();
   void groundCoverDeterministicAndBounded();
   void groundCoverGivesVarietyInEveryPalette();
   void groundCoverPondsAndTracksExist();
+  void edgeTrackRuleAndSplitAgree();
+  void edgeTrackNodesInterpolateWithoutFalseLines();
   void fieldMeshColoursVary();
   void fieldChunksTileSeamlessly();
   void fieldChunkSoupIntegrity();
   void streamerLoadsNeighborhood();
+  void planHandsOutTheWholeWindowAtOnce();
+  void workQueueServesTheNearestChunkFirst();
+  void workQueueDropsChunksThatLeftTheWindow();
+  void workQueueIgnoresAStaleGeneration();
+  void workQueueHandsEachChunkToOneWorker();
+  void workQueueCapsTheRunners();
   void streamerStableWithinCell();
   void streamerPagesOnCrossing();
   void collisionRecentreHysteresis();
@@ -86,6 +107,11 @@ private slots:
   void renderAndCollisionSurfacesAgree();
   void spawnAndPadHeightsMatchCollisionSurface();
   void helipadFootprintsAreLevel();
+  void fineReliefIsBoundedGentleAndOptIn();
+  void padCollisionSoupHasBothWindingsAndOnlyTheWindowsPads();
+  void padSearchIsTheSameOnAnyThread();
+  void surfaceWindowIsTheSurfaceHeight();
+  void footprintWindowChangesNoPad();
 };
 
 void TstProcgen::noiseIsDeterministicAndBounded() {
@@ -213,6 +239,235 @@ void TstProcgen::fieldIsDeterministicAndBounded() {
   }
 }
 
+void TstProcgen::slopeCapIsTheSameInEveryDirection() {
+  // A ramp rising k per node along one grid axis, and one rising k per node
+  // along both (2k over a diagonal step of length sqrt(2)). With k just under
+  // the cap the axis ramp is allowed; the diagonal ramp, 2k/sqrt(2) per metre
+  // toward its lowest diagonal neighbour, exceeds the cap and must be cut. The
+  // old four-neighbour cap left it standing and carved stair teeth into steep
+  // diagonal crests.
+  constexpr int gn = 21;
+  constexpr float maxStep = 1.0f, k = 0.9f;
+  constexpr float kSqrt2 = 1.41421356f;
+  const auto grid = [&](bool diagonal) {
+    std::vector<float> H(static_cast<std::size_t>(gn) * gn);
+    for (int j = 0; j < gn; ++j)
+      for (int i = 0; i < gn; ++i)
+        H[j * gn + i] = diagonal ? k * float(i + j) : k * float(i);
+    return H;
+  };
+  const std::vector<float> axisIn = grid(false), diagIn = grid(true);
+  std::vector<float> axis = axisIn, diag = diagIn;
+  erodeSlopeCap(axis, gn, maxStep, 1);
+  erodeSlopeCap(diag, gn, maxStep, 1);
+  int axisCut = 0, diagCut = 0;
+  for (int j = 1; j < gn - 1; ++j)
+    for (int i = 1; i < gn - 1; ++i) {
+      const int c = j * gn + i;
+      axisCut += axis[c] < axisIn[c] - 1e-4f;
+      diagCut += diag[c] < diagIn[c] - 1e-4f;
+      // Whatever the direction, no node ends above its lowest neighbour by more
+      // than the cap allows for that neighbour's distance.
+      QVERIFY(diag[c] <= diagIn[c - gn - 1] + kSqrt2 * maxStep + 1e-4f);
+    }
+  QCOMPARE(axisCut, 0);                   // k < maxStep: a gentle axis ramp stays
+  QCOMPARE(diagCut, (gn - 2) * (gn - 2)); // the steeper diagonal ramp is cut
+}
+
+void TstProcgen::parcelBordersAreBlendedNotHardSteps() {
+  // Walk lines across many parcels at the chunk mesh's vertex spacing. The field
+  // parcels used to switch colour on a hard border (a step of 0.5 in one vertex);
+  // warped borders blended over several metres must stay under kMaxStep per
+  // vertex. The mean step guards against a test that sees one flat colour.
+  constexpr float kMaxStep = 0.12f;
+  const float vertexM = kStreamChunkM / float(kStreamChunkRes);
+  for (int palette : {7, 8})
+    for (uint32_t seed : {3u, 11u, 99u}) {
+      GroundCover gc(seed, palette);
+      float mx = 0.0f;
+      double sum = 0.0;
+      long n = 0;
+      for (int row = 0; row < 12; ++row) {
+        PgVec3 prev{};
+        for (int i = 0; i < 3000; ++i) {
+          const PgVec3 c = gc.parcelColour(-3000.0f + vertexM * float(i), -900.0f + 163.0f * float(row));
+          if (i > 0) {
+            const float d = std::max({std::fabs(c.x - prev.x), std::fabs(c.y - prev.y), std::fabs(c.z - prev.z)});
+            mx = std::max(mx, d);
+            sum += double(d);
+            ++n;
+          }
+          prev = c;
+        }
+      }
+      QVERIFY2(mx <= kMaxStep, qPrintable(QStringLiteral("palette %1 seed %2: step %3 between two vertices").arg(palette).arg(seed).arg(double(mx))));
+      QVERIFY2(sum / double(n) > 0.003, "the parcels must actually differ in colour");
+    }
+}
+
+void TstProcgen::rockPaintOnlyWhereItReadsAsScree() {
+  // The scattered rock blobs painted into the ground colour read as dark
+  // smudges with no rock on them wherever the real rock meshes stand on their
+  // own (dunes, grass, lawn). Only alpine, forest and the endless world's dark
+  // canopy floor keep the paint (without it the endless ground loses its variety).
+  QVERIFY(GroundCover::paintsRock(kPalAlpine));
+  QVERIFY(GroundCover::paintsRock(kPalForest));
+  QVERIFY(GroundCover::paintsRock(kPalEndless));
+  for (int pal : {kPalDesert, kPalPasture, kPalYard, kPalMeadow, kPalHills, kPalFlat, kPalRacing})
+    QVERIFY2(!GroundCover::paintsRock(pal), qPrintable(QStringLiteral("palette %1 paints rocks").arg(pal)));
+  // And it is the ground colour that changes: desert has rockAmt > 0 in its
+  // style, yet no block of its ground has the dark blob spread.
+  const float h = kStreamChunkM / float(kStreamChunkRes);
+  const PgVec3 kBase{0.62f, 0.50f, 0.30f};
+  GroundCover gc(7u, kPalDesert);
+  float darkest = 1.0f, mean = 0.0f;
+  int n = 0;
+  for (int j = 0; j < 200; ++j)
+    for (int i = 0; i < 200; ++i) {
+      const float y = gc.sample(-200.0f + h * float(i), 100.0f + h * float(j), kBase, 0.05f, 1.0f).split.y;
+      darkest = std::min(darkest, y);
+      mean += y;
+      ++n;
+    }
+  mean /= float(n);
+  QVERIFY2(darkest > 0.6f * mean,
+           qPrintable(QStringLiteral("a desert spot is %1 against a mean of %2").arg(double(darkest)).arg(double(mean))));
+}
+
+void TstProcgen::chunkKeysKeepTheirLayoutForNegativeCells() {
+  // keyOf packs (cx, cy) into one 64-bit key: cx in the high half, cy in the
+  // low half as raw bits. Negative cells (any world west or south of the
+  // origin) must round-trip, stay distinct, and keep exactly that bit layout.
+  std::set<qint64> seen;
+  int n = 0;
+  for (int cx = -40; cx <= 40; cx += 3)
+    for (int cy = -40; cy <= 40; cy += 3) {
+      const qint64 k = vsim::ChunkStreamer::keyOf(cx, cy);
+      QCOMPARE(vsim::ChunkStreamer::cxOf(k), cx);
+      QCOMPARE(vsim::ChunkStreamer::cyOf(k), cy);
+      const quint64 expect = (quint64(qint64(cx)) << 32) | quint64(quint32(cy));
+      QCOMPARE(quint64(k), expect);
+      seen.insert(k);
+      ++n;
+    }
+  QCOMPARE(int(seen.size()), n);
+  QCOMPARE(quint64(vsim::ChunkStreamer::keyOf(-3, 5)), quint64(0xFFFFFFFD00000005ull));
+}
+
+void TstProcgen::racingLawnIsMownInPatchesNotEverywhere() {
+  // The racing lawn's mown stripes used to run over the whole world at one
+  // strength with hard edges, which read as one regular banding out to the
+  // horizon. Now a sine in patches of the lawn: some ~15 m blocks carry the
+  // stripes, others are plain grass. Over a grid at the chunk mesh's vertex
+  // spacing, the spread of the colour inside each 8 x 8 block (stripes show as
+  // spread; the rest of the ground varies slowly) must be:
+  //  - strong in some blocks (the lawn is still striped), and
+  //  - weak in a good share of them (the stripes are not everywhere).
+  const float h = kStreamChunkM / float(kStreamChunkRes);
+  constexpr int kN = 360, kB = 8;
+  const PgVec3 kBase{0.30f, 0.45f, 0.20f};
+  for (uint32_t seed : {3u, 11u, 99u}) {
+    GroundCover gc(seed, 9);
+    std::vector<float> lum(static_cast<size_t>(kN) * kN);
+    for (int j = 0; j < kN; ++j)
+      for (int i = 0; i < kN; ++i)
+        lum[size_t(j) * kN + i] = gc.sample(-300.0f + h * float(i), 100.0f + h * float(j), kBase, 0.05f, 1.0f).split.y;
+    std::vector<float> spread;
+    for (int bj = 0; bj + kB <= kN; bj += kB)
+      for (int bi = 0; bi + kB <= kN; bi += kB) {
+        double sum = 0.0, sq = 0.0;
+        for (int j = 0; j < kB; ++j)
+          for (int i = 0; i < kB; ++i) {
+            const double v = double(lum[size_t(bj + j) * kN + bi + i]);
+            sum += v;
+            sq += v * v;
+          }
+        const double mean = sum / (kB * kB);
+        spread.push_back(float(std::sqrt(std::max(0.0, sq / (kB * kB) - mean * mean))));
+      }
+    std::sort(spread.begin(), spread.end());
+    const float lo = spread[spread.size() / 5], hi = spread[spread.size() * 9 / 10];
+    // Measured: before, every block had 0.047 to 0.054 (stripes everywhere);
+    // now the 20th percentile is ~0.006 and the 90th ~0.036.
+    const QString where = QStringLiteral("seed %1: p20 %2, p90 %3").arg(seed).arg(double(lo)).arg(double(hi));
+    QVERIFY2(hi > 0.025f, qPrintable(where + QStringLiteral(": the lawn is not striped any more")));
+    QVERIFY2(lo < 0.02f, qPrintable(where + QStringLiteral(": the stripes cover the whole lawn")));
+  }
+}
+
+void TstProcgen::parcelBordersAreRaggedButResolved() {
+  // Close up a parcel border used to be one smooth curve (the warp bends it only
+  // at 47 m and up), so a brown field read as a cut-out shape against the grass.
+  // The fine breakup noise now rags the border at a few metres. Over a grid at
+  // the chunk mesh's vertex spacing:
+  //  - no step between two neighbouring vertices exceeds kMaxStep. The ragging
+  //    squeezes the ramp in places; 0.15 is the strongest crop contrast (~0.5)
+  //    spread over ~6 m, the narrowest ramp the ~1.9 m vertex spacing resolves
+  //    without aliasing (a hard border steps ~0.5 in one vertex);
+  //  - the colour is not flat (mean step);
+  //  - the borders are ragged: on the ramps, the direction of the colour
+  //    gradient changes over two vertices (~4 m). A smooth border keeps it
+  //    (mean 1 - cos about 0.05); the ragged one is about 0.14.
+  constexpr float kMaxStep = 0.15f;
+  constexpr double kMinTurn = 0.09;
+  const float h = kStreamChunkM / float(kStreamChunkRes);
+  constexpr int kN = 400; // ~770 m square
+  for (int palette : {7, 8})
+    for (uint32_t seed : {3u, 11u, 99u}) {
+      GroundCover gc(seed, palette);
+      std::vector<PgVec3> c(static_cast<size_t>(kN) * kN);
+      for (int j = 0; j < kN; ++j)
+        for (int i = 0; i < kN; ++i)
+          c[size_t(j) * kN + i] = gc.parcelColour(-400.0f + h * float(i), 250.0f + h * float(j));
+      const auto at = [&](int i, int j) -> const PgVec3 & { return c[size_t(j) * kN + i]; };
+      const auto step = [](const PgVec3 &a, const PgVec3 &b) {
+        return std::max({std::fabs(a.x - b.x), std::fabs(a.y - b.y), std::fabs(a.z - b.z)});
+      };
+      float mx = 0.0f;
+      double sum = 0.0;
+      long n = 0;
+      for (int j = 0; j < kN; ++j)
+        for (int i = 0; i < kN; ++i) {
+          for (const float d : {i > 0 ? step(at(i, j), at(i - 1, j)) : -1.0f,
+                                j > 0 ? step(at(i, j), at(i, j - 1)) : -1.0f})
+            if (d >= 0.0f) {
+              mx = std::max(mx, d);
+              sum += double(d);
+              ++n;
+            }
+        }
+      // Gradient of the green channel (the one brown and green fields differ
+      // in most), central differences, per metre.
+      const auto grad = [&](int i, int j) {
+        return std::pair<float, float>{(at(i + 1, j).y - at(i - 1, j).y) / (2.0f * h),
+                                       (at(i, j + 1).y - at(i, j - 1).y) / (2.0f * h)};
+      };
+      constexpr float kRamp = 0.003f; // per metre: on a border ramp
+      double turn = 0.0;
+      long m = 0;
+      for (int j = 1; j < kN - 3; ++j)
+        for (int i = 1; i < kN - 3; ++i) {
+          const auto [ax, ay] = grad(i, j);
+          const float a = std::hypot(ax, ay);
+          if (a < kRamp)
+            continue;
+          for (const auto &[bx, by] : {grad(i + 2, j), grad(i, j + 2)}) {
+            const float b = std::hypot(bx, by);
+            if (b < kRamp)
+              continue;
+            turn += 1.0 - double((ax * bx + ay * by) / (a * b));
+            ++m;
+          }
+        }
+      const QString where = QStringLiteral("palette %1 seed %2").arg(palette).arg(seed);
+      QVERIFY2(mx <= kMaxStep, qPrintable(where + QStringLiteral(": step %1 between two vertices").arg(double(mx))));
+      QVERIFY2(sum / double(n) > 0.003, qPrintable(where + ": the parcels must actually differ in colour"));
+      QVERIFY2(m > 1000, qPrintable(where + ": too few border ramps in the window"));
+      QVERIFY2(turn / double(m) > kMinTurn,
+               qPrintable(where + QStringLiteral(": borders are smooth curves (gradient turn %1)").arg(turn / double(m))));
+    }
+}
+
 void TstProcgen::fieldChunksTileSeamlessly() {
   // Two horizontally-adjacent chunks must agree exactly along their shared
   // edge: same positions, normals, AND colors. This is what makes streaming
@@ -281,7 +536,7 @@ static vsim::ChunkStreamer::Config streamCfg(int renderRadius) {
   c.resolution = 8; // tiny chunks -> fast test
   c.renderRadius = renderRadius;
   c.collisionRadius = 1;
-  c.maxInFlight = 4; // cap per plan(); drain over several calls
+  c.maxQueued = 4; // cap per plan(); drain over several calls
   return c;
 }
 
@@ -305,6 +560,120 @@ static DrainResult drain(vsim::ChunkStreamer &s, float wx, float wy) {
       break;
   }
   return r;
+}
+
+// The default hand-out is the whole window in ONE plan(): the workers pull
+// from a queue, so how many chunks the GUI hands over per tick no longer
+// decides how long the mesh pool has work.
+void TstProcgen::planHandsOutTheWholeWindowAtOnce() {
+  vsim::ChunkStreamer s;
+  vsim::ChunkStreamer::Config c = streamCfg(3);
+  c.maxQueued = vsim::ChunkStreamer::Config().maxQueued; // the default
+  s.configure(c);
+  const vsim::StreamPlan p = s.plan(0.0f, 0.0f);
+  QCOMPARE(p.toBuild.size(), std::size_t(49)); // 7x7
+  QCOMPARE(s.centreCx(), 0);
+  QCOMPARE(s.centreCy(), 0);
+}
+
+static std::vector<vsim::ChunkReq> cells(
+    std::initializer_list<std::pair<int, int>> l) {
+  std::vector<vsim::ChunkReq> v;
+  for (const auto &c : l)
+    v.push_back({vsim::ChunkStreamer::keyOf(c.first, c.second), c.first,
+                 c.second});
+  return v;
+}
+
+void TstProcgen::workQueueServesTheNearestChunkFirst() {
+  vsim::ChunkWorkQueue q;
+  q.reset(1);
+  q.setWindow(0, 0, 5);
+  q.push(cells({{3, 3}, {0, 1}, {-2, 0}, {0, 0}, {1, 1}}), 1);
+  vsim::ChunkReq r;
+  std::vector<std::pair<int, int>> order;
+  while (q.pop(1, r))
+    order.push_back({r.cx, r.cy});
+  const std::vector<std::pair<int, int>> want = {
+      {0, 0}, {0, 1}, {1, 1}, {-2, 0}, {3, 3}};
+  QCOMPARE(order, want);
+  // The view moves: what is nearest is decided at pop time, not push time.
+  q.push(cells({{0, 0}, {4, 4}}), 1);
+  q.setWindow(4, 4, 5);
+  QVERIFY(q.pop(1, r));
+  QCOMPARE(std::make_pair(r.cx, r.cy), std::make_pair(4, 4));
+}
+
+void TstProcgen::workQueueDropsChunksThatLeftTheWindow() {
+  vsim::ChunkWorkQueue q;
+  q.reset(1);
+  q.setWindow(0, 0, 2);
+  q.push(cells({{0, 0}, {2, 2}, {9, 9}}), 1);
+  q.setWindow(0, 0, 2);
+  QCOMPARE(q.pending(), std::size_t(2)); // {9,9} dropped by the window
+  q.setWindow(20, 20, 2);                // everything left
+  QCOMPARE(q.pending(), std::size_t(0));
+  const std::vector<qint64> dropped = q.takeDropped();
+  QCOMPARE(dropped.size(), std::size_t(3));
+  QVERIFY(q.takeDropped().empty()); // taken once
+  vsim::ChunkReq r;
+  QVERIFY(!q.pop(1, r));
+}
+
+void TstProcgen::workQueueIgnoresAStaleGeneration() {
+  vsim::ChunkWorkQueue q;
+  q.reset(1);
+  q.push(cells({{0, 0}, {1, 0}}), 1);
+  q.reset(2); // world changed: pending work is gone
+  QCOMPARE(q.pending(), std::size_t(0));
+  q.push(cells({{5, 5}}), 1); // a late push from the old generation
+  QCOMPARE(q.pending(), std::size_t(0));
+  vsim::ChunkReq r;
+  QVERIFY(!q.pop(1, r)); // an old worker gets nothing and ends
+  q.push(cells({{5, 5}}), 2);
+  QVERIFY(!q.pop(1, r));
+  QVERIFY(q.pop(2, r));
+}
+
+// Many workers popping at once: every chunk is served exactly once.
+void TstProcgen::workQueueHandsEachChunkToOneWorker() {
+  vsim::ChunkWorkQueue q;
+  q.reset(7);
+  q.setWindow(0, 0, 100);
+  std::vector<vsim::ChunkReq> all;
+  for (int i = 0; i < 40; ++i)
+    for (int j = 0; j < 40; ++j)
+      all.push_back({vsim::ChunkStreamer::keyOf(i, j), i, j});
+  q.push(all, 7);
+  std::mutex m;
+  std::vector<qint64> got;
+  std::vector<std::thread> ts;
+  for (int t = 0; t < 4; ++t)
+    ts.emplace_back([&] {
+      vsim::ChunkReq r;
+      while (q.pop(7, r)) {
+        std::lock_guard<std::mutex> g(m);
+        got.push_back(r.key);
+      }
+    });
+  for (auto &t : ts)
+    t.join();
+  QCOMPARE(got.size(), all.size());
+  std::sort(got.begin(), got.end());
+  QVERIFY(std::adjacent_find(got.begin(), got.end()) == got.end());
+}
+
+void TstProcgen::workQueueCapsTheRunners() {
+  vsim::ChunkWorkQueue q;
+  QVERIFY(q.acquireRunner(2));
+  QVERIFY(q.acquireRunner(2));
+  QVERIFY(!q.acquireRunner(2)); // the global pool keeps room for other jobs
+  q.releaseRunner();
+  QVERIFY(q.acquireRunner(2));
+  q.releaseRunner();
+  q.releaseRunner();
+  q.releaseRunner(); // an extra release does not go negative
+  QCOMPARE(q.runners(), 0);
 }
 
 void TstProcgen::streamerLoadsNeighborhood() {
@@ -652,7 +1021,8 @@ void TstProcgen::groundCoverGivesVarietyInEveryPalette() {
       }
     const double mean = sum / n, sd = std::sqrt(std::max(0.0, sum2 / n - mean * mean));
     const QString tag = QString("palette %1").arg(pal);
-    QVERIFY2(sd > 0.02, qPrintable(tag + " luma stddev too small"));
+    // The cover layer alone (ponds are WaterField basins now, not cover).
+    QVERIFY2(sd > 0.015, qPrintable(tag + " luma stddev too small"));
     QVERIFY2(hi - lo > 0.12f, qPrintable(tag + " luma range too small"));
     // Some, but not most, of the ground is track/water/rock/bare.
     const double frac = static_cast<double>(nonGrass) / n;
@@ -661,33 +1031,118 @@ void TstProcgen::groundCoverGivesVarietyInEveryPalette() {
 }
 
 void TstProcgen::groundCoverPondsAndTracksExist() {
-  // Palettes with ponds: a level low sample somewhere over 800 m reads as water
-  // (blue-dominant, grass-free). Level ground only, since ponds are flat colour.
+  // Ponds are WaterField basins now: every pond palette gets bodies somewhere
+  // over a few kilometres, and the meshed colour at a pond's centre reads as
+  // water (blue-dominant, grass-free).
   for (int pal : {0, 2, 3, 5, 6, 7, 8, 9}) {
-    const GroundCover g(1337u, pal);
-    int water = 0;
-    for (float y : axis(-400.0f, 400.0f, 3.0f))
-      for (float x : axis(-400.0f, 400.0f, 3.0f)) {
-        const GroundCover::Sample s = g.sample(x, y, kBase, 0.02f, 1.0f);
-        if (s.grass < 0.2f && s.color.z > s.color.x + 0.03f)
-          ++water;
+    int bodies = 0;
+    for (uint32_t seed : {1337u, 7u, 21u}) {
+      FieldParams p;
+      p.seed = seed;
+      p.palette = pal;
+      p.heightM = 70.0f;
+      const TerrainField f(p);
+      for (const WaterBody &b :
+           f.water().bodiesIn(f.heightSource(), -2000, -2000, 2000, 2000)) {
+        ++bodies;
+        const GroundCover::Sample s =
+            f.colorAt(b.cx, b.cy, f.height(b.cx, b.cy), 1.0f);
+        QVERIFY2(s.grass < 0.2f && s.color.z > s.color.x + 0.03f,
+                 qPrintable(QString("palette %1: pond centre is not water").arg(pal)));
       }
-    QVERIFY2(water > 30, qPrintable(QString("palette %1: only %2 water samples").arg(pal).arg(water)));
+    }
+    QVERIFY2(bodies >= 2, qPrintable(QString("palette %1: only %2 ponds").arg(pal).arg(bodies)));
   }
   // The desert has no ponds.
-  const GroundCover d(1337u, kPalDesert);
-  for (float y : axis(-400.0f, 400.0f, 5.0f))
-    for (float x : axis(-400.0f, 400.0f, 5.0f)) {
-      const GroundCover::Sample s = d.sample(x, y, kBase, 0.02f, 1.0f);
-      QVERIFY(!(s.grass < 0.2f && s.color.z > s.color.x + 0.1f));
+  FieldParams dp;
+  dp.palette = kPalDesert;
+  const TerrainField desert(dp);
+  QVERIFY(desert.water().bodiesIn(desert.heightSource(), -2000, -2000, 2000, 2000).empty());
+}
+
+void TstProcgen::edgeTrackRuleAndSplitAgree() {
+  // The shared rule: full track on the border, none at 2 m, none where the
+  // unsigned distance says no border is near (the sign-jump guard).
+  QCOMPARE(edgeTrackWeight(0.0f, 0.0f), kEdgeTrackMax);
+  QCOMPARE(edgeTrackWeight(-0.3f, 0.3f), edgeTrackWeight(0.3f, 0.3f));
+  QCOMPARE(edgeTrackWeight(kEdgeTrackD1, 0.0f), 0.0f);
+  QCOMPARE(edgeTrackWeight(0.0f, kEdgeValidMax), 0.0f);
+  QVERIFY(edgeTrackWeight(1.4f, 1.4f) > 0.0f && edgeTrackWeight(1.4f, 1.4f) < kEdgeTrackMax);
+
+  // sampleSplit() keeps sample()'s colour exactly (the baked track, what Low
+  // draws) and adds the track-free colour the High shader draws the track over:
+  // equal to the baked one wherever the track has no weight.
+  FieldParams p;
+  p.seed = 11u;
+  p.palette = 7; // hills: parcels with tracked borders
+  p.heightM = 30.0f;
+  const GroundCover gc(p.seed, p.palette);
+  int onTrack = 0, off = 0;
+  for (int i = 0; i < 4000; ++i) {
+    const float x = -300.0f + 0.37f * float(i % 1600), y = -250.0f + 0.0763f * float(i);
+    const PgVec3 base{0.3f, 0.5f, 0.2f};
+    const GroundCover::Sample a = gc.sample(x, y, base, 0.3f, 0.99f);
+    const GroundCover::Sample b = gc.sampleSplit(x, y, base, 0.3f, 0.99f);
+    QCOMPARE(a.color.x, b.color.x);
+    QCOMPARE(a.color.y, b.color.y);
+    QCOMPARE(a.color.z, b.color.z);
+    QCOMPARE(a.grass, b.grass);
+    if (edgeTrackWeight(b.edgeS, b.edgeA) > 0.0f) {
+      ++onTrack;
+      QVERIFY(b.edgeK > 0.0f);
+    } else {
+      ++off;
+      QCOMPARE(b.split.x, b.color.x);
+      QCOMPARE(b.split.y, b.color.y);
+      QCOMPARE(b.split.z, b.color.z);
     }
-  // Ponds never open on a slope (they would tilt): steep ground keeps grass.
-  const GroundCover g(1337u, kPalFlat);
-  for (float y : axis(-400.0f, 400.0f, 6.0f))
-    for (float x : axis(-400.0f, 400.0f, 6.0f)) {
-      const GroundCover::Sample s = g.sample(x, y, kBase, 0.02f, 0.80f);
-      QVERIFY(!(s.grass < 0.2f && s.color.z > s.color.x + 0.03f));
+  }
+  QVERIFY2(onTrack > 20 && off > 20, "the probe grid must cover track and ground");
+}
+
+void TstProcgen::edgeTrackNodesInterpolateWithoutFalseLines() {
+  FieldParams p;
+  p.seed = 11u;
+  p.palette = 7;
+  p.heightM = 30.0f;
+  const TerrainField f(p);
+  const float step = kStreamChunkM / float(kStreamChunkRes);
+  auto node = [&](int ix, int iy) {
+    const float x = float(ix) * step, y = float(iy) * step;
+    const float h = f.height(x, y);
+    const PgVec3 n = f.normal(x, y, step);
+    return f.colorAtSplit(x, y, h, n.z < 0.0f ? -n.z : 0.0f);
+  };
+  int probes = 0, bad = 0, falseLine = 0;
+  double worst = 0.0;
+  for (int iy = -60; iy < 60; ++iy)
+    for (int ix = -60; ix < 60; ++ix) {
+      const auto c00 = node(ix, iy), c10 = node(ix + 1, iy), c01 = node(ix, iy + 1), c11 = node(ix + 1, iy + 1);
+      for (float fy : {0.25f, 0.75f})
+        for (float fx : {0.25f, 0.75f}) {
+          const float x = (float(ix) + fx) * step, y = (float(iy) + fy) * step;
+          auto lerp2 = [&](float a, float b, float c, float d) {
+            return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+          };
+          const float s = lerp2(c00.edgeS, c10.edgeS, c01.edgeS, c11.edgeS);
+          const float a = lerp2(c00.edgeA, c10.edgeA, c01.edgeA, c11.edgeA);
+          const float h = f.height(x, y);
+          const PgVec3 n = f.normal(x, y, step);
+          const auto fine = f.colorAtSplit(x, y, h, n.z < 0.0f ? -n.z : 0.0f);
+          const float wi = edgeTrackWeight(s, a), wf = edgeTrackWeight(fine.edgeS, fine.edgeA);
+          ++probes;
+          worst = std::max(worst, double(std::fabs(wi - wf)));
+          if (std::fabs(wi - wf) > 0.05f)
+            ++bad;
+          if (fine.edgeA >= kEdgeFar && wi > 0.0f)
+            ++falseLine; // a track where no border is within 8 m
+        }
     }
+  qInfo("edge track nodes: %d probes, %d off by >0.05 (worst %.3f), %d false lines", probes, bad, worst, falseLine);
+  // A parcel's tracked-border choice can switch inside one cell, so a handful of
+  // probes next to such a cusp may differ; a sign-jump line would be thousands.
+  QVERIFY(falseLine * 10000 <= probes);
+  QVERIFY(bad * 100 <= probes);
 }
 
 void TstProcgen::fieldMeshColoursVary() {
@@ -748,6 +1203,193 @@ void TstProcgen::helipadFootprintsAreLevel() {
   qInfo("helipads checked: %d; footprint violations without the screen: %d",
         total, oldViolations);
   QVERIFY2(oldViolations > 0, "fixture no longer exercises the screen");
+}
+
+
+// Fine relief adds hummocks of at most reliefM on top of the field, with a
+// gentle slope, leaves the spawn pad level, and does nothing unless asked for
+// (flat, racing, yard and dune worlds keep their surface exactly).
+void TstProcgen::fineReliefIsBoundedGentleAndOptIn() {
+  FieldParams base;
+  base.seed = 77u;
+  base.heightM = 12.0f;
+  base.mountainMix = 0.0f;
+  base.flatRadiusM = 10.0f;
+  FieldParams rel = base;
+  rel.reliefM = 0.3f;
+  const TerrainField fb(base), fr(rel), fr2(rel);
+  float maxDiff = 0.0f, maxSlope = 0.0f, minDiff = 1.0f;
+  for (int ix = 0; ix <= 162; ++ix)
+    for (int iy = 0; iy <= 162; ++iy) {
+      const float x = -300.0f + 3.7f * static_cast<float>(ix);
+      const float y = -300.0f + 3.7f * static_cast<float>(iy);
+      const float d = fr.height(x, y) - fb.height(x, y);
+      maxDiff = std::max(maxDiff, d);
+      minDiff = std::min(minDiff, d);
+      QCOMPARE(fr.height(x, y), fr2.height(x, y)); // deterministic
+      const float s = std::fabs(fr.height(x + 1.0f, y) - fr.height(x, y)) -
+                      std::fabs(fb.height(x + 1.0f, y) - fb.height(x, y));
+      maxSlope = std::max(maxSlope, s);
+    }
+  QVERIFY(minDiff >= -1e-5f);                 // never digs below the field
+  QVERIFY(maxDiff <= 0.3f + 1e-4f);           // within reliefM
+  QVERIFY(maxDiff > 0.1f);                    // and it actually shows
+  QVERIFY(maxSlope < 0.1f);                   // adds less than 0.1 rise/run
+  QCOMPARE(fr.height(0.0f, 0.0f), fb.height(0.0f, 0.0f)); // pad stays level
+  QCOMPARE(fr.height(6.0f, 3.0f), fb.height(6.0f, 3.0f));
+  // opt-in: default params and a dune world are untouched
+  FieldParams dune = rel;
+  dune.shape = 1;
+  FieldParams duneOff = dune;
+  duneOff.reliefM = 0.0f;
+  const TerrainField fd(dune), fdo(duneOff);
+  for (int i = 0; i <= 17; ++i) {
+    const float x = -80.0f + 9.1f * static_cast<float>(i);
+    QCOMPARE(fd.height(x, 5.0f), fdo.height(x, 5.0f));
+  }
+  // the presets: only the hilly ones ask for relief
+  for (const char *id : {"flat", "racing", "yard", "desert"}) {
+    PresetData d;
+    QVERIFY(buildWorldPreset(id, 5u, d));
+    QCOMPARE(d.field.reliefM, 0.0f);
+  }
+  for (const char *id : {"hills", "alpine", "forest", "meadow"}) {
+    PresetData d;
+    QVERIFY(buildWorldPreset(id, 5u, d));
+    QVERIFY(d.field.reliefM > 0.0f && d.field.reliefM <= 0.3f);
+  }
+}
+
+// The solid the physics lands on: deck cap + wall per pad, each triangle in both
+// windings, and only the pads of the window (plus the footprint's margin).
+void TstProcgen::padCollisionSoupHasBothWindingsAndOnlyTheWindowsPads() {
+  const float R = 3.0f, deck = 0.9f;
+  // z is the surface elevation (up); the soup is in NED, so the deck is at
+  // -z - deck and the terrain under it at -z.
+  const std::vector<PgVec3> pads = {{10.0f, 20.0f, 50.0f},   // inside
+                                    {-2.0f, 20.0f, 40.0f},   // 2 m left of the window: inside by the margin
+                                    {-10.0f, 20.0f, 40.0f}}; // 10 m left: outside
+  const std::vector<PgVec3> soup =
+      helipadCollisionSoup(pads, 0.0f, 0.0f, 100.0f, 100.0f, R, deck, 20);
+  // 20 segments x 3 triangles x 2 windings x 3 vertices, for two pads.
+  QCOMPARE(soup.size(), std::size_t(2 * 20 * 3 * 2 * 3));
+  bool sawDeck = false, sawBase = false;
+  for (std::size_t i = 0; i + 5 < soup.size(); i += 6) {
+    // (a, b, c) then (a, c, b): the reverse winding of the same triangle.
+    QCOMPARE(soup[i + 3].x, soup[i].x);
+    QCOMPARE(soup[i + 4].x, soup[i + 2].x);
+    QCOMPARE(soup[i + 5].x, soup[i + 1].x);
+    for (std::size_t k = 0; k < 6; ++k) {
+      const float z = soup[i + k].z;
+      sawDeck = sawDeck || std::fabs(z - (-50.0f - deck)) < 1e-4f;
+      sawBase = sawBase || std::fabs(z - (-50.0f)) < 1e-4f;
+    }
+  }
+  QVERIFY(sawDeck && sawBase);
+  // Nothing from the pad outside the margin: every vertex is within R of a
+  // pad centre that is inside.
+  for (const PgVec3 &v : soup)
+    QVERIFY(v.x > -2.0f - R - 1e-3f);
+  QVERIFY(helipadCollisionSoup({}, 0, 0, 1, 1, R, deck).empty());
+}
+
+// The pad search runs on the collision worker, not the GUI thread, so it must
+// give the same pads wherever and however often it runs at once.
+void TstProcgen::padSearchIsTheSameOnAnyThread() {
+  FieldParams fp;
+  fp.seed = 7u;
+  const TerrainField f(fp);
+  const HeightFn surface = [&f](float x, float y) {
+    return surfaceHeight(f, x, y, 128.0f, 16);
+  };
+  const HeightFn raw = [&f](float x, float y) { return f.height(x, y); };
+  auto search = [&] { return helipadsAround(surface, raw, 40.0f, -30.0f, 300.0f); };
+  const std::vector<PgVec3> here = search();
+  QVERIFY2(here.size() > 1, "the test world has no pads to compare");
+  std::vector<PgVec3> a, b;
+  std::thread ta([&] { a = search(); });
+  std::thread tb([&] { b = search(); });
+  std::vector<PgVec3> c = search(); // all three at once
+  ta.join();
+  tb.join();
+  for (const std::vector<PgVec3> *other : {&a, &b, &c}) {
+    QCOMPARE(other->size(), here.size());
+    for (std::size_t i = 0; i < here.size(); ++i) {
+      QCOMPARE((*other)[i].x, here[i].x);
+      QCOMPARE((*other)[i].y, here[i].y);
+      QCOMPARE((*other)[i].z, here[i].z);
+    }
+  }
+}
+
+// One window for a pad's whole ring must answer what a window per sample does.
+void TstProcgen::surfaceWindowIsTheSurfaceHeight() {
+  const float chunkM = 192.0f;
+  const int res = 100;
+  float worst = 0.0f;
+  int n = 0;
+  for (uint32_t seed : {3u, 7u, 21u}) {
+    FieldParams fp;
+    fp.seed = seed;
+    const TerrainField f(fp);
+    // Centres everywhere, including on and beside chunk edges (where the ring
+    // crosses into the next chunk's lattice) and far from the origin.
+    const float cs[][2] = {{0.0f, 0.0f},      {95.3f, -40.1f},  {191.0f, 5.0f},
+                           {192.0f, 192.0f},  {-1.0f, -190.5f}, {383.5f, 100.0f},
+                           {-2004.7f, 1388.2f}, {5.4f, 575.9f}};
+    for (const auto &c : cs) {
+      const float R = 3.0f;
+      const SurfaceWindow w(f, c[0], c[1], R, chunkM, res);
+      for (int a = 0; a <= 16; ++a) {
+        const float t = 6.2831853f * float(a) / 16.0f;
+        const float x = a == 16 ? c[0] : c[0] + R * std::cos(t);
+        const float y = a == 16 ? c[1] : c[1] + R * std::sin(t);
+        const float want = surfaceHeight(f, x, y, chunkM, res);
+        worst = std::max(worst, std::fabs(w.at(x, y) - want));
+        ++n;
+      }
+      // Outside its window it still answers (by falling back), correctly.
+      QCOMPARE(w.at(c[0] + 60.0f, c[1]),
+               surfaceHeight(f, c[0] + 60.0f, c[1], chunkM, res));
+    }
+  }
+  qInfo("surface window vs surfaceHeight: %d samples, worst diff %.3g m", n, worst);
+  QVERIFY2(worst < 1e-3f, "the window is not the surface surfaceHeight gives");
+}
+
+// The pad list with the window hook is the list without it.
+void TstProcgen::footprintWindowChangesNoPad() {
+  const float chunkM = 192.0f;
+  const int res = 100;
+  int total = 0;
+  for (uint32_t seed : {3u, 7u, 21u}) {
+    FieldParams fp;
+    fp.seed = seed;
+    const TerrainField f(fp);
+    const HeightFn surface = [&](float x, float y) {
+      return surfaceHeight(f, x, y, chunkM, res);
+    };
+    const HeightFn raw = [&](float x, float y) { return f.height(x, y); };
+    HelipadParams plain;
+    HelipadParams windowed;
+    windowed.footprintSurface = [&](float x, float y, float r) {
+      const auto w = std::make_shared<const SurfaceWindow>(f, x, y, r, chunkM, res);
+      return HeightFn([w](float a, float b) { return w->at(a, b); });
+    };
+    for (const auto &c : {std::pair<float, float>{0.0f, 0.0f},
+                          std::pair<float, float>{480.0f, -300.0f}}) {
+      const auto a = helipadsAround(surface, raw, c.first, c.second, 260.0f, plain);
+      const auto b = helipadsAround(surface, raw, c.first, c.second, 260.0f, windowed);
+      QCOMPARE(b.size(), a.size());
+      for (std::size_t i = 0; i < a.size(); ++i) {
+        QCOMPARE(b[i].x, a[i].x);
+        QCOMPARE(b[i].y, a[i].y);
+        QVERIFY(std::fabs(b[i].z - a[i].z) < 1e-4f);
+      }
+      total += int(a.size());
+    }
+  }
+  QVERIFY2(total > 6, "the test worlds have no pads to compare");
 }
 
 QTEST_MAIN(TstProcgen)

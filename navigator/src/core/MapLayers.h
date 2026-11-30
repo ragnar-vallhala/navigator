@@ -1,0 +1,86 @@
+/*
+ * Copyright (C) 2026 NAVRobotec Pvt Ltd
+ * Author: Ragnar Vallhala
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+#pragma once
+
+// The map panel's tile layers. Pure data and string rules, no GUI or network, so
+// they are unit tested. The layers are opaque and mutually exclusive.
+
+#include <array>
+#include <string>
+#include <string_view>
+
+namespace maplayers {
+
+struct Layer {
+  const char *id;          // stable key stored in settings
+  const char *name;        // shown to the pilot
+  const char *url;         // {z}/{x}/{y} template
+  const char *attribution; // always drawn while the layer is on screen
+  int maxZoom;             // the provider's deepest zoom
+};
+
+inline const std::array<Layer, 3> &baseLayers() {
+  static const std::array<Layer, 3> k = {{
+      {"street", "Street", "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+       "© OpenStreetMap contributors", 19},
+      {"terrain", "Terrain", "https://tile.opentopomap.org/{z}/{x}/{y}.png",
+       "Map data © OpenStreetMap contributors, SRTM | Map style "
+       "© OpenTopoMap (CC-BY-SA)",
+       17},
+      {"satellite", "Satellite",
+       "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/"
+       "MapServer/tile/{z}/{y}/{x}",
+       "Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User "
+       "Community",
+       19},
+  }};
+  return k;
+}
+
+// Index of the base layer with this id; 0 (street) when unknown.
+inline int baseIndexOf(std::string_view id) {
+  const auto &b = baseLayers();
+  for (size_t i = 0; i < b.size(); ++i)
+    if (id == b[i].id)
+      return static_cast<int>(i);
+  return 0;
+}
+
+// A usable tile template: http(s) and all three placeholders present.
+inline bool templateValid(std::string_view t) {
+  const bool scheme = t.rfind("https://", 0) == 0 || t.rfind("http://", 0) == 0;
+  return scheme && t.find("{z}") != std::string_view::npos &&
+         t.find("{x}") != std::string_view::npos &&
+         t.find("{y}") != std::string_view::npos;
+}
+
+// The template with the tile's numbers put in; every placeholder, wherever it
+// sits (some providers order them z/y/x, some use them in a query string).
+inline std::string expand(std::string t, int z, int x, int y) {
+  const auto rep = [&t](const char *key, int v) {
+    const std::string k = key, s = std::to_string(v);
+    for (size_t p = t.find(k); p != std::string::npos;
+         p = t.find(k, p + s.size()))
+      t.replace(p, k.size(), s);
+  };
+  rep("{z}", z);
+  rep("{x}", x);
+  rep("{y}", y);
+  return t;
+}
+
+} // namespace maplayers

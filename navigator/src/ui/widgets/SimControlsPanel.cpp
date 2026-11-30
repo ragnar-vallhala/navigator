@@ -18,6 +18,8 @@
 
 #include "FlowLayout.h"
 #include "SimPanelsCommon.h"
+#include "../../vsim/SimRendererWidget.h"
+#include "../../vsim/VegetationRenderer.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -346,6 +348,22 @@ void SimulatorWidget::buildSimControls(QWidget *host) {
                 m_rc->setUartBaud(b);
             });
 
+    // Timestamped raw-line log of the UART stream, for diagnosing a real
+    // transmitter that arms slowly or flakily (UART source only).
+    m_rcUartLog = new QCheckBox(tr("Log UART"), simBody);
+    m_rcUartLog->setToolTip(
+        tr("Write every raw UART line with a timestamp (accepted, rejected, "
+           "gaps, arm changes, per-second rates) to a file under the app data "
+           "folder, rc_uart/. The path is shown in the log when it starts."));
+    m_rcUartLog->setChecked(st.value(kRcUartLogKey, false).toBool());
+    if (m_rc)
+      m_rc->setUartLog(m_rcUartLog->isChecked());
+    connect(m_rcUartLog, &QCheckBox::toggled, this, [this](bool on) {
+      QSettings().setValue(kRcUartLogKey, on);
+      if (m_rc)
+        m_rc->setUartLog(on);
+    });
+
     // Explicit Connect for the UART source. The sim does NOT open the serial
     // device until this is pressed, so it can't fight the board telemetry for
     // the port. Disconnected by default; only meaningful for the UART source.
@@ -382,7 +400,8 @@ void SimulatorWidget::buildSimControls(QWidget *host) {
     });
     sv->addLayout(rcRow);
     const QList<QWidget *> rcWidgets{m_rcEnable,  m_rcSource,  m_rcPath,
-                                     m_rcBaud,    m_rcConnect, m_acroChk};
+                                     m_rcBaud,    m_rcConnect, m_rcUartLog,
+                                     m_acroChk};
     for (QWidget *w : rcWidgets)
       rcRow->addWidget(w);
 
@@ -435,6 +454,21 @@ void SimulatorWidget::buildSimControls(QWidget *host) {
               this, [this, f] { pushRcMapping(f); });
       connect(inv, &QCheckBox::toggled, this,
               [this, f] { pushRcMapping(f); });
+      if (f == RcBridge::Throttle) {
+        // A spring-centred gamepad stick sends ~1500 us at rest, but arming
+        // needs throttle below 1100 us. This uses only the upper half.
+        m_rcThrottleHalf = new QCheckBox(tr("centre = min"), simBody);
+        m_rcThrottleHalf->setToolTip(
+            tr("Tick when the throttle stick springs back to centre: only "
+               "the upper half of the travel is used, so centre and below "
+               "give minimum throttle and the vehicle can arm. Leave "
+               "unticked for a throttle that rests fully down."));
+        m_rcThrottleHalf->setChecked(
+            st.value(kRcThrottleHalfKey, false).toBool());
+        mapGrid->addWidget(m_rcThrottleHalf, f, 3);
+        connect(m_rcThrottleHalf, &QCheckBox::toggled, this,
+                [this, f] { pushRcMapping(f); });
+      }
     }
     sv->addLayout(mapGrid);
 
@@ -503,6 +537,76 @@ void SimulatorWidget::buildSimControls(QWidget *host) {
   keepRow->addWidget(m_logKeepSpin);
   keepRow->addStretch();
   sv->addLayout(keepRow);
+
+  auto *tqRow = new QHBoxLayout();
+  tqRow->addWidget(new QLabel(tr("Terrain detail:"), simBody));
+  auto *tqCombo = new QComboBox(simBody);
+  tqCombo->addItem(tr("Auto"), QStringLiteral("auto"));
+  tqCombo->addItem(tr("High (photo textures)"), QStringLiteral("high"));
+  tqCombo->addItem(tr("Low (plain)"), QStringLiteral("low"));
+  tqCombo->setCurrentIndex(std::max(
+      0, tqCombo->findData(QSettings().value(kTerrainQualityKey, QStringLiteral("auto")))));
+  tqCombo->setToolTip(
+      tr("Ground shading in the 3D views. High uses photo textures with "
+         "normal maps; Low is the plain look and much cheaper. Auto picks "
+         "High, except when the graphics are drawn by the CPU (software "
+         "OpenGL), where it picks Low."));
+  connect(tqCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+          [this, tqCombo] {
+            QSettings().setValue(kTerrainQualityKey, tqCombo->currentData());
+            applyTerrainQuality();
+          });
+  tqRow->addWidget(tqCombo);
+  tqRow->addStretch();
+  sv->addLayout(tqRow);
+
+  auto *wqRow = new QHBoxLayout();
+  wqRow->addWidget(new QLabel(tr("Water detail:"), simBody));
+  auto *wqCombo = new QComboBox(simBody);
+  wqCombo->addItem(tr("Auto"), QStringLiteral("auto"));
+  wqCombo->addItem(tr("High (animated water)"), QStringLiteral("high"));
+  wqCombo->addItem(tr("Low (painted pond)"), QStringLiteral("low"));
+  wqCombo->setCurrentIndex(std::max(
+      0, wqCombo->findData(QSettings().value(kWaterQualityKey, QStringLiteral("auto")))));
+  wqCombo->setToolTip(
+      tr("Ponds and lakes in the 3D views. High draws a lit, rippling water "
+         "surface with sky reflection and shore foam; Low shows the pond as "
+         "painted ground and is much cheaper. Auto picks High, except when "
+         "the graphics are drawn by the CPU (software OpenGL)."));
+  connect(wqCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+          [this, wqCombo] {
+            QSettings().setValue(kWaterQualityKey, wqCombo->currentData());
+            applyWaterQuality();
+          });
+  wqRow->addWidget(wqCombo);
+  wqRow->addStretch();
+  sv->addLayout(wqRow);
+  auto *treesChk = new QCheckBox(tr("Trees"), simBody);
+  treesChk->setChecked(vsim::VegetationRenderer::treesEnabledByConfig());
+  treesChk->setToolTip(
+      tr("Draw trees in the 3D views. Turn off on a slow graphics setup: "
+         "grass and ground cover stay. Applies immediately."));
+  if (!qEnvironmentVariable("NAV_VEGETATION_TREES").isEmpty()) {
+    treesChk->setEnabled(false); // the environment variable beats the setting
+    treesChk->setToolTip(
+        tr("Set by the NAV_VEGETATION_TREES environment variable."));
+  }
+  connect(treesChk, &QCheckBox::toggled, this, [this](bool on) {
+    QSettings().setValue(QStringLiteral("sim/vegetationTrees"), on);
+    applyVegetationTrees();
+  });
+  sv->addWidget(treesChk);
+  auto *gridChk = new QCheckBox(tr("Survey grid"), simBody);
+  gridChk->setChecked(vsim::SimRendererWidget::surveyGridByConfig());
+  gridChk->setToolTip(
+      tr("Draw the faint 1 m / 10 m / 100 m survey lines on level ground "
+         "close to the camera (they fade out by 60 m). Off by default. "
+         "Applies immediately."));
+  connect(gridChk, &QCheckBox::toggled, this, [this](bool on) {
+    QSettings().setValue(QStringLiteral("sim/surveyGrid"), on);
+    applySurveyGrid();
+  });
+  sv->addWidget(gridChk);
 
   m_logPathLabel = new ui::ElidedLabel(simBody);
   m_logPathLabel->setFullText(tr("Current log: (none)"));

@@ -16,6 +16,9 @@
  */
 #include "SimWorldPanel.h"
 
+#include <QElapsedTimer>
+#include <memory>
+
 #include "SimPanelsCommon.h"
 #include "SimControlsPanel.h"
 
@@ -55,6 +58,80 @@ void SimulatorWidget::buildWorldPage(ui::MinWidthScrollArea *scroll) {
                               .arg(w.steady.z())
                               .arg(w.turbSigma)
                         : tr("wind disabled"));
+  });
+  // Barometer error: its own staged Apply -> push + persist.
+  connect(m_worldEditor, &WorldEditorWidget::baroApplied, this, [this] {
+    const vsim::BaroErrConfig b = m_worldEditor->baroConfig();
+    if (m_sim)
+      m_sim->sendBaroErr(b);
+    persistBaro(b);
+    appendLog("world", tr("barometer error applied (noise %1 Pa, drift %2 "
+                          "Pa/√s, lag %3 ms, rate %4 Hz)")
+                           .arg(b.noisePa)
+                           .arg(b.walkPaPerSqrtS)
+                           .arg(b.lagMs)
+                           .arg(b.rateHz));
+  });
+  // The receiver fault last sent, so a receiver change that ends it (the
+  // engine clears a fault on every new GPS setting) can say so.
+  struct GpsFault {
+    const vsim::SimWorker *sim = nullptr; // the worker it went to
+    QElapsedTimer sent;
+    float durationS = 0.0f; // 0 = until ended
+    bool active = false;
+    bool stillOn(const vsim::SimWorker *cur) const {
+      return active && cur == sim &&
+             (durationS <= 0.0f ||
+              sent.elapsed() < static_cast<qint64>(durationS * 1000.0f));
+    }
+  };
+  const auto fault = std::make_shared<GpsFault>();
+  // GPS receiver model: its own staged Apply -> push + persist. A setting the
+  // engine would drop is refused by the sender and says so in the log.
+  connect(m_worldEditor, &WorldEditorWidget::gpsApplied, this, [this, fault] {
+    const vsim::GpsConfig g = m_worldEditor->gpsConfig();
+    const bool sent = m_sim && m_sim->sendGps(g);
+    if (sent && fault->stillOn(m_sim)) {
+      appendLog("world", tr("GPS fault ended by the receiver change"));
+      fault->active = false;
+    }
+    persistGps(g);
+    if (!m_sim)
+      appendLog("world", tr("GPS receiver saved; it is sent when the sim starts"));
+    else if (!sent)
+      appendLog("world", tr("GPS receiver NOT sent: a value is outside the "
+                            "engine's limits"));
+    else if (!g.enabled)
+      appendLog("world", tr("GPS receiver off"));
+    else
+      appendLog("world", tr("GPS receiver applied (%1 Hz, noise %2 m / %3 m/s, "
+                            "latency %4 ms, %5 satellites)")
+                             .arg(g.rateHz)
+                             .arg(g.posNoiseM)
+                             .arg(g.velNoiseMps)
+                             .arg(g.lagMs)
+                             .arg(g.sats));
+  });
+  // A receiver fault is an event: sent now, not saved, not re-sent at restart.
+  connect(m_worldEditor, &WorldEditorWidget::gpsGlitchRequested, this, [this, fault] {
+    const vsim::GpsGlitchConfig f = m_worldEditor->gpsGlitchConfig();
+    if (!m_sim) {
+      appendLog("world", tr("GPS fault not sent: the sim is not running"));
+      return;
+    }
+    if (!m_sim->sendGpsGlitch(f))
+      appendLog("world", tr("GPS fault NOT sent: a value is outside the "
+                            "engine's limits"));
+    else if (f.mode == vsim::GpsGlitchMode::None) {
+      fault->active = false;
+      appendLog("world", tr("GPS fault ended"));
+    } else {
+      fault->sim = m_sim;
+      fault->sent.start();
+      fault->durationS = f.durationS;
+      fault->active = true;
+      appendLog("world", tr("GPS fault sent"));
+    }
   });
   // Obstacles are visual (phase 1): live-update the 3D view + persist on any
   // add/remove/edit, no Apply needed.

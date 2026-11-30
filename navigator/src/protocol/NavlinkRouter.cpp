@@ -15,12 +15,14 @@
  * limitations under the License.
  */
 #include "NavlinkRouter.h"
+#include "NavlinkText.h"
 #include "TxSeq.h"
 
 #include "core/MathUtils.h" // float16_to_float32 (IMU delta reconstruction)
 #include <QDateTime>        // t4 capture for TIME_SYNC
 #include <QtGlobal>
 #include <chrono>
+#include <cstring>
 #include <map>
 #include <utility>
 #include <vector>
@@ -167,6 +169,43 @@ void thunkBattery(void *ctx, const navlink_frame_hdr_t *,
   r->onBattery(d);
 }
 
+void thunkFailsafeStatus(void *ctx, const navlink_frame_hdr_t *,
+                         const navlink_failsafe_status_t *m) {
+  auto *r = static_cast<NavlinkRouter *>(ctx);
+  if (!r->onFailsafeStatus)
+    return;
+  FailsafeStatusData d;
+  d.battLevel = m->batt_level;
+  d.landCause = m->land_cause;
+  d.flags = m->flags;
+  d.armRefusal = m->arm_refusal;
+  d.cells = m->cells;
+  d.chkOff = m->chk_off;
+  r->onFailsafeStatus(d);
+}
+
+void thunkGpsRaw(void *ctx, const navlink_frame_hdr_t *,
+                 const navlink_gps_raw_t *m) {
+  auto *r = static_cast<NavlinkRouter *>(ctx);
+  if (!r->onGpsRaw)
+    return;
+  GpsRawData d;
+  d.timeUs = m->time_us;
+  d.latE7 = m->lat_e7;
+  d.lonE7 = m->lon_e7;
+  d.altMm = m->alt_mm;
+  for (int i = 0; i < 3; ++i)
+    d.velNedMmS[i] = m->vel_ned_mm_s[i];
+  d.hAccMm = m->h_acc_mm;
+  d.vAccMm = m->v_acc_mm;
+  d.sAccMmS = m->s_acc_mm_s;
+  d.pdopX100 = m->pdop_x100;
+  d.fixType = m->fix_type;
+  d.sats = m->sats;
+  d.navFlags = m->nav_flags;
+  r->onGpsRaw(d);
+}
+
 void thunkNotchStatus(void *ctx, const navlink_frame_hdr_t *,
                       const navlink_notch_status_t *m) {
   auto *r = static_cast<NavlinkRouter *>(ctx);
@@ -231,6 +270,24 @@ void thunkHeartbeat(void *ctx, const navlink_frame_hdr_t *hdr,
   auto *r = static_cast<NavlinkRouter *>(ctx);
   if (r->onHeartbeat)
     r->onHeartbeat(m->nav_state, m->timestamp, hdr->sysid);
+  if (r->onHeartbeatCaps)
+    r->onHeartbeatCaps(m->nav_state, m->capabilities);
+}
+
+void thunkParamValue(void *ctx, const navlink_frame_hdr_t *,
+                     const navlink_param_value_t *m) {
+  auto *r = static_cast<NavlinkRouter *>(ctx);
+  if (!r->onParamValue)
+    return;
+  params::ParamCodec::ValueMsg v;
+  v.id = navtext::fieldLatin1(m->param_id);
+  v.index = m->index;
+  v.count = m->count;
+  v.generation = m->generation;
+  v.type = m->type;
+  std::memcpy(v.raw, m->value, 8);
+  v.flags = m->flags;
+  r->onParamValue(v);
 }
 
 void thunkSystemHealth(void *ctx, const navlink_frame_hdr_t *,
@@ -251,14 +308,11 @@ void thunkFaultStatus(void *ctx, const navlink_frame_hdr_t *,
   auto *r = static_cast<NavlinkRouter *>(ctx);
   if (!r->onFault)
     return;
-  size_t n = 0;
-  while (n < sizeof(m->text) && m->text[n] != '\0')
-    n++;
   FaultEvent e;
   e.id = m->id;
   e.severity = m->severity;
   e.active = m->active != 0;
-  e.text = QString::fromLatin1(m->text, static_cast<int>(n));
+  e.text = navtext::fieldLatin1(m->text);
   if (const navlink_fault_info_t *info = navlink_fault_info(m->id)) {
     e.name = QString::fromLatin1(info->name);
     if (e.text.isEmpty())
@@ -359,10 +413,7 @@ void thunkPerfTaskname(void *ctx, const navlink_frame_hdr_t *,
   auto *r = static_cast<NavlinkRouter *>(ctx);
   if (!r->onTaskName)
     return;
-  size_t n = 0;
-  while (n < sizeof(m->name) && m->name[n] != '\0')
-    n++;
-  r->onTaskName(m->task_id, QString::fromLatin1(m->name, static_cast<int>(n)));
+  r->onTaskName(m->task_id, navtext::fieldLatin1(m->name));
 }
 
 void thunkTimeSync(void *ctx, const navlink_frame_hdr_t *,
@@ -609,11 +660,14 @@ NavlinkRouter::NavlinkRouter() : d_(new Impl) {
   d_->handlers.on_est_perf = thunkEstPerf;
   d_->handlers.on_baro = thunkBaro;
   d_->handlers.on_battery = thunkBattery;
+  d_->handlers.on_failsafe_status = thunkFailsafeStatus;
+  d_->handlers.on_gps_raw = thunkGpsRaw;
   d_->handlers.on_vertical_state = thunkVerticalState;
   d_->handlers.on_notch_status = thunkNotchStatus;
   d_->handlers.on_hsl_status = thunkHslStatus;
   d_->handlers.on_flight_mode = thunkFlightMode;
   d_->handlers.on_heartbeat = thunkHeartbeat;
+  d_->handlers.on_param_value = thunkParamValue;
   d_->handlers.on_system_health = thunkSystemHealth;
   d_->handlers.on_statustext = thunkStatustext;
   d_->handlers.on_fault_status = thunkFaultStatus;

@@ -16,8 +16,11 @@
  */
 #include "SimRendererWidget.h"
 
+#include "procgen/EdgeTrack.h"
 #include "procgen/PropStyle.h"
 
+#include <algorithm>
+#include <QSettings>
 #include <QCursor>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -33,7 +36,9 @@
 
 #include <array>
 #include <atomic>
+#include <climits>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace vsim {
@@ -59,6 +64,17 @@ QMatrix4x4 helipadModel(const QVector3D &pad) {
   return m;
 }
 
+constexpr float kDroneMapMaxTexelM = 0.05f; // finest cascade texel that resolves the drone
+// Fraction of a rotor disc the blades cover (solidity = blades x chord / (pi R)),
+// used as the shadow coverage of a spinning prop. Basis: the procedural drone's
+// own numbers in DroneModel.cpp styleOf(), with the chord profile's mean of 0.79:
+// 5in freestyle 3 x 14.5 mm / (pi x 62 mm) x 0.79 = 0.18; 3in 0.19; 7in
+// long-range (2 blades) 0.11; 10in 0.10. 0.15 is the middle of that range and
+// coord's figure.
+constexpr float kDronePushM = 0.4f; // drone caster depth pull toward the sun [m]
+constexpr float kRotorCoverage = 0.15f;
+constexpr float kPropDiscThickM = 0.01f; // drone prop disc caster (shadow pass)
+constexpr float kFovYDeg = 60.0f; // vertical field of view (also fits the shadow cascades)
 constexpr int kGridHalf = 10; // m, ground plane extends +/- this
 constexpr float kGridStep = 1.0f;
 constexpr float kBodyL = 0.40f; // body extents in X
@@ -85,30 +101,9 @@ void main() {
 }
 )GLSL";
 
-// Shared atmosphere GLSL. Appended after the #version + uniform/in decls of
-// BOTH the sky and lit fragment shaders so distant terrain fog fades into
-// exactly the sky behind it (no edge seam). Declares u_sundir; defines the sky
-// gradient + a warm sun glow. (No tonemap: the terrain albedo/lighting are
-// already display-referred, so we show them directly — an ACES pass here, with
-// no linear/sRGB management around it, just shifted the colors.)
-const char *kAtmosphereGLSL = R"GLSL(
-uniform vec3 u_sundir;     // unit direction toward the sun (world, NED)
-vec3 skyColor(vec3 dir) {
-  float up = -dir.z;        // NED up is -Z
-  // Overcast, desaturated grey-teal — the moody storm palette.
-  vec3 zenith  = vec3(0.28, 0.35, 0.38);
-  vec3 horizon = vec3(0.52, 0.57, 0.58);
-  vec3 ground  = vec3(0.34, 0.38, 0.38); // below-horizon haze seen from height, not black
-  vec3 col = (up >= 0.0)
-      ? mix(horizon, zenith, pow(clamp(up, 0.0, 1.0), 0.55))
-      : mix(horizon, ground, clamp(-up * 1.5, 0.0, 1.0));
-  float s = max(dot(normalize(dir), normalize(u_sundir)), 0.0);
-  float aboveHorizon = step(0.0, up);
-  // Sun is diffused behind cloud: a soft bright bloom, no hard disc.
-  col += vec3(0.30, 0.30, 0.26) * pow(s, 5.0) * aboveHorizon;
-  return col;
-}
-)GLSL";
+// The shared sky/sun GLSL (skyColor, fogColor, sunDisc, ambientLight) lives in
+// Atmosphere.h, appended to the sky, lit and flora fragment programs so distant
+// terrain fog fades into exactly the sky behind it.
 
 // Lit program for solids (imported airframe + world mesh / terrain, obstacles):
 // world-space directional Lambert + sky/ground hemispheric ambient, then aerial
@@ -119,11 +114,21 @@ const char *kLitVertexShader = R"GLSL(
 layout(location=0) in vec3 a_pos;
 layout(location=1) in vec3 a_normal;
 layout(location=2) in vec3 a_color;
+#ifdef TERRAIN_EDGE
+layout(location=3) in vec2 a_trk;   // terrain: signed, unsigned distance to a parcel-border track
+layout(location=4) in vec3 a_trkc;  // terrain: the ground's colour on that track
+layout(location=5) in vec3 a_split; // terrain: a_color without the border track
+#endif
 uniform mat4 u_mvp;
 uniform mat4 u_model;
 uniform mat3 u_nmat;
 out vec3 v_normal;
 out vec3 v_color;
+#ifdef TERRAIN_EDGE
+out vec2 v_trk;
+out vec3 v_trkc;
+out vec3 v_split;
+#endif
 out vec3 v_world;
 out vec3 v_local;
 void main() {
@@ -132,6 +137,11 @@ void main() {
   gl_Position = u_mvp * vec4(a_pos, 1.0);
   v_normal = u_nmat * a_normal;
   v_color = a_color;
+#ifdef TERRAIN_EDGE
+  v_trk = a_trk;
+  v_trkc = a_trkc;
+  v_split = a_split;
+#endif
 }
 )GLSL";
 
@@ -139,17 +149,45 @@ const char *kLitFragmentHead = R"GLSL(
 #version 330 core
 in vec3 v_normal;
 in vec3 v_color;
+#ifdef TERRAIN_EDGE
+in vec2 v_trk;
+in vec3 v_trkc;
+in vec3 v_split;
+#endif
 in vec3 v_world;
 in vec3 v_local;             // object-space position (unit solids)
 out vec4 o_color;
 uniform vec3 u_color;
 uniform float u_terrain;     // 1 = ground: procedural albedo detail + grid
+uniform float u_grid;        // 1 = draw the survey grid on that ground
 uniform float u_bands;       // >0: pole painted in this many 1 m red/white bands
+)GLSL";
+
+// Sun colour, ambient and aerial perspective, shared by the lit/terrain shader
+// and the vegetation shader so both are lit and fogged by the same functions.
+// Declares their uniforms; appended after kAtmosphereGLSL (skyColor).
+const char *kLightingGLSL = R"GLSL(
 uniform vec3 u_campos;       // camera world position (NED)
 uniform float u_fogdensity;  // aerial-perspective strength
 uniform float u_fogstart;    // metres before fog begins
+uniform vec4 u_ringclip;     // far ring: discard inside this xy rect (x0,y0,x1,y1)
 uniform float u_sunint;      // sun-intensity look knob (matches grass)
 uniform float u_ambstr;      // ambient-strength look knob (matches grass)
+vec3 sunLightColor() { return u_suncol * u_sunint; }  // Atmosphere.h sun, look knob
+// Wrapped diffuse for a soft terminator that still shows light direction.
+float wrapDiffuse(vec3 n, vec3 sun) {
+  float w = clamp(dot(n, sun) * 0.45 + 0.55, 0.0, 1.0);
+  return w * w;
+}
+// Atmosphere.h hemispheric ambient (ambientLight) scaled by the look knob.
+vec3 ambientLit(vec3 n) { return ambientLight(n) * u_ambstr; }
+// Aerial perspective: fade toward the horizon colour with distance, so the
+// streamed-terrain edge dissolves into haze. Needs kFogGLSL (fogAmount).
+vec3 applyAerialPerspective(vec3 lit, vec3 toFrag, float dist) {
+  vec3 vdir = dist > 1e-4 ? toFrag / dist : vec3(0.0, 0.0, 1.0);
+  float fog = fogAmount(u_campos, u_campos + toFrag, u_fogstart, u_fogdensity);
+  return mix(lit, fogColor(vdir), clamp(fog, 0.0, 1.0));
+}
 )GLSL";
 
 const char *kLitFragmentMain = R"GLSL(
@@ -175,21 +213,40 @@ float gridLine(vec2 p, float cell, float w) {
   return max(l.x, l.y) * (1.0 - smoothstep(0.12, 0.35, max(fw.x, fw.y)));
 }
 void main() {
+  if (u_ringclip.z > u_ringclip.x && v_world.x > u_ringclip.x &&
+      v_world.x < u_ringclip.z && v_world.y > u_ringclip.y &&
+      v_world.y < u_ringclip.w)
+    discard;
   vec3 n = normalize(v_normal);
+  vec3 nSmooth = n;  // shadow gating wants the mesh normal, not the material's detail normal
   vec3 toFrag = v_world - u_campos;
   float dist = length(toFrag);
   vec3 sun = normalize(u_sundir);
-  vec3 sunCol = vec3(1.04, 0.93, 0.74) * u_sunint;  // warm golden key (matches grass)
+  vec3 sunCol = u_suncol * u_sunint;  // warm golden key, tinted at low sun
   // Wrapped diffuse for a soft terminator that still shows light direction.
   float wrap = clamp(dot(n, sun) * 0.45 + 0.55, 0.0, 1.0); wrap *= wrap;
   // Hemispheric ambient: NED up is -Z, so up-facing (n.z<0) catches sky light.
-  float hemi = 0.5 + 0.5 * (-n.z);                 // 0 down .. 1 up
   // Cool-but-warmed overcast ambient (shadows read soft teal, not cold).
-  vec3 ambient = mix(vec3(0.07, 0.09, 0.09),
-                     vec3(0.22, 0.25, 0.26), clamp(hemi, 0.0, 1.0)) * u_ambstr;
-  vec3 base = u_color * v_color;
+  vec3 ambient = ambientLight(n) * u_ambstr;
+  // Parcel-border tracks are drawn per pixel from the interpolated distance, not
+  // baked into the node colour (EdgeTrack.h).
+  vec3 vcol = v_color;
+#ifdef TERRAIN_EDGE
+  // High draws the parcel-border track per pixel over the track-free colour;
+  // Low (and any other mesh) is the other program and keeps it baked in v_color;
+  // a chunk sent without a track-free colour (negative) does too.
+  if (u_terrain > 0.5 && v_split.x >= 0.0)
+    vcol = mix(v_split, v_trkc, edgeTrackWeight(v_trk));
+#endif
+  vec3 base = u_color * vcol;
   if (u_terrain > 0.5) {
     vec2 p = v_world.xy;
+    if (u_matq > 0.5) {
+      // Textured ground (TerrainMaterial.cpp): albedo and normal from photos.
+      terrainMaterial(vcol, p, dist, base, n);
+      wrap = clamp(dot(n, sun) * 0.45 + 0.55, 0.0, 1.0); wrap *= wrap;
+      ambient = ambientLight(n) * u_ambstr;
+    } else {
     float f1 = 1.0 - smoothstep(4.0, 24.0, dist);
     float f2 = 1.0 - smoothstep(25.0, 140.0, dist);
     float f3 = 1.0 - smoothstep(120.0, 800.0, dist);
@@ -200,41 +257,42 @@ void main() {
     float m1 = gn(p / 310.0 + 3.7) - 0.5, m2 = gn(p / 95.0 + 9.1) - 0.5;
     vec3 macroTint = vec3(1.0 + 0.30 * m1 + 0.10 * m2, 1.0 + 0.10 * m1, 1.0 - 0.26 * m1 - 0.08 * m2);
     base *= (1.0 + v) * macroTint;
-    // Survey grid: a calm hint, not a net. The fine lines fade out within ~30 m,
-    // the 10 m lines by ~250 m, and only the 100 m lines reach the horizon.
-    float up = smoothstep(0.55, 0.85, -n.z);       // grid only on level ground
-    float g = 0.030 * gridLine(p, 1.0, 0.012) * (1.0 - smoothstep(6.0, 30.0, dist)) +
-              0.060 * gridLine(p, 10.0, 0.004) * (1.0 - smoothstep(60.0, 260.0, dist)) +
-              0.100 * gridLine(p, 100.0, 0.0015) * (1.0 - smoothstep(300.0, 900.0, dist));
-    base = mix(base, base * 0.55 + vec3(0.40, 0.41, 0.38), clamp(g * up, 0.0, 0.2));
+    }
+    // Survey grid: a calm hint for the close ground, not a net. The fine lines
+    // fade out within ~30 m and every line is gone by 60 m: from the air the
+    // long straight lines read as seams in the ground, not as a scale.
+    if (u_grid > 0.5) {
+      float up = smoothstep(0.55, 0.85, -n.z);       // grid only on level ground
+      float g = 0.030 * gridLine(p, 1.0, 0.012) * (1.0 - smoothstep(6.0, 30.0, dist)) +
+                0.060 * gridLine(p, 10.0, 0.004) * (1.0 - smoothstep(30.0, 60.0, dist)) +
+                0.100 * gridLine(p, 100.0, 0.0015) * (1.0 - smoothstep(30.0, 60.0, dist));
+      base = mix(base, base * 0.55 + vec3(0.40, 0.41, 0.38), clamp(g * up, 0.0, 0.2));
+    }
   }
   if (u_bands > 0.5) {                              // survey pole: 1 m bands
     float k = floor((v_local.z + 0.5) * u_bands);
     base = (mod(k, 2.0) < 0.5) ? vec3(0.80, 0.14, 0.08) : vec3(0.92, 0.92, 0.88);
   }
-  vec3 lit  = base * (ambient + sunCol * wrap * 0.95 * shadowFactor(v_world, n, sun));
+  float sunTerm = wrap * shadowFactor(v_world, nSmooth, sun);
+  // Shaded faces and cast shadows get a sky-tinted fill (never near-black).
+  vec3 lit  = base * (ambient + shadowFill() * u_ambstr * (1.0 - clamp(sunTerm, 0.0, 1.0)) +
+                      sunCol * 0.95 * sunTerm);
   if (u_bands > 0.5) {
     // A survey pole is a thin vertical marker seen against bright snow and
     // rock, often from its sun-shaded side or in a terrain shadow; with only
     // ambient light its red/white bands both read as black. Light it from a
     // floor so the bands stay legible, and let the terrain shadow darken it
     // only partly.
-    float sf = mix(1.0, shadowFactor(v_world, n, sun), 0.3);
+    float sf = mix(1.0, shadowFactor(v_world, nSmooth, sun), 0.3);
     lit = base * (max(ambient, vec3(0.45)) + sunCol * wrap * 0.55 * sf);
   }
   // Aerial perspective: fade toward the sky behind the surface with distance,
   // so the streamed-terrain edge dissolves into haze.
   vec3 vdir = dist > 1e-4 ? toFrag / dist : vec3(0.0, 0.0, 1.0);
-  // Haze is a layer near the ground: measure the path mostly horizontally, so
-  // looking down from altitude shows the ground instead of fog, while the
-  // horizon still hazes out. Fog colour is the horizon's, never the dark
-  // below-horizon sky (that read as a black void from height).
-  float fdist = length(vec3(toFrag.xy, toFrag.z * 0.12));
-  float fd = max(fdist - u_fogstart, 0.0) * u_fogdensity;
-  float fog = 1.0 - exp(-fd * fd);
-  float hl = length(vdir.xy);
-  vec3 fdir = hl > 1e-4 ? vec3(vdir.xy / hl, 0.0) : vec3(1.0, 0.0, 0.0);
-  o_color = vec4(mix(lit, skyColor(fdir), clamp(fog, 0.0, 1.0)), 1.0);
+  // Haze: true distance, thinned with altitude (see kFogGLSL). Fog colour is
+  // the horizon's, never the dark below-horizon sky.
+  float fog = fogAmount(u_campos, v_world, u_fogstart, u_fogdensity);
+  o_color = vec4(mix(lit, fogColor(vdir), clamp(fog, 0.0, 1.0)), 1.0);
 }
 )GLSL";
 
@@ -280,7 +338,8 @@ void main() {
   vec2 cuv = dir.xy / max(-dir.z * 0.65 + 0.12, 0.10);
   cuv = cuv * 0.9 + u_time * vec2(0.012, 0.005);
   float cov = cfbm(cuv);
-  cov = smoothstep(0.30, 0.92, cov);          // dense overcast coverage
+  // Coverage 1 = the original dense overcast; lower values open gaps.
+  cov = smoothstep(mix(0.95, 0.30, u_cloudcover), mix(1.15, 0.92, u_cloudcover), cov);
   cov *= smoothstep(0.02, 0.22, up);          // no clouds right at the horizon
   // Cloud shading: dark teal-grey masses, lighter toward the diffused sun.
   float sunAmt = pow(max(dot(normalize(dir), normalize(u_sundir)), 0.0), 3.0);
@@ -288,6 +347,8 @@ void main() {
   vec3 litCloud  = vec3(0.55, 0.59, 0.60);
   vec3 cloudCol = mix(darkCloud, litCloud, clamp(sunAmt * 0.8 + 0.18, 0.0, 1.0));
   sky = mix(sky, cloudCol, cov * 0.88);
+  // Sun disc last, dimmed by the cloud in front of it.
+  sky += sunDisc(dir) * (1.0 - 0.92 * cov);
   o_color = vec4(sky, 1.0);
 }
 )GLSL";
@@ -298,28 +359,43 @@ const char *kDepthVertexShader = R"GLSL(
 #version 330 core
 layout(location = 0) in vec3 a_pos;
 uniform mat4 u_lightmvp;   // lightVP * model
-void main() { gl_Position = u_lightmvp * vec4(a_pos, 1.0); }
+uniform float u_push;      // pull the depth toward the sun by this much (clip z)
+void main() {
+  gl_Position = u_lightmvp * vec4(a_pos, 1.0);
+  gl_Position.z -= u_push * gl_Position.w;
+}
 )GLSL";
 const char *kDepthFragmentShader = R"GLSL(
 #version 330 core
-void main() {}
+uniform float u_cover;   // 1 = solid; below 1 only that fraction of the texels is written
+void main() {
+  if (u_cover < 1.0) {
+    // Ordered 4x4 dither fixed to the shadow texels (no flicker): the PCF of the
+    // receiver averages it back to a partial shadow.
+    ivec2 p = ivec2(gl_FragCoord.xy) & 3;
+    int b = (((p.x ^ p.y) & 1) << 3) | ((p.y & 1) << 2) | ((((p.x ^ p.y) >> 1) & 1) << 1) |
+            ((p.y >> 1) & 1);
+    if ((float(b) + 0.5) / 16.0 >= u_cover)
+      discard;
+  }
+}
 )GLSL";
 
-// Shadow-receive helper shared by the lit + (a copy in the) grass shader. Samples
-// the light-space depth map with a 3x3 PCF kernel; returns 1 = lit, 0 = shadow.
-// Guarded by u_shadowon so the scene is unchanged when the map is unavailable.
+// Shadow-receive helper for the lit program: the cascade lookup (see
+// ShadowCascades.h, spliced in before this) plus the facet-normal bias, the
+// low-sun fade and the analytic drone shadow. 1 = lit, 0 = shadow; guarded by
+// u_shadowon so the scene is unchanged when the map is unavailable.
 const char *kShadowGLSL = R"GLSL(
-uniform sampler2D u_shadowtex;
-uniform mat4 u_lightvp;
-uniform float u_shadowon;
 uniform vec3 u_drone;     // drone position (world, NED)
 uniform float u_droner;   // drone shadow radius [m]; 0 = off
+uniform float u_dronemap; // 1 = the drone is drawn into the shadow map: no cylinder
+uniform float u_dronebody; // 1 only while the drone's own meshes are drawn
 // Analytic soft shadow of the drone: a cylinder along the sun ray from the
-// drone, with the penumbra growing with distance. The 260 m shadow map cannot
+// drone, with the penumbra growing with distance. The shadow map cannot
 // resolve a 0.25 m quad, and this needs no ground height, so it lands on any
 // terrain and doubles as a height cue.
 float droneShadow(vec3 wpos, vec3 lightDir) {
-  if (u_droner <= 0.0) return 1.0;
+  if (u_droner <= 0.0 || u_dronemap > 0.5) return 1.0;
   vec3 L = normalize(lightDir);
   vec3 v = wpos - u_drone;
   float a = dot(v, -L);               // distance past the drone, away from the sun
@@ -330,40 +406,37 @@ float droneShadow(vec3 wpos, vec3 lightDir) {
   return 1.0 - 0.6 * cover / (1.0 + a / 150.0);
 }
 float shadowMapFactor(vec3 wpos, vec3 nrm, vec3 lightDir) {
-  if (u_shadowon < 0.5) return 1.0;
+  // The drone is its own caster: its own meshes (and only those) skip the map,
+  // which would otherwise acne them. Everything else, the ground under a landed
+  // drone included, gets the full shadow.
+  if (u_dronebody > 0.5 && u_dronemap > 0.5) return 1.0;
   vec3 n = normalize(nrm);
-  float ndl = clamp(dot(n, normalize(lightDir)), 0.0, 1.0);
-  // Normal-offset: push the receiver off its own surface — more at grazing sun
-  // angles where one shadow texel covers many fragments — so the depth compare
-  // samples clear of the caster.
-  vec3 wp = wpos + n * (0.05 + 0.35 * (1.0 - ndl));
-  vec4 lp = u_lightvp * vec4(wp, 1.0);
-  vec3 p = lp.xyz / lp.w * 0.5 + 0.5;
-  // Receiver-plane depth: how the fragment's own light-space depth changes per
-  // shadow texel in u and v. Each PCF tap is compared against the depth the
-  // fragment's own surface has AT THAT TAP, not at the centre; a constant or
-  // normal-based bias cannot do that on a faceted slope at a grazing sun, and
-  // the leftover shows as hatched / terraced bands on steep faces (shadow acne).
-  // The derivatives are taken before any early return so they stay uniform.
-  vec3 dpx = dFdx(p), dpy = dFdy(p);
-  float det = dpx.x * dpy.y - dpx.y * dpy.x;
-  vec2 dz = vec2(0.0);
-  if (abs(det) > 1e-14)
-    dz = vec2(dpx.z * dpy.y - dpx.y * dpy.z, dpx.x * dpy.z - dpx.z * dpy.x) / det;
-  float texel = 1.0 / 2048.0;
-  dz = clamp(dz * texel, vec2(-0.02), vec2(0.02)); // depth change per texel step
-  if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0 || p.z >= 1.0) return 1.0;
-  // Small constant on top of the plane term; grows toward grazing sun, where the
-  // plane estimate (2x2 pixel derivatives on a faceted surface) is least exact.
-  float bias = 0.0015 + 0.0035 * (1.0 - ndl);
-  float s = 0.0;
-  for (int dx = -1; dx <= 1; ++dx)
-    for (int dy = -1; dy <= 1; ++dy) {
-      float d = texture(u_shadowtex, p.xy + vec2(dx, dy) * texel).r;
-      float ref = p.z + dz.x * float(dx) + dz.y * float(dy);
-      s += (ref - bias > d) ? 0.0 : 1.0;
-    }
-  return s / 9.0;
+  vec3 L = normalize(lightDir);
+  // The interpolated normal is smooth but the mesh is faceted: on a steep face
+  // they differ enough that a smooth-normal offset can push the lookup INTO the
+  // facet. Offset along the true facet normal (screen derivatives) instead.
+  vec3 ng = normalize(cross(dFdx(wpos), dFdy(wpos)));
+  if (dot(ng, n) < 0.0) ng = -ng;
+  float s = csmVisibility(wpos, ng, L, true);
+  float ndg = dot(ng, L);   // facet N.L
+  float ndl = dot(n, L);    // smooth N.L
+  // A surface turned away from the sun is self-shadowed by definition; whether
+  // the map calls it lit or dark flips triangle to triangle on a steep face. Fade
+  // the map in over the first few percent of N.L, with the SMOOTH normal: the
+  // facet normal flips between adjacent triangles at low sun, which paints a
+  // per-triangle mosaic of lit and shadowed blocks on lee slopes. At a high sun
+  // the smooth normal alone leaves saw-tooth hatching on steep sun-facing
+  // slopes (facets turned away from the sun read dark between lit ones), so
+  // there the facet N.L joins the fade, blended in with the sun's height.
+  float ws = smoothstep(0.0, 0.10, ndl);
+  float wf = min(ws, smoothstep(0.0, 0.10, ndg));
+  float fade = mix(1.0, s, mix(ws, wf, smoothstep(0.55, 0.72, -L.z)));
+  // Terminator gate: below N.L ~ 0.15 the wrapped diffuse would still light a
+  // slope that faces away from or grazes the sun, brighter than the shadow fill
+  // of the cast shadows beside it. Let the shadow factor take over there (smooth
+  // normal, so it is uniform across a slope; 1 above 0.15). Only with a live map.
+  float gate = mix(1.0, smoothstep(0.0, 0.15, ndl), step(0.5, u_shadowon));
+  return fade * gate;
 }
 float shadowFactor(vec3 wpos, vec3 nrm, vec3 lightDir) {
   return shadowMapFactor(wpos, nrm, lightDir) * droneShadow(wpos, lightDir);
@@ -458,12 +531,8 @@ void main() {
   // through them), strongest near the thin tip — the soft GoT meadow look.
   float trans = pow(max(dot(vdir, normalize(u_sundir)), 0.0), 4.0);
   col += albedo * trans * (0.25 + 0.75 * v_hf) * 0.8;
-  float fdist = length(vec3(toFrag.xy, toFrag.z * 0.12)); // see the lit shader
-  float fd = max(fdist - u_fogstart, 0.0) * u_fogdensity;
-  float fog = 1.0 - exp(-fd * fd);
-  float hl = length(vdir.xy);
-  vec3 fdir = hl > 1e-4 ? vec3(vdir.xy / hl, 0.0) : vec3(1.0, 0.0, 0.0);
-  o_color = vec4(mix(col, skyColor(fdir), clamp(fog, 0.0, 1.0)), 1.0);
+  float fog = fogAmount(u_campos, v_world, u_fogstart, u_fogdensity);
+  o_color = vec4(mix(col, fogColor(vdir), clamp(fog, 0.0, 1.0)), 1.0);
 }
 )GLSL";
 #endif // VAYU_SIM_GRASS
@@ -480,6 +549,9 @@ SimRendererWidget::SimRendererWidget(QWindow *parent)
   f.setDepthBufferSize(24);
   f.setStencilBufferSize(8);
   setFormat(f);
+  veg_ = std::make_unique<VegetationRenderer>();
+  water_ = std::make_unique<WaterRenderer>();
+  vegEnabled_ = VegetationRenderer::enabledByConfig();
 }
 
 void SimRendererWidget::setHudWidget(QWidget *w) {
@@ -646,12 +718,14 @@ void SimRendererWidget::eraseChunk(qint64 key) {
     return;
   it->second->release();
   worldChunks_.erase(it);
+  ++shadowGeomVer_;
   chunkCpu_.erase(key);
 }
 
 void SimRendererWidget::eraseAllChunks() {
   for (auto &kv : worldChunks_)
     kv.second->release();
+  ++shadowGeomVer_;
   worldChunks_.clear();
   chunkCpu_.clear();
 }
@@ -662,7 +736,7 @@ template <class F> void SimRendererWidget::forEachMesh(F &&f) {
         &helipadDisk_, &helipadMark_, &axes_,       &body_,        &modelBody_,
         &rotor_,     &thrustLine_,  &comMarker_,   &gizmoArrow_,  &gizmoRing_,
         &locator_,   &northArrow_,  &glyphN_,      &ring_,        &guideArrow_,
-        &droneMesh_, &worldMesh_})
+        &droneMesh_, &worldMesh_, &farMesh_})
     f(*m);
   for (Mesh &m : modelProp_)
     f(m);
@@ -677,9 +751,14 @@ int SimRendererWidget::liveGlObjects() const {
   for (const auto &kv : worldChunks_)
     n += kv.second->liveObjects();
   n += skyVao_.isCreated() ? 1 : 0;
-  n += (prog_ ? 1 : 0) + (progLit_ ? 1 : 0) + (progDepth_ ? 1 : 0) +
+  n += (prog_ ? 1 : 0) + (progLit_ ? 1 : 0) + (progLitEdge_ ? 1 : 0) + (progDepth_ ? 1 : 0) +
        (progSky_ ? 1 : 0);
   n += (shadowFbo_ ? 1 : 0) + (shadowTex_ ? 1 : 0);
+  n += terrainTex_.loaded() ? 6 : 0;
+  if (veg_)
+    n += veg_->liveObjects();
+  if (water_)
+    n += water_->liveObjects();
 #ifdef VAYU_SIM_GRASS
   n += progFlora_ ? 1 : 0;
   for (const QOpenGLBuffer &b : grassVbo_)
@@ -792,10 +871,15 @@ void SimRendererWidget::releaseGLResources(bool readBack) {
   progFlora_.reset();
 #endif
 
+  if (veg_)
+    veg_->releaseGL(); // instance lists stay, GL objects rebuild on demand
+  if (water_)
+    water_->releaseGL(); // bodies stay, GL objects rebuild on demand
   forEachMesh([](Mesh &m) { m.release(); });
   skyVao_.destroy();
   prog_.reset();
   progLit_.reset();
+  progLitEdge_.reset();
   progDepth_.reset();
   progSky_.reset();
   if (shadowFbo_)
@@ -803,6 +887,7 @@ void SimRendererWidget::releaseGLResources(bool readBack) {
   if (shadowTex_)
     glDeleteTextures(1, &shadowTex_);
   shadowFbo_ = shadowTex_ = 0;
+  terrainTex_.release(this, true);
   shadowReady_ = shadowOn_ = false;
 
   // Everything CPU-side that the GL objects were built from is still held:
@@ -881,6 +966,12 @@ void SimRendererWidget::rebuildDroneModel() {
   }
   in.cls = vsim::droneClassFor(presetId_.toStdString(), propRadius_);
   model_ = vsim::buildDroneModel(in);
+  modelLift_ = model_.lift;
+  const vsim::OrbitRange orbit = vsim::orbitRangeFor(model_);
+  camMinRadius_ = orbit.min;
+  camMaxRadius_ = orbit.max;
+  cam_radius_ = userZoomed_ ? std::clamp(cam_radius_, camMinRadius_, camMaxRadius_)
+                            : orbit.def;
   uploadColoredMesh(modelBody_, model_.body.data);
   for (int i = 0; i < 4; ++i)
     uploadColoredMesh(modelProp_[i], model_.prop[i].data);
@@ -939,6 +1030,11 @@ void SimRendererWidget::drawDroneLocator(const QMatrix4x4 &view,
   proj_ = savedProj;
 }
 
+float SimRendererWidget::droneVisualScale() const {
+  const float d = (camEye_ - snap_.pos_w).length();
+  return std::clamp(1.0f + (d - 12.0f) / 40.0f, 1.0f, 1.5f);
+}
+
 void SimRendererWidget::drawDroneModel(const QMatrix4x4 &view,
                                        const QMatrix4x4 &modelIn) {
   // Far-visibility boost: past ~12 m the model grows gently about its origin
@@ -946,11 +1042,9 @@ void SimRendererWidget::drawDroneModel(const QMatrix4x4 &view,
   // screen-space locator covers the distance where it is still tiny. Not in
   // the editor, where the geometry must read true to scale.
   QMatrix4x4 model = modelIn;
-  if (!editable_) {
-    const float d = (camEye_ - snap_.pos_w).length();
-    const float s = std::clamp(1.0f + (d - 12.0f) / 40.0f, 1.0f, 1.5f);
-    model.scale(s);
-  }
+  if (!editable_)
+    model.scale(droneVisualScale());
+  drawingDroneBody_ = true;
   drawLit(modelBody_, view, model, QVector3D(1, 1, 1));
   for (int i = 0; i < 4; ++i) {
     QMatrix4x4 m = model;
@@ -959,6 +1053,7 @@ void SimRendererWidget::drawDroneModel(const QMatrix4x4 &view,
     m.rotate(qRadiansToDegrees(rotorAngle_[i]), 0.0f, 0.0f, -1.0f);
     drawLit(modelProp_[i], view, m, QVector3D(1, 1, 1));
   }
+  drawingDroneBody_ = false;
   // Motion-blur discs, after the opaque solids: constant-alpha blend so the
   // flat-colour program needs no alpha channel.
   bool any = false;
@@ -1011,6 +1106,25 @@ buildProgram(const char *name, const QByteArray &vs, const QByteArray &fs) {
 }
 } // namespace
 
+void SimRendererWidget::LitLocs::resolve(QOpenGLShaderProgram *p) {
+  mvp = p->uniformLocation("u_mvp");
+  model = p->uniformLocation("u_model");
+  nmat = p->uniformLocation("u_nmat");
+  color = p->uniformLocation("u_color");
+  campos = p->uniformLocation("u_campos");
+  fogdensity = p->uniformLocation("u_fogdensity");
+  fogstart = p->uniformLocation("u_fogstart");
+  csm.resolve(p);
+  drone = p->uniformLocation("u_drone");
+  droner = p->uniformLocation("u_droner");
+  sunint = p->uniformLocation("u_sunint");
+  ambstr = p->uniformLocation("u_ambstr");
+  terrain = p->uniformLocation("u_terrain");
+  grid = p->uniformLocation("u_grid");
+  bands = p->uniformLocation("u_bands");
+  matq = p->uniformLocation("u_matq");
+}
+
 void SimRendererWidget::initResources() {
   // A new context: anything still held belongs to the previous one and is
   // released first, so init can run any number of times without leaking or
@@ -1035,49 +1149,44 @@ void SimRendererWidget::initResources() {
   u_mvp_ = prog_->uniformLocation("u_mvp");
   u_color_ = prog_->uniformLocation("u_color");
 
-  progLit_ = buildProgram("lit", kLitVertexShader,
-                          QByteArray(kLitFragmentHead) + kAtmosphereGLSL +
-                              kShadowGLSL + kLitFragmentMain);
-  ul_mvp_ = progLit_->uniformLocation("u_mvp");
-  ul_model_ = progLit_->uniformLocation("u_model");
-  ul_nmat_ = progLit_->uniformLocation("u_nmat");
-  ul_color_ = progLit_->uniformLocation("u_color");
-  ul_sundir_ = progLit_->uniformLocation("u_sundir");
-  ul_campos_ = progLit_->uniformLocation("u_campos");
-  ul_fogdensity_ = progLit_->uniformLocation("u_fogdensity");
-  ul_fogstart_ = progLit_->uniformLocation("u_fogstart");
-  ul_lightvp_ = progLit_->uniformLocation("u_lightvp");
-  ul_shadowtex_ = progLit_->uniformLocation("u_shadowtex");
-  ul_shadowon_ = progLit_->uniformLocation("u_shadowon");
-  ul_drone_ = progLit_->uniformLocation("u_drone");
-  ul_droner_ = progLit_->uniformLocation("u_droner");
-  ul_sunint_ = progLit_->uniformLocation("u_sunint");
-  ul_ambstr_ = progLit_->uniformLocation("u_ambstr");
-  ul_terrain_ = progLit_->uniformLocation("u_terrain");
-  ul_bands_ = progLit_->uniformLocation("u_bands");
+  {
+    const QByteArray fsBody = QByteArray(kLitFragmentHead) + kAtmosphereGLSL + kFogGLSL +
+                              kLightingGLSL + vsim::cascadeShadowSource() + kShadowGLSL +
+                              vsim::terrain::terrainMaterialGLSL() + kLitFragmentMain;
+    // The edge build is the same source with TERRAIN_EDGE defined after #version.
+    auto withEdge = [](QByteArray src) {
+      return src.replace("#version 330 core\n", "#version 330 core\n#define TERRAIN_EDGE 1\n");
+    };
+    progLit_ = buildProgram("lit", kLitVertexShader, fsBody);
+    progLitEdge_ = buildProgram("lit+edge", withEdge(kLitVertexShader), withEdge(fsBody));
+    litLoc_.resolve(progLit_.get());
+    litLocEdge_.resolve(progLitEdge_.get());
+  }
+  terrainDefault_ = vsim::terrain::defaultQuality(
+      reinterpret_cast<const char *>(glGetString(GL_RENDERER)));
 
   progDepth_ = buildProgram("depth", kDepthVertexShader, kDepthFragmentShader);
   ud_lightmvp_ = progDepth_->uniformLocation("u_lightmvp");
+  ud_cover_ = progDepth_->uniformLocation("u_cover");
+  ud_push_ = progDepth_->uniformLocation("u_push");
   buildShadowMap();
 
   progSky_ = buildProgram("sky", kSkyVertexShader,
                           QByteArray(kSkyFragmentHead) + kAtmosphereGLSL +
                               kSkyFragmentMain);
   us_invvp_ = progSky_->uniformLocation("u_invvp");
-  us_sundir_ = progSky_->uniformLocation("u_sundir");
   us_time_ = progSky_->uniformLocation("u_time");
   skyVao_.create(); // core profile needs a bound VAO even with no attributes
 
 #ifdef VAYU_SIM_GRASS
   progFlora_ = buildProgram("flora", kFloraVertexShader,
-                            QByteArray(kFloraFragmentHead) + kAtmosphereGLSL +
+                            QByteArray(kFloraFragmentHead) + kAtmosphereGLSL + kFogGLSL +
                                 kFloraFragmentMain);
   uf_vp_ = progFlora_->uniformLocation("u_vp");
   uf_campos_ = progFlora_->uniformLocation("u_campos");
   uf_time_ = progFlora_->uniformLocation("u_time");
   uf_fadestart_ = progFlora_->uniformLocation("u_fadestart");
   uf_fadeend_ = progFlora_->uniformLocation("u_fadeend");
-  uf_sundir_ = progFlora_->uniformLocation("u_sundir");
   uf_fogdensity_ = progFlora_->uniformLocation("u_fogdensity");
   uf_fogstart_ = progFlora_->uniformLocation("u_fogstart");
   buildGrassBlade();
@@ -1120,12 +1229,14 @@ void SimRendererWidget::resizeGL(int, int) {
 }
 
 void SimRendererWidget::updateProjection() {
-  const float nearM = (fpv_ || downCam_) ? kNearLensM : kNearChaseM;
+  const float nearM = (fpv_ || downCam_)
+                          ? kNearLensM
+                          : vsim::chaseNearPlane(cam_radius_, kNearChaseM);
   if (nearM == nearCur_ || fbH_ <= 0)
     return;
   nearCur_ = nearM;
   proj_.setToIdentity();
-  proj_.perspective(60.0f, float(fbW_) / std::max(1, fbH_), nearM, kFarPlaneM);
+  proj_.perspective(kFovYDeg, float(fbW_) / std::max(1, fbH_), nearM, kFarPlaneM);
 }
 
 QVector3D SimRendererWidget::freeForward() const {
@@ -1162,6 +1273,31 @@ QVector3D SimRendererWidget::orbitOffset() const {
                    -cam_radius_ * std::sin(cam_pitch_));
 }
 
+QVector3D SimRendererWidget::orbitEye() const {
+  QVector3D eye = snap_.pos_w + orbitOffset();
+  if (!groundAt_ || !worldVisible_)
+    return eye;
+  // Highest finite sample; a NaN (no ground there) must not hide the others,
+  // and std::max(NaN, x) would return the NaN.
+  float h = -std::numeric_limits<float>::infinity();
+  const auto take = [&](float x, float y) {
+    const float v = groundAt_(x, y);
+    if (std::isfinite(v))
+      h = std::max(h, v);
+  };
+  take(eye.x(), eye.y());
+  for (const float d : {kEyeGroundProbeM, -kEyeGroundProbeM}) {
+    take(eye.x() + d, eye.y());
+    take(eye.x(), eye.y() + d);
+  }
+  if (!std::isfinite(h))
+    return eye;
+  const float minUp = h + kEyeAboveGroundM; // NED: up is -z
+  if (-eye.z() < minUp)
+    eye.setZ(-minUp);
+  return eye;
+}
+
 void SimRendererWidget::setFreeFly(bool on) {
   if (on && !freeFly_) {
     // Seed the free camera at the current orbit eye for a seamless handoff.
@@ -1195,7 +1331,14 @@ QMatrix4x4 SimRendererWidget::cameraView() const {
     // Free-roam: look along freeForward() from camPos_, not locked to drone.
     const QVector3D fwd = freeForward();
     QMatrix4x4 view;
-    view.lookAt(camPos_, camPos_ + fwd, QVector3D(0.0f, 0.0f, -1.0f));
+    // Straight down (or up) the world up vector is parallel to the view and the
+    // basis degenerates (a blank frame): take the heading as the image's up.
+    QVector3D up(0.0f, 0.0f, -1.0f);
+    if (std::fabs(fwd.z()) > 0.9999f) {
+      const float sgn = fwd.z() > 0.0f ? 1.0f : -1.0f;
+      up = QVector3D(-std::cos(cam_yaw_) * sgn, -std::sin(cam_yaw_) * sgn, 0.0f);
+    }
+    view.lookAt(camPos_, camPos_ + fwd, up);
     return view;
   }
   if (fpv_) {
@@ -1213,7 +1356,7 @@ QMatrix4x4 SimRendererWidget::cameraView() const {
   // vehicle so it never spins out of frame. The world up (-Z) stays fixed so
   // the horizon doesn't tilt; only a mouse drag re-aims the relative offset.
   const auto &tgt = snap_.pos_w;
-  QVector3D eye = tgt + orbitOffset();
+  const QVector3D eye = orbitEye();
   QMatrix4x4 view;
   view.lookAt(eye, tgt, QVector3D(0.0f, 0.0f, -1.0f)); // NED up = -Z
   return view;
@@ -1255,7 +1398,8 @@ void SimRendererWidget::paintGL() {
   if (floraDirty_)
     flushFloraUpdates();
 #endif
-  floraTime_ += 0.016f; // ~60 Hz wind + sky clock
+  if (!animFrozenForTest_)
+    floraTime_ += 0.016f; // ~60 Hz wind + sky clock
 
   QMatrix4x4 view = cameraView();
   camEye_ =
@@ -1266,13 +1410,13 @@ void SimRendererWidget::paintGL() {
   const bool training = !gates_.isEmpty();
   const bool showWorld = worldVisible_ && hasWorldMesh_ && !training;
   const bool showChunks = worldVisible_ && !training && !worldChunks_.empty();
+  updateFarTerrain(showChunks); // far ring + fog reference height
 
   // Shadow map: render terrain depth from the sun's view into the FBO first, so
   // the lit terrain + grass can sample it. Restores the default FBO + viewport.
-  renderShadowPass(showWorld, showChunks);
-
-  // Analytic drone shadow: radius follows the drawn model (same distance boost
-  // as drawDroneModel); off in the editor, where the drone is a fixed marker.
+  // Drone state first: the shadow pass draws the drone as a caster.
+  // Radius follows the drawn model (same distance boost as drawDroneModel); off
+  // in the editor, where the drone is a fixed marker.
   droneShadowPos_ = snap_.pos_w;
   if (editable_) {
     droneShadowR_ = 0.0f;
@@ -1281,17 +1425,22 @@ void SimRendererWidget::paintGL() {
     for (int i = 0; i < 4; ++i)
       half = std::max(half, std::hypot(model_.hub[i][0], model_.hub[i][1]) +
                                 model_.visualPropRadius);
-    const float d = (camEye_ - snap_.pos_w).length();
-    const float boost = std::clamp(1.0f + (d - 12.0f) / 40.0f, 1.0f, 1.5f);
-    droneShadowR_ = std::clamp(half * boost, 0.08f, 1.5f);
+    droneShadowR_ = std::clamp(half * droneVisualScale(), 0.08f, 1.5f);
   }
+  renderShadowPass(showWorld, showChunks, view);
+
 
   // Sky-dome background (gradient + sun glow along the per-pixel view ray).
   // Drawn first with depth test off so the scene paints over it.
+  applyAtmosphere(progLitEdge_.get());
+  applyAtmosphere(progLit_.get()); // once per frame; uniforms persist per program
+#ifdef VAYU_SIM_GRASS
+  applyAtmosphere(progFlora_.get());
+#endif
+  applyAtmosphere(progSky_.get());
   glDisable(GL_DEPTH_TEST);
   progSky_->bind();
   progSky_->setUniformValue(us_invvp_, (proj_ * view).inverted());
-  progSky_->setUniformValue(us_sundir_, sunDir_);
   progSky_->setUniformValue(us_time_, floraTime_);
   skyVao_.bind();
   glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -1322,6 +1471,11 @@ void SimRendererWidget::paintGL() {
       if (kv.second->vertex_count)
         drawLit(*kv.second, view, QMatrix4x4(), QVector3D(1.0f, 1.0f, 1.0f),
                 true);
+  if (showChunks && farMesh_.vertex_count) { // coarse ring beyond the window
+    drawingFarRing_ = true;
+    drawLit(farMesh_, view, QMatrix4x4(), QVector3D(1.0f, 1.0f, 1.0f), true);
+    drawingFarRing_ = false;
+  }
 
   // With no terrain mesh in World mode, and around a finite procedural arena,
   // draw a detailed ground out to the horizon instead of the old +/-10 m line
@@ -1340,13 +1494,24 @@ void SimRendererWidget::paintGL() {
   // Grass over the terrain (after the ground so depth works). GPU-generated when
   // available + selected; otherwise the CPU chunk-instanced path.
   if (worldVisible_ && !training && floraVisible_) {
-    if (gpuGrassActive_ && gpuGrass_.ready())
+    if (gpuGrassActive_ && gpuGrass_.ready()) {
+      gpuGrass_.setAtmosphere(atmo_);
       gpuGrass_.render(this, proj_, view, camEye_, sunDir_, floraTime_,
-                       lightVP_, shadowTex_, shadowOn_);
-    else
+                       csm_, shadowTex_, shadowOn_);
+    } else
       drawFlora(view);
   }
 #endif
+
+  if (vegEnabled_ && worldVisible_ && !training && veg_)
+    drawVegetation(view);
+  if (worldVisible_ && !training)
+    drawDroneBlob(view);
+
+  // Water over the carved ponds, after the opaque scene (it blends).
+  if (worldVisible_ && !training && water_ && waterField_ &&
+      waterQuality() == vsim::terrain::Quality::High)
+    drawWater(view);
 
   // Static world obstacles (lit solids), each scaled/rotated/placed.
   for (int oi = 0; worldVisible_ && !training && oi < obstacles_.size(); ++oi) {
@@ -1408,7 +1573,9 @@ void SimRendererWidget::paintGL() {
 
   if (!hideBody) {
     if (hasMesh_) {
+      drawingDroneBody_ = true;
       drawLit(droneMesh_, view, model, QVector3D(0.80f, 0.81f, 0.85f));
+      drawingDroneBody_ = false;
     } else {
       if (modelDirty_)
         rebuildDroneModel();
@@ -1439,7 +1606,7 @@ void SimRendererWidget::paintGL() {
       const QQuaternion ori =
           QQuaternion::rotationTo(QVector3D(0, 0, 1), axisN);
 
-      QMatrix4x4 mr = model;
+      QMatrix4x4 mr = markerModel();
       mr.translate(motorPos_[i]);
       mr.rotate(ori);
       const QVector3D base = (motorSpin_[i] >= 0)
@@ -1453,7 +1620,7 @@ void SimRendererWidget::paintGL() {
       drawMesh(rotor_, view * mr, c);
 
       // Thrust direction: unit +Z segment rotated onto the axis, shortened.
-      QMatrix4x4 ml = model;
+      QMatrix4x4 ml = markerModel();
       ml.translate(motorPos_[i]);
       ml.rotate(ori);
       ml.scale(1.0f, 1.0f, 0.18f);
@@ -1502,21 +1669,64 @@ void SimRendererWidget::drawMesh(const Mesh &m, const QMatrix4x4 &mvp,
 #ifndef GL_DEPTH_COMPONENT32F
 #define GL_DEPTH_COMPONENT32F 0x8CAC
 #endif
+#ifndef GL_TEXTURE_COMPARE_MODE
+#define GL_TEXTURE_COMPARE_MODE 0x884C
+#define GL_TEXTURE_COMPARE_FUNC 0x884D
+#define GL_COMPARE_REF_TO_TEXTURE 0x884E
+#endif
+#ifndef GL_LEQUAL
+#define GL_LEQUAL 0x0203
+#endif
 #ifndef GL_CLAMP_TO_EDGE
 #define GL_CLAMP_TO_EDGE 0x812F
 #endif
 
 void SimRendererWidget::buildShadowMap() {
-  // Depth-only FBO: a single 32F depth texture, no colour buffer.
+  // Depth clamp is core in desktop GL 3.2+, an extension elsewhere (not in GLES).
+  const QOpenGLContext *ctx = context();
+  {
+    const QSurfaceFormat fmt = ctx->format();
+    depthClamp_ =
+        (ctx->isOpenGLES() == false &&
+         (fmt.majorVersion() > 3 ||
+          (fmt.majorVersion() == 3 && fmt.minorVersion() >= 2))) ||
+        ctx->hasExtension("GL_ARB_depth_clamp") ||
+        ctx->hasExtension("GL_EXT_depth_clamp");
+  }
+  if (shadowFbo_)
+    glDeleteFramebuffers(1, &shadowFbo_);
+  if (shadowTex_)
+    glDeleteTextures(1, &shadowTex_);
+  shadowFbo_ = shadowTex_ = 0;
+  shadowCache_ = ShadowCascadeSet(); // the new atlas holds nothing yet
+
+  // High needs a 3-tile atlas; fall back to Low on GLES (no cascades there:
+  // the shaders and the caster range assume the cheap path) or when the atlas
+  // would exceed the texture size limit.
+  GLint maxTex = 0;
+  glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTex);
+  shadowBuilt_ = shadowQuality_;
+  if (shadowBuilt_ == ShadowQuality::High &&
+      (ctx->isOpenGLES() || maxTex < kMaxCascades * kShadowSizeHigh))
+    shadowBuilt_ = ShadowQuality::Low;
+  const bool high = shadowBuilt_ == ShadowQuality::High;
+  const int tile = high ? kShadowSizeHigh : kShadowSizeLow;
+  const int w = tile * (high ? kMaxCascades : 1);
+
+  // Depth-only FBO: a single 32F depth atlas, no colour buffer. Hardware compare
+  // + linear filtering makes every shader tap a bilinear 2x2 PCF.
   glGenFramebuffers(1, &shadowFbo_);
   glGenTextures(1, &shadowTex_);
   glBindTexture(GL_TEXTURE_2D, shadowTex_);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, shadowSize_,
-               shadowSize_, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, w, tile, 0,
+               GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE,
+                  GL_COMPARE_REF_TO_TEXTURE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
   glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
                          shadowTex_, 0);
@@ -1527,60 +1737,272 @@ void SimRendererWidget::buildShadowMap() {
       glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
   glBindTexture(GL_TEXTURE_2D, 0);
   glBindFramebuffer(GL_FRAMEBUFFER, context()->defaultFramebufferObject());
+  shadowRebuild_ = false;
   if (!shadowReady_)
     qInfo("[SimRenderer] shadow FBO incomplete -> shadows disabled.");
 }
 
-void SimRendererWidget::renderShadowPass(bool showWorld, bool showChunks) {
+void SimRendererWidget::renderShadowPass(bool showWorld, bool showChunks,
+                                         const QMatrix4x4 &view) {
   shadowOn_ = false;
+  droneInMap_ = false;
+  csm_.count = 0;
+  if (shadowRebuild_)
+    buildShadowMap();
   if (!shadowReady_ || (!showWorld && !showChunks))
     return;
 
-  // Orthographic light frustum aimed along -sun, centred on the ground under the
-  // camera so it follows the view. NED up is -Z; pick a safe up if sun is steep.
-  const QVector3D fwd = -sunDir_.normalized();            // light view forward
-  const QVector3D center(camEye_.x(), camEye_.y(), 0.0f); // ground under camera
-  const QVector3D lpos = center - fwd * 200.0f;
-  const QVector3D up =
-      std::abs(fwd.z()) > 0.99f ? QVector3D(1, 0, 0) : QVector3D(0, 0, -1);
-  QMatrix4x4 lview;
-  lview.lookAt(lpos, center, up);
-  QMatrix4x4 lproj;
-  lproj.ortho(-130.0f, 130.0f, -130.0f, 130.0f, 1.0f, 400.0f);
-  lightVP_ = lproj * lview;
+  const bool high = shadowBuilt_ == ShadowQuality::High;
+  const int tile = high ? kShadowSizeHigh : kShadowSizeLow;
+  // Cascades fitted to the camera frustum (ShadowCascades.h). The ground is the
+  // far-plane-independent slice of the view, so high terrain needs no special
+  // centring; casters toward the sun come from the caster margin.
+  csm_ = fitShadowCascades(sunDir_, view.inverted(), kFovYDeg,
+                           float(fbW_) / std::max(1, fbH_),
+                           high ? kMaxCascades : 1, tile, shadowSnap_);
+
+  // Trees and rocks cast into the cascades whose texel is fine enough for them.
+  // What they put in the tiles is the vegetation's own state, so its version and
+  // the cascade set are part of the geometry version: a change redraws the tiles.
+  bool vegCast[kMaxCascades] = {false, false, false};
+  bool anyVegCast = false;
+  if (veg_ && vegEnabled_ && worldVisible_ && !vegCastersOffForTest_ && veg_->glReady())
+    for (int ci = vegCasterFirst_; ci < csm_.count; ++ci) {
+      vegCast[ci] = csm_.info[ci].x() <= kVegCasterMaxTexelM;
+      anyVegCast = anyVegCast || vegCast[ci];
+    }
+  {
+    const quint64 key = !anyVegCast ? 0
+                                    : (quint64(veg_->casterVersion()) << 3 |
+                                       quint64((vegCast[0] ? 1 : 0) | (vegCast[1] ? 2 : 0) |
+                                               (vegCast[2] ? 4 : 0))) + 1;
+    if (key != vegCasterKey_) {
+      vegCasterKey_ = key;
+      ++shadowGeomVer_;
+    }
+  }
+
+  // Which cascades need drawing: a cascade whose casters, sun, size and
+  // visibility are unchanged and whose window moved by < kReuseTexels keeps its
+  // tile (and the matrices that tile was rendered with).
+  const int show = (showWorld ? 1 : 0) | (showChunks ? 2 : 0);
+  const bool tilesValid = shadowReuse_ && shadowCache_.count == csm_.count &&
+                          shadowCache_.tileSize == tile && shadowCacheShow_ == show &&
+                          (shadowCacheSun_ - sunDir_).lengthSquared() < 1e-12f;
+  const QVector3D eye = view.inverted().map(QVector3D(0, 0, 0));
+  bool redraw[kMaxCascades] = {true, true, true};
+  constexpr float kReuseTexels = 3.0f;
+
+  // The drone is a caster too. It moves, so it has its own pose key: a change
+  // re-renders only the cascades whose window holds the drone, never the far
+  // ones (their tiles keep the terrain), and a still drone costs nothing.
+  const bool casterOn = !editable_ && droneCasterReady();
+  {
+    const float sc = droneVisualScale();
+    const bool moved =
+        casterOn != droneKeyReady_ ||
+        (casterOn && ((snap_.pos_w - droneKeyPos_).lengthSquared() > 1e-4f ||
+                      1.0f - std::abs(QQuaternion::dotProduct(snap_.att, droneKeyAtt_)) > 1e-5f ||
+                      std::abs(sc - droneKeyScale_) > 1e-3f));
+    if (moved) {
+      ++droneShadowVer_;
+      droneKeyReady_ = casterOn;
+      droneKeyPos_ = snap_.pos_w;
+      droneKeyAtt_ = snap_.att;
+      droneKeyScale_ = sc;
+    }
+  }
+  bool droneIn[kMaxCascades] = {false, false, false};
+  // Only the finest cascade: a 0.3 m drone is ~10 texels there, a sliver in the
+  // others. Where that cascade is coarser than kDroneMapMaxTexelM (Low quality)
+  // or the drone is outside it, the cylinder stays.
+  for (int ci = 0; ci < std::min(csm_.count, 1) && casterOn &&
+                   csm_.info[0].x() <= kDroneMapMaxTexelM;
+       ++ci) {
+    // Sideways in light space: the drone's bounding sphere against the window.
+    const float r = droneShadowR_ + 0.05f;
+    int out[4] = {0, 0, 0, 0};
+    for (int c = 0; c < 8; ++c) {
+      const QVector3D q = csm_.vp[ci].map(
+          snap_.pos_w + QVector3D((c & 1) ? r : -r, (c & 2) ? r : -r, (c & 4) ? r : -r));
+      out[0] += q.x() < -1.0f;
+      out[1] += q.x() > 1.0f;
+      out[2] += q.y() < -1.0f;
+      out[3] += q.y() > 1.0f;
+    }
+    droneIn[ci] = !(out[0] == 8 || out[1] == 8 || out[2] == 8 || out[3] == 8);
+    droneInMap_ = droneInMap_ || droneIn[ci];
+  }
+  for (int ci = 0; ci < csm_.count; ++ci) {
+    const bool droneSame =
+        droneIn[ci] == shadowCacheDroneIn_[ci] &&
+        (!droneIn[ci] || shadowCacheDroneVer_[ci] == droneShadowVer_);
+    if (tilesValid && droneSame && shadowCacheVer_[ci] == shadowGeomVer_ &&
+        std::abs(shadowCache_.info[ci].x() - csm_.info[ci].x()) < 1e-6f) {
+      const QVector4D a = csm_.vp[ci] * QVector4D(eye, 1.0f);
+      const QVector4D b = shadowCache_.vp[ci] * QVector4D(eye, 1.0f);
+      const float texel = csm_.info[ci].x();
+      // xy in tile texels (clip spans 2 over the tile), z in metres.
+      const float dx = (a.x() - b.x()) * 0.5f * float(tile);
+      const float dy = (a.y() - b.y()) * 0.5f * float(tile);
+      const float dz = (a.z() - b.z()) * 0.5f * csm_.info[ci].y() / texel;
+      if (std::abs(dx) < kReuseTexels && std::abs(dy) < kReuseTexels &&
+          std::abs(dz) < kReuseTexels) {
+        redraw[ci] = false;
+        csm_.vp[ci] = shadowCache_.vp[ci];
+        csm_.info[ci] = shadowCache_.info[ci];
+      }
+    }
+    if (redraw[ci]) {
+      shadowCache_.vp[ci] = csm_.vp[ci];
+      shadowCache_.info[ci] = csm_.info[ci];
+      shadowCacheVer_[ci] = shadowGeomVer_;
+      shadowCacheDroneIn_[ci] = droneIn[ci];
+      shadowCacheDroneVer_[ci] = droneShadowVer_;
+    }
+  }
+  shadowCache_.count = csm_.count;
+  shadowCache_.tileSize = tile;
+  shadowCacheShow_ = show;
+  shadowCacheSun_ = sunDir_;
 
   glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
-  glViewport(0, 0, shadowSize_, shadowSize_);
-  glClear(GL_DEPTH_BUFFER_BIT);
+  glViewport(0, 0, csm_.atlasW(), csm_.atlasH());
   glEnable(GL_DEPTH_TEST);
+  glEnable(GL_SCISSOR_TEST);
+  glDepthMask(GL_TRUE);
+  // Casters nearer the sun than the near plane (a ridge far up-sun at a low
+  // sun) are clamped to depth 0 instead of clipped away, so they still shadow.
+#ifdef GL_DEPTH_CLAMP
+  if (depthClamp_)
+    glEnable(GL_DEPTH_CLAMP);
+#endif
   progDepth_->bind();
-  auto drawDepth = [&](const Mesh &m) {
-    if (m.vertex_count == 0)
-      return;
-    progDepth_->setUniformValue(ud_lightmvp_,
-                               lightVP_); // model = identity (world)
-    QOpenGLVertexArrayObject::Binder b(
-        const_cast<QOpenGLVertexArrayObject *>(&m.vao));
-    glDrawArrays(GL_TRIANGLES, 0, m.vertex_count);
-  };
-  if (showWorld)
-    drawDepth(worldMesh_);
-  if (showChunks)
-    for (auto &kv : worldChunks_)
-      if (kv.second->vertex_count)
-        drawDepth(*kv.second);
-  // Helipad platforms cast shadows too (each has its own model transform).
-  if (helipadDisk_.vertex_count)
-    for (const QVector3D &pad : helipads_) {
-      progDepth_->setUniformValue(ud_lightmvp_, lightVP_ * helipadModel(pad));
-      QOpenGLVertexArrayObject::Binder b(&helipadDisk_.vao);
-      glDrawArrays(GL_TRIANGLES, 0, helipadDisk_.vertex_count);
+  progDepth_->setUniformValue(ud_cover_, 1.0f);
+  progDepth_->setUniformValue(ud_push_, 0.0f);
+  for (int ci = 0; ci < csm_.count; ++ci) {
+    if (!redraw[ci])
+      continue;
+    glViewport(ci * tile, 0, tile, tile);
+    glScissor(ci * tile, 0, tile, tile);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    const QMatrix4x4 &lightVP = csm_.vp[ci];
+    // A mesh whose bounding box lies wholly outside this cascade's window
+    // (sideways in light space) cannot cast into it.
+    auto outside = [&](const Mesh &m) {
+      int out[4] = {0, 0, 0, 0};
+      for (int c = 0; c < 8; ++c) {
+        const QVector3D q = lightVP.map(QVector3D(
+            (c & 1) ? m.bmax.x() : m.bmin.x(), (c & 2) ? m.bmax.y() : m.bmin.y(),
+            (c & 4) ? m.bmax.z() : m.bmin.z()));
+        out[0] += q.x() < -1.0f;
+        out[1] += q.x() > 1.0f;
+        out[2] += q.y() < -1.0f;
+        out[3] += q.y() > 1.0f;
+      }
+      return out[0] == 8 || out[1] == 8 || out[2] == 8 || out[3] == 8;
+    };
+    auto drawDepth = [&](const Mesh &m) {
+      if (m.vertex_count == 0 || outside(m))
+        return;
+      progDepth_->setUniformValue(ud_lightmvp_,
+                                 lightVP); // model = identity (world)
+      QOpenGLVertexArrayObject::Binder b(
+          const_cast<QOpenGLVertexArrayObject *>(&m.vao));
+      glDrawArrays(GL_TRIANGLES, 0, m.vertex_count);
+    };
+    if (showWorld)
+      drawDepth(worldMesh_);
+    if (showChunks)
+      for (auto &kv : worldChunks_)
+        if (kv.second->vertex_count)
+          drawDepth(*kv.second);
+    // Helipad platforms cast shadows too (each has its own model transform).
+    if (helipadDisk_.vertex_count)
+      for (const QVector3D &pad : helipads_) {
+        progDepth_->setUniformValue(ud_lightmvp_, lightVP * helipadModel(pad));
+        QOpenGLVertexArrayObject::Binder b(&helipadDisk_.vao);
+        glDrawArrays(GL_TRIANGLES, 0, helipadDisk_.vertex_count);
+      }
+    if (veg_ && !vegCast[ci])
+      veg_->clearCasterStats(ci);
+    if (vegCast[ci]) {
+      veg_->drawShadowCasters(lightVP, ci, 2.0f * vegCasterPushM_ / csm_.info[ci].y(),
+                              view.inverted().map(QVector3D(0, 0, 0)), vegCasterFarRangeM_);
+      progDepth_->bind(); // the vegetation drew with its own program
     }
+    if (droneIn[ci] && !noCasterForTest_) {
+      // The receiver's depth bias (about 12 texels) would swallow the shadow of
+      // anything that low, a landed drone. Pulling the drone toward the sun in
+      // depth only (not sideways: the projection is orthographic) lets it shadow
+      // the ground under it without changing where the shadow falls.
+      progDepth_->setUniformValue(ud_push_, 2.0f * kDronePushM / csm_.info[ci].y());
+      drawDroneCaster(lightVP);
+      progDepth_->setUniformValue(ud_push_, 0.0f);
+    }
+  }
   progDepth_->release();
+#ifdef GL_DEPTH_CLAMP
+  if (depthClamp_)
+    glDisable(GL_DEPTH_CLAMP);
+#endif
+  glDisable(GL_SCISSOR_TEST);
 
   glBindFramebuffer(GL_FRAMEBUFFER, context()->defaultFramebufferObject());
   glViewport(0, 0, fbW_, fbH_);
   shadowOn_ = true;
+}
+
+bool SimRendererWidget::droneCasterReady() const {
+  return hasMesh_ ? droneMesh_.vertex_count > 0 : modelBody_.vertex_count > 0;
+}
+
+// The drone into the depth pass: the hull is solid; each spinning prop is a thin
+// disc of the full rotor radius at its hub that writes only kRotorCoverage of its
+// texels (a stable dither the receiver's PCF averages), because a spinning rotor
+// shades like a disc of that solidity, not a solid one. An imported mesh is drawn
+// as it is.
+void SimRendererWidget::drawDroneCaster(const QMatrix4x4 &lightVP) {
+  auto draw = [&](const Mesh &m, const QMatrix4x4 &model) {
+    if (m.vertex_count == 0)
+      return;
+    progDepth_->setUniformValue(ud_lightmvp_, lightVP * model);
+    QOpenGLVertexArrayObject::Binder b(const_cast<QOpenGLVertexArrayObject *>(&m.vao));
+    glDrawArrays(GL_TRIANGLES, 0, m.vertex_count);
+  };
+  QMatrix4x4 model = modelMatrix();
+  if (hasMesh_) {
+    draw(droneMesh_, model);
+    return;
+  }
+  model.scale(droneVisualScale());
+  draw(modelBody_, model);
+  float hubR = 1e9f;
+  for (int i = 0; i < 4; ++i)
+    hubR = std::min(hubR, std::hypot(model_.hub[i][0], model_.hub[i][1]));
+  const float pr = model_.visualPropRadius > 0.0f ? model_.visualPropRadius : 0.4f * hubR;
+  for (int i = 0; i < 4; ++i) {
+    QMatrix4x4 m = model;
+    m.translate(model_.hub[i][0], model_.hub[i][1], model_.hub[i][2]);
+    m.scale(pr, pr, kPropDiscThickM);
+    progDepth_->setUniformValue(ud_cover_, rotorCoverageForTest_ >= 0.0f ? rotorCoverageForTest_ : kRotorCoverage);
+    draw(helipadDisk_, m); // unit cylinder, local z in [-1, 0]
+  }
+  progDepth_->setUniformValue(ud_cover_, 1.0f);
+}
+
+void SimRendererWidget::applyAtmosphere(QOpenGLShaderProgram *prog) const {
+  if (!prog)
+    return;
+  prog->bind();
+  atmo_.forEachUniform([prog](const char *name, auto... v) {
+    const float a[] = {static_cast<float>(v)...};
+    if constexpr (sizeof...(v) == 3)
+      prog->setUniformValue(name, QVector3D(a[0], a[1], a[2]));
+    else
+      prog->setUniformValue(name, a[0]);
+  });
+  prog->release();
 }
 
 void SimRendererWidget::drawLit(const Mesh &m, const QMatrix4x4 &view,
@@ -1588,25 +2010,39 @@ void SimRendererWidget::drawLit(const Mesh &m, const QMatrix4x4 &view,
                                 bool terrain, float bands) {
   if (m.vertex_count == 0)
     return;
-  progLit_->bind();
-  progLit_->setUniformValue(ul_mvp_, proj_ * view * model);
-  progLit_->setUniformValue(ul_model_, model);
-  progLit_->setUniformValue(ul_nmat_, model.normalMatrix());
-  progLit_->setUniformValue(ul_color_, color);
-  progLit_->setUniformValue(ul_sundir_, sunDir_);
-  progLit_->setUniformValue(ul_campos_, camEye_);
+  // The textures upload on first use; a missing resource leaves the plain look.
+  const bool mat = terrain && terrainQuality() == vsim::terrain::Quality::High &&
+                   (terrainTex_.loaded() || terrainTex_.load(this));
+  // High ground that carries the border-track data takes the per-pixel build;
+  // everything else (Low, other meshes) the one without those interpolants.
+  const bool edge = mat && m.trackData && progLitEdge_ && progLitEdge_->isLinked();
+  QOpenGLShaderProgram *prog = edge ? progLitEdge_.get() : progLit_.get();
+  const LitLocs &L = edge ? litLocEdge_ : litLoc_;
+  prog->bind();
+  prog->setUniformValue(L.mvp, proj_ * view * model);
+  prog->setUniformValue(L.model, model);
+  prog->setUniformValue(L.nmat, model.normalMatrix());
+  prog->setUniformValue(L.color, color);
+  prog->setUniformValue(L.campos, camEye_);
   // Aerial perspective: gentle haze that fully veils the streamed-terrain edge.
-  progLit_->setUniformValue(ul_fogdensity_, 1.0f / 420.0f);
-  progLit_->setUniformValue(ul_fogstart_, 45.0f);
-  progLit_->setUniformValue(ul_lightvp_, lightVP_);
-  progLit_->setUniformValue(ul_shadowon_, shadowOn_ ? 1.0f : 0.0f);
-  progLit_->setUniformValue(ul_drone_, droneShadowPos_);
-  progLit_->setUniformValue(ul_droner_, droneShadowR_);
-  progLit_->setUniformValue(ul_shadowtex_, 1); // sampler on texture unit 1
-  progLit_->setUniformValue(ul_sunint_, litSunInt_);
-  progLit_->setUniformValue(ul_ambstr_, litAmbStr_);
-  progLit_->setUniformValue(ul_terrain_, terrain ? 1.0f : 0.0f);
-  progLit_->setUniformValue(ul_bands_, bands);
+  prog->setUniformValue(L.fogdensity, atmo_.fogDensity);
+  prog->setUniformValue(L.fogstart, atmo_.fogStartM);
+  prog->setUniformValue("u_fogbase", fogBaseZ_);
+  prog->setUniformValue("u_fogheight", atmo_.fogHeightM);
+  prog->setUniformValue("u_ringclip", drawingFarRing_ ? QVector4D(farTerrain_.clipRect()[0], farTerrain_.clipRect()[1], farTerrain_.clipRect()[2], farTerrain_.clipRect()[3]) : QVector4D());
+  L.csm.upload(prog, csm_, shadowOn_);
+  prog->setUniformValue(L.drone, droneShadowPos_);
+  prog->setUniformValue(L.droner, droneShadowR_);
+  prog->setUniformValue("u_dronemap", droneInMap_ ? 1.0f : 0.0f);
+  prog->setUniformValue("u_dronebody", drawingDroneBody_ ? 1.0f : 0.0f);
+  prog->setUniformValue(L.sunint, litSunInt_);
+  prog->setUniformValue(L.ambstr, litAmbStr_);
+  prog->setUniformValue(L.terrain, terrain ? 1.0f : 0.0f);
+  prog->setUniformValue(L.grid, gridOn_ ? 1.0f : 0.0f);
+  prog->setUniformValue(L.matq, mat ? 1.0f : 0.0f);
+  if (mat)
+    terrainTex_.bind(this, prog);
+  prog->setUniformValue(L.bands, bands);
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, shadowTex_);
   glActiveTexture(GL_TEXTURE0);
@@ -1617,7 +2053,7 @@ void SimRendererWidget::drawLit(const Mesh &m, const QMatrix4x4 &view,
   // enable attribute 2 and override this.
   glVertexAttrib3f(2, 1.0f, 1.0f, 1.0f);
   glDrawArrays(GL_TRIANGLES, 0, m.vertex_count);
-  progLit_->release();
+  prog->release();
 }
 
 // Tree crown: blobs of the crown colour packed inside the obstacle's sphere
@@ -1718,6 +2154,7 @@ void SimRendererWidget::uploadWorldMesh() {
   horizonZ_ = lowestZ + 0.5f; // well clear of depth resolution at distance
   horizonCol_ = colSum / float(pendingWorldPos_.size());
   uploadColoredMesh(worldMesh_, data);
+  ++shadowGeomVer_;
   // pendingWorld* stay as the CPU copy for re-upload into a new context.
 }
 
@@ -1743,7 +2180,8 @@ void SimRendererWidget::uploadLitMesh(Mesh &m, const std::vector<float> &data) {
 }
 
 void SimRendererWidget::uploadColoredMesh(Mesh &m,
-                                          const std::vector<float> &data) {
+                                          const std::vector<float> &data,
+                                          int fpv) {
   if (!m.vao.isCreated())
     m.vao.create();
   m.vao.bind();
@@ -1751,7 +2189,7 @@ void SimRendererWidget::uploadColoredMesh(Mesh &m,
     m.vbo.create();
   m.vbo.bind();
   m.vbo.allocate(data.data(), int(data.size() * sizeof(float)));
-  const int stride = 9 * sizeof(float);
+  const int stride = fpv * int(sizeof(float));
   glEnableVertexAttribArray(0);
   glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, nullptr);
   glEnableVertexAttribArray(1);
@@ -1760,10 +2198,32 @@ void SimRendererWidget::uploadColoredMesh(Mesh &m,
   glEnableVertexAttribArray(2);
   glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, stride,
                         reinterpret_cast<void *>(6 * sizeof(float)));
+  if (fpv >= 17) { // terrain: border-track distances, colour, track-free colour
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, stride,
+                          reinterpret_cast<void *>(9 * sizeof(float)));
+    glEnableVertexAttribArray(4);
+    glVertexAttribPointer(4, 3, GL_FLOAT, GL_FALSE, stride,
+                          reinterpret_cast<void *>(11 * sizeof(float)));
+    glEnableVertexAttribArray(5);
+    glVertexAttribPointer(5, 3, GL_FLOAT, GL_FALSE, stride,
+                          reinterpret_cast<void *>(14 * sizeof(float)));
+    m.trackData = true;
+  }
   m.vbo.release();
   m.vao.release();
-  m.vertex_count = int(data.size() / 9);
+  m.vertex_count = int(data.size() / size_t(fpv));
   m.primitive = GL_TRIANGLES;
+  m.bmin = m.bmax = QVector3D();
+  for (size_t i = 0; i + size_t(fpv) - 1 < data.size(); i += size_t(fpv)) {
+    const QVector3D p(data[i], data[i + 1], data[i + 2]);
+    if (i == 0)
+      m.bmin = m.bmax = p;
+    for (int k = 0; k < 3; ++k) {
+      m.bmin[k] = std::min(m.bmin[k], p[k]);
+      m.bmax[k] = std::max(m.bmax[k], p[k]);
+    }
+  }
 }
 
 void SimRendererWidget::buildObstacleMeshes() {
@@ -1913,11 +2373,16 @@ void SimRendererWidget::buildHelipadMeshes() {
 
 void SimRendererWidget::setHelipads(const std::vector<QVector3D> &pads) {
   helipads_ = pads;
+  ++shadowGeomVer_;
+  if (veg_)
+    veg_->exclude(vegExclusionsFor(pads, {}));
   update();
 }
 
 void SimRendererWidget::setObstacles(const QVector<vsim::Obstacle> &obs) {
   obstacles_ = obs;
+  if (veg_)
+    veg_->exclude(vegExclusionsFor({}, obs));
   update();
 }
 
@@ -1945,19 +2410,30 @@ void SimRendererWidget::setWorldMesh(const std::vector<QVector3D> &positions,
 void SimRendererWidget::setWorldChunk(qint64 key,
                                       const std::vector<QVector3D> &positions,
                                       const std::vector<QVector3D> &normals,
-                                      const std::vector<QVector3D> &colors) {
-  // Interleave [px,py,pz, nx,ny,nz, r,g,b] now (UI thread, no GL) and queue the
-  // VBO upload for paintGL.
+                                      const std::vector<QVector3D> &colors,
+                                      const std::vector<QVector3D> &splitColors,
+                                      const std::vector<QVector3D> &edge,
+                                      const std::vector<QVector3D> &edgeColors) {
+  // Interleave [px,py,pz, nx,ny,nz, r,g,b, signed, unsigned, er,eg,eb, sr,sg,sb]
+  // now (UI thread, no GL) and queue the VBO upload for paintGL. The colour is
+  // the baked one (track included); High takes the track-free one (sr..sb) and
+  // draws the track per pixel. A chunk without the data gets "no track near"
+  // (EdgeTrack.h kEdgeFar) and "no track-free colour" (negative).
   PendingChunk pc;
   pc.key = key;
-  pc.data.reserve(positions.size() * 9);
+  pc.data.reserve(positions.size() * 17);
+  const QVector3D far(procgen::kEdgeFar, procgen::kEdgeFar, 0.0f);
   for (size_t i = 0; i < positions.size(); ++i) {
     const QVector3D &p = positions[i];
     const QVector3D n = (i < normals.size()) ? normals[i] : QVector3D(0, 0, -1);
     const QVector3D c =
         (i < colors.size()) ? colors[i] : QVector3D(0.4f, 0.5f, 0.3f);
+    const QVector3D e = (i < edge.size()) ? edge[i] : far;
+    const QVector3D ec = (i < edgeColors.size()) ? edgeColors[i] : c;
+    const QVector3D sc = (i < splitColors.size()) ? splitColors[i] : QVector3D(-1, -1, -1);
     pc.data.insert(pc.data.end(), {p.x(), p.y(), p.z(), n.x(), n.y(), n.z(),
-                                   c.x(), c.y(), c.z()});
+                                   c.x(), c.y(), c.z(), e.x(), e.y(), ec.x(),
+                                   ec.y(), ec.z(), sc.x(), sc.y(), sc.z()});
   }
   pendingChunkUploads_.push_back(std::move(pc));
   chunksDirty_ = true;
@@ -1965,15 +2441,231 @@ void SimRendererWidget::setWorldChunk(qint64 key,
 }
 
 void SimRendererWidget::removeWorldChunk(qint64 key) {
+  removeChunkVegetation(key); // vegetation loads and unloads with its chunk
+  // A queued upload of this chunk must not outlive the removal: the flush
+  // erases first and uploads after, so it would bring the chunk back, and on a
+  // view that is never painted it would sit there for good.
+  pendingChunkUploads_.erase(
+      std::remove_if(pendingChunkUploads_.begin(), pendingChunkUploads_.end(),
+                     [key](const PendingChunk &pc) { return pc.key == key; }),
+      pendingChunkUploads_.end());
   pendingChunkRemovals_.push_back(key);
   chunksDirty_ = true;
   update();
 }
 
 void SimRendererWidget::clearWorldChunks() {
+  clearChunkVegetation();
+  // Uploads queued so far belong to the set being cleared. Drop them now: a
+  // widget that is not painted never reaches flushChunkUpdates(), so they would
+  // wait there for good, one old world's meshes per world change. Uploads
+  // queued after this call are the new set and stay.
+  pendingChunkUploads_.clear();
   clearAllChunks_ = true;
   chunksDirty_ = true;
   update();
+}
+
+void SimRendererWidget::setTerrainField(
+    std::shared_ptr<const procgen::TerrainField> f) {
+  waterField_ = f;
+  waterCentre_ = QVector2D(1e9f, 1e9f); // rebuild the body list
+  if (water_)
+    water_->setBodies({});
+  farTerrain_.setField(std::move(f));
+  farMesh_.vertex_count = 0; // re-upload (the GL objects are reused)
+  update();
+}
+
+// Keeps the far ring on the loaded chunk window and sets the fog's ground
+// reference. Called from paintGL (GL context current).
+void SimRendererWidget::updateFarTerrain(bool showChunks) {
+  fogBaseZ_ = farTerrain_.groundZ(camEye_.x(), camEye_.y(),
+                                  hasWorldMesh_ ? horizonZ_ : 0.0f);
+  if (!showChunks || !farTerrain_.active())
+    return;
+  FarTerrain::Window w;
+  w.chunkM = procgen::kStreamChunkM;
+  w.minCx = w.minCy = INT_MAX;
+  w.maxCx = w.maxCy = INT_MIN;
+  for (const auto &kv : worldChunks_) {
+    const int cx = int(kv.first >> 32), cy = int(uint32_t(kv.first));
+    w.minCx = std::min(w.minCx, cx);
+    w.maxCx = std::max(w.maxCx, cx);
+    w.minCy = std::min(w.minCy, cy);
+    w.maxCy = std::max(w.maxCy, cy);
+  }
+  if (farTerrain_.update(w) || (!farMesh_.vertex_count && farTerrain_.vertexCount())) {
+    uploadColoredMesh(farMesh_, farTerrain_.vertices());
+  }
+}
+
+// ---- vegetation (logic lives in VegetationRenderer) -------------------------
+
+void SimRendererWidget::setChunkVegetation(
+    qint64 key, std::vector<vsim::procgen::VegInstance> instances, float cx,
+    float cy, float half) {
+  if (veg_)
+    veg_->setChunk(key, std::move(instances), cx, cy, half);
+  update();
+}
+void SimRendererWidget::removeChunkVegetation(qint64 key) {
+  if (veg_)
+    veg_->removeChunk(key);
+}
+void SimRendererWidget::clearChunkVegetation() {
+  if (veg_)
+    veg_->clearChunks();
+}
+bool SimRendererWidget::surveyGridByConfig() {
+  return QSettings().value(QStringLiteral("sim/surveyGrid"), false).toBool();
+}
+
+void SimRendererWidget::setVegetationEnabled(bool on) {
+  vegEnabled_ = on;
+  update();
+}
+void SimRendererWidget::setVegetationTreesEnabled(bool on) {
+  if (veg_)
+    veg_->setTreesEnabled(on);
+  update();
+}
+const VegetationRenderer::Stats &SimRendererWidget::vegetationStats() const {
+  static const VegetationRenderer::Stats none;
+  return veg_ && vegEnabled_ ? veg_->stats() : none;
+}
+
+// The drone's contact blob on the ground under it: its own pass, whatever the
+// vegetation flags say (the height cue stays with vegetation off).
+void SimRendererWidget::drawDroneBlob(const QMatrix4x4 &view) {
+  if (!veg_)
+    return;
+  lastVegVp_ = proj_ * view; // for worldToPixelForTest
+  VegFrame f;
+  f.proj = proj_;
+  f.view = view;
+  f.camEye = camEye_;
+  f.dronePos = droneShadowPos_;
+  f.droneRadius = droneShadowR_;
+  if (farTerrain_.active()) {
+    f.droneGroundZ = farTerrain_.surfaceZ(droneShadowPos_.x(), droneShadowPos_.y(), 1e9f);
+    f.droneGroundKnown = f.droneGroundZ < 1e8f;
+  }
+  veg_->drawDroneBlob(f);
+}
+
+void SimRendererWidget::drawVegetation(const QMatrix4x4 &view) {
+  if (!veg_->glReady() &&
+      !veg_->initGL({QByteArray(kAtmosphereGLSL) + kFogGLSL,
+                     vsim::cascadeShadowSource() + kShadowGLSL, kLightingGLSL}))
+    return;
+  VegFrame f;
+  f.proj = proj_;
+  f.view = view;
+  f.csm = csm_;
+  f.atmo = atmo_;
+  f.camEye = camEye_;
+  f.sunDir = sunDir_;
+  f.dronePos = droneShadowPos_;
+  f.droneRadius = droneShadowR_;
+  f.droneInMap = droneInMap_;
+  f.time = floraTime_;
+  f.sunIntensity = litSunInt_;
+  f.ambientStrength = litAmbStr_;
+  f.fogDensity = atmo_.fogDensity; // the lit shader's aerial perspective
+  f.fogStart = atmo_.fogStartM;
+  f.fogBase = fogBaseZ_;
+  f.fogHeight = atmo_.fogHeightM;
+  f.shadowTex = shadowTex_;
+  f.shadowOn = shadowOn_;
+  f.defaultFbo = int(context()->defaultFramebufferObject());
+  f.viewportW = fbW_;
+  f.viewportH = fbH_;
+  veg_->draw(f);
+  if (veg_->busy())
+    update(); // textures / impostors still arriving: keep painting
+}
+
+// Feeds the ripple sim: binds it to the pond the vehicle is over (or nearest
+// to, within reach), hands it each rotor's spot and height above the water, and
+// runs it up to the wall clock. A second view calling this at the same moment
+// finds the clock already there and steps nothing.
+void SimRendererWidget::updateRipples() {
+  ripples();
+  const QVector3D pos = snap_.pos_w; // NED: up is -z
+  const procgen::WaterBody *nearest = nullptr;
+  float nearD = 1e9f;
+  for (const procgen::WaterBody &b : water_->bodies()) {
+    const float dx = pos.x() - b.cx, dy = pos.y() - b.cy;
+    const float d = std::sqrt(dx * dx + dy * dy) - b.shoreRadiusToward(dx, dy);
+    if (d < nearD) {
+      nearD = d;
+      nearest = &b;
+    }
+  }
+  // Only a vehicle close enough to matter (the wash reaches ~10 m, plus margin).
+  constexpr float kReachM = WaterRipples::kMaxHeightM + 6.0f;
+  std::array<RippleRotor, 4> rotors;
+  int n = 0;
+  if (nearest && nearD < kReachM) {
+    ripples_->bindBody(*nearest);
+    for (int i = 0; i < 4; ++i) {
+      const QVector3D w = pos + snap_.att.rotatedVector(motorPos_[i]);
+      RippleRotor &r = rotors[size_t(n)];
+      r.x = w.x();
+      r.y = w.y();
+      r.heightM = -w.z() - nearest->level;
+      r.radiusM = propRadius_;
+      // Wash speed goes with rotor speed, i.e. with the duty.
+      r.strength = std::clamp(snap_.motor_duty[size_t(i)] * 1.2f, 0.0f, 1.0f);
+      ++n;
+    }
+  }
+  ripples_->setRotors(rotors.data(), n);
+  // Sim time (1 ms per engine tick): a stopped sim freezes the water, and both
+  // views read the same tick, so the second one steps nothing.
+  ripples_->advanceTo(double(snap_.tick_count) * 1e-3);
+}
+
+void SimRendererWidget::drawWater(const QMatrix4x4 &view) {
+  // The bodies near the camera, rebuilt when it has moved a fair way: cells are
+  // 170 m, the view ends in haze well inside 650 m.
+  constexpr float kRangeM = 650.0f, kRebuildM = 120.0f;
+  const QVector2D c(camEye_.x(), camEye_.y());
+  if ((c - waterCentre_).length() > kRebuildM) {
+    waterCentre_ = c;
+    water_->setBodies(waterField_->water().bodiesIn(
+        waterField_->heightSource(), c.x() - kRangeM, c.y() - kRangeM,
+        c.x() + kRangeM, c.y() + kRangeM));
+  }
+  if (!water_->hasBodies())
+    return;
+  if (!water_->glReady() &&
+      !water_->initGL({QByteArray(kAtmosphereGLSL) + kFogGLSL, kLightingGLSL}))
+    return;
+  updateRipples();
+  WaterFrame f;
+  f.proj = proj_;
+  f.view = view;
+  f.atmo = atmo_;
+  f.camEye = camEye_;
+  f.sunDir = sunDir_;
+  f.time = floraTime_;
+  f.ripples = ripples_.get();
+  f.ssr = waterSsr_;
+  f.sceneFbo = context()->defaultFramebufferObject();
+  f.viewW = fbW_;
+  f.viewH = fbH_;
+  f.sunIntensity = litSunInt_;
+  f.ambientStrength = litAmbStr_;
+  f.fogDensity = atmo_.fogDensity;
+  f.fogStart = atmo_.fogStartM;
+  f.fogBase = fogBaseZ_;
+  f.fogHeight = atmo_.fogHeightM;
+  const auto pond =
+      procgen::GroundCover::pondStyle(waterField_->params().palette).water;
+  f.waterColor = QVector3D(pond.x, pond.y, pond.z);
+  water_->draw(f);
 }
 
 void SimRendererWidget::flushChunkUpdates() {
@@ -1982,7 +2674,8 @@ void SimRendererWidget::flushChunkUpdates() {
     eraseAllChunks(); // GL context current here -> safe to destroy
     pendingChunkRemovals_.clear();
     clearAllChunks_ = false;
-    // NOTE: pendingChunkUploads_ is intentionally NOT cleared — uploads queued
+    // NOTE: pendingChunkUploads_ is intentionally NOT cleared here —
+    // clearWorldChunks() already dropped the older ones; uploads queued
     // after a clear request (e.g. reconfiguring the streamer: clear old set,
     // then stream the new one) are the fresh set and must still apply.
   }
@@ -1993,11 +2686,12 @@ void SimRendererWidget::flushChunkUpdates() {
     std::unique_ptr<Mesh> &mesh = worldChunks_[pc.key];
     if (!mesh)
       mesh = std::make_unique<Mesh>();
-    uploadColoredMesh(*mesh, pc.data);
+    uploadColoredMesh(*mesh, pc.data, 17);
     if (chunkCpuMode())
       chunkCpu_[pc.key] = std::move(pc.data);
   }
   pendingChunkUploads_.clear();
+  ++shadowGeomVer_;
 }
 
 #ifdef VAYU_SIM_GRASS
@@ -2142,9 +2836,10 @@ void SimRendererWidget::drawFlora(const QMatrix4x4 &view) {
   progFlora_->setUniformValue(uf_time_, floraTime_);
   progFlora_->setUniformValue(uf_fadestart_, 90.0f);
   progFlora_->setUniformValue(uf_fadeend_, 150.0f);
-  progFlora_->setUniformValue(uf_sundir_, sunDir_);
-  progFlora_->setUniformValue(uf_fogdensity_, 1.0f / 420.0f);
-  progFlora_->setUniformValue(uf_fogstart_, 45.0f);
+  progFlora_->setUniformValue(uf_fogdensity_, atmo_.fogDensity);
+  progFlora_->setUniformValue(uf_fogstart_, atmo_.fogStartM);
+  progFlora_->setUniformValue("u_fogbase", fogBaseZ_);
+  progFlora_->setUniformValue("u_fogheight", atmo_.fogHeightM);
   floraVao_.bind();
   for (auto &kv : floraChunks_) {
     FloraChunk *fc = kv.second.get();
@@ -2515,7 +3210,7 @@ void SimRendererWidget::drawMotorLabels(const QMatrix4x4 &view) {
   const float s = 0.07f; // glyph size [m]
   glDisable(GL_DEPTH_TEST);
   for (int i = 0; i < 4; ++i) {
-    const QVector3D pos = model.map(motorPos_[i]) + up * 0.12f; // above marker
+    const QVector3D pos = markerModel().map(motorPos_[i]) + up * 0.12f; // above marker
     QMatrix4x4 m;
     m.setColumn(0, QVector4D(right * s, 0));
     m.setColumn(1, QVector4D(up * s, 0));
@@ -3014,6 +3709,17 @@ void SimRendererWidget::keyPressEvent(QKeyEvent *e) {
 
 // ---------- gizmo editing ----------
 
+// Body -> world for the editor markers (motor discs, thrust lines, numbers,
+// gizmo). The procedural model is lifted by modelLift_ so its lowest point rests
+// on the ground; the markers sit on the drawn motors, which moved with it.
+// motorPos_ itself is the true layout and is never shifted.
+QMatrix4x4 SimRendererWidget::markerModel() const {
+  QMatrix4x4 m = modelMatrix();
+  if (!hasMesh_)
+    m.translate(0.0f, 0.0f, -modelLift_);
+  return m;
+}
+
 QMatrix4x4 SimRendererWidget::modelMatrix() const {
   QMatrix4x4 m;
   m.translate(snap_.pos_w);
@@ -3054,7 +3760,7 @@ bool SimRendererWidget::pickMotor(const QPoint &px, int *outIndex) const {
   float best = 22.0f; // pixel radius
   int bestI = -1;
   for (int i = 0; i < 4; ++i) {
-    const QVector3D wp = model.map(motorPos_[i]);
+    const QVector3D wp = markerModel().map(motorPos_[i]);
     const QVector4D clip = vp * QVector4D(wp, 1.0f);
     if (clip.w() <= 0.0f)
       continue;
@@ -3079,7 +3785,7 @@ void SimRendererWidget::beginTool(Tool t) {
   startPos_ = motorPos_[selected_];
   startAxis_ = motorAxis_[selected_];
   toolStartMouse_ = last_mouse_ = mapFromGlobal(QCursor::pos());
-  startWorld_ = modelMatrix().map(startPos_);
+  startWorld_ = markerModel().map(startPos_);
   // Drag plane: through the motor, facing the camera.
   QVector3D eye, tgt;
   cameraEyeTarget(&eye, &tgt);
@@ -3118,7 +3824,7 @@ void SimRendererWidget::updateToolFromMouse(const QPoint &px) {
       const QVector3D axisW = model.mapVector(axisB).normalized();
       delta = axisW * QVector3D::dotProduct(delta, axisW);
     }
-    motorPos_[selected_] = model.inverted().map(startWorld_ + delta);
+    motorPos_[selected_] = markerModel().inverted().map(startWorld_ + delta);
   } else { // Rotate the thrust axis about a body axis (default X).
     const int k = (axisLock_ >= 0) ? axisLock_ : 0;
     const QVector3D kk(k == 0 ? 1.f : 0.f, k == 1 ? 1.f : 0.f,
@@ -3150,7 +3856,7 @@ void SimRendererWidget::commitTool(bool confirm) {
 void SimRendererWidget::drawGizmo(const QMatrix4x4 &view) {
   if (selected_ < 0)
     return;
-  QMatrix4x4 base = modelMatrix();
+  QMatrix4x4 base = markerModel();
   base.translate(motorPos_[selected_]);
   const float L = 0.18f;
   const QVector3D cX(0.90f, 0.25f, 0.25f), cY(0.25f, 0.85f, 0.25f),
@@ -3364,11 +4070,8 @@ void SimRendererWidget::wheelEvent(QWheelEvent *e) {
     return;
   }
   const float k = (e->angleDelta().y() > 0) ? 0.9f : 1.1f;
-  cam_radius_ *= k;
-  if (cam_radius_ < 0.5f)
-    cam_radius_ = 0.5f;
-  if (cam_radius_ > 50.0f)
-    cam_radius_ = 50.0f;
+  userZoomed_ = true;
+  cam_radius_ = std::clamp(cam_radius_ * k, camMinRadius_, camMaxRadius_);
   update();
 }
 

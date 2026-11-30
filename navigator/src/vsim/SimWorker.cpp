@@ -16,6 +16,9 @@
  */
 #include "SimWorker.h"
 
+#include "Aero.h"
+#include "CrashStatus.h"
+#include "procgen/TreeColliderWindow.h"
 #include "SitlModule.h" // runtime-loaded SITL engine (boot/run_step/get_pose/config)
 #include "vsim_proto.h"
 
@@ -23,6 +26,8 @@
 
 #include <cerrno>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -35,8 +40,14 @@ namespace {
 // pointer read, and it keeps the enqueue sites free of loader plumbing.
 // Only ever dereferenced on paths runEngine() has already gated on
 // SitlModule::available().
+std::function<void(const vsim::procgen::ColliderWindow &)> g_treeSink; // test seam
+std::function<void(uint32_t, const void *, size_t)> g_ctlSink;          // test seam
+std::atomic<int> g_steppingWorkers{0}; // workers inside runEngine()
 inline const vayu_sitl_api_t *sitl() { return SitlModule::instance().api(); }
 } // namespace
+
+static_assert(VSIM_PROTO_VERSION >= 4,
+              "air_density_ratio is a pose field from proto v4");
 
 namespace vsim {
 
@@ -64,6 +75,16 @@ void SimWorker::enqueue(std::function<void()> op) {
     return; // mirroring someone else's sim — no ctl channel
   std::lock_guard<std::mutex> lk(cmd_mtx_);
   cmds_.push_back(std::move(op));
+}
+
+void SimWorker::runQueuedForTest() {
+  std::vector<std::function<void()>> batch;
+  {
+    std::lock_guard<std::mutex> lk(cmd_mtx_);
+    batch.swap(cmds_);
+  }
+  for (auto &op : batch)
+    op();
 }
 
 SimSnapshot SimWorker::snapshot() const {
@@ -152,6 +173,25 @@ void SimWorker::sendGeometry(const GeometryConfig &g) {
   }
   enqueue([body] { sitl()->set_geometry(&body); });
   emit logLine("rtos engine: geometry pushed");
+  sendAtmosphere(g.propRadius); // the body drag follows the airframe's size
+}
+
+void SimWorker::sendAtmosphere(float propRadius) {
+#if VAYU_SITL_ABI_VERSION >= 5
+  // Density stays the ISA from the sim origin (the engine's default); only the
+  // body drag is set, per axis, from the airframe.
+  vsim_ctl_atmos_t body{};
+  const std::array<float, 3> cda = bodyCdA(propRadius);
+  for (int i = 0; i < 3; ++i)
+    body.cd_a[i] = cda[size_t(i)];
+  enqueue([body] { sitl()->set_atmos(&body); });
+  emit logLine(QString("rtos engine: body drag pushed (CdA %1 %2 %3 m^2)")
+                   .arg(double(cda[0]), 0, 'f', 4)
+                   .arg(double(cda[1]), 0, 'f', 4)
+                   .arg(double(cda[2]), 0, 'f', 4));
+#else
+  Q_UNUSED(propRadius);
+#endif
 }
 
 void SimWorker::sendFaults(const std::array<bool, 4> &motorKill,
@@ -195,6 +235,153 @@ void SimWorker::sendWind(const WindConfig &w) {
   emit logLine("rtos engine: wind pushed");
 }
 
+bool SimWorker::baroErrBody(const BaroErrConfig &c, vsim_ctl_baro_err_t &out,
+                            QString *why) {
+  auto bad = [&](const char *field) {
+    if (why)
+      *why = QString::fromLatin1(field);
+    return false;
+  };
+  // Same bounds as the engine (vsim_proto.h, VSIM_CTL_SET_BARO_ERR). Written as
+  // "in range" so a NaN fails every test and is refused.
+  if (!(c.noisePa >= 0.0f && c.noisePa <= 500.0f))
+    return bad("noise_pa (0 to 500 Pa)");
+  if (!(c.walkPaPerSqrtS >= 0.0f && c.walkPaPerSqrtS <= 50.0f))
+    return bad("walk_pa_per_sqrt_s (0 to 50 Pa/sqrt(s))");
+  if (!(c.lagMs >= 0.0f && c.lagMs <= 2000.0f))
+    return bad("lag_ms (0 to 2000 ms)");
+  if (!(c.rateHz == 0.0f || (c.rateHz >= 1.0f && c.rateHz <= 1000.0f)))
+    return bad("rate_hz (0, or 1 to 1000 Hz)");
+  out = vsim_ctl_baro_err_t{};
+  out.noise_pa = c.noisePa;
+  out.walk_pa_per_sqrt_s = c.walkPaPerSqrtS;
+  out.lag_ms = c.lagMs;
+  out.rate_hz = c.rateHz;
+  return true;
+}
+
+void SimWorker::setCtlSinkForTest(
+    std::function<void(uint32_t, const void *, size_t)> sink) {
+  g_ctlSink = std::move(sink);
+}
+
+bool SimWorker::sendBaroErr(const BaroErrConfig &c) {
+  vsim_ctl_baro_err_t body{};
+  QString why;
+  if (!baroErrBody(c, body, &why)) {
+    emit logLine(QStringLiteral("rtos engine: barometer error NOT sent: %1 out of range")
+                     .arg(why));
+    return false;
+  }
+  if (g_ctlSink)
+    g_ctlSink(VSIM_CTL_SET_BARO_ERR, &body, sizeof body);
+  enqueue([body] {
+    if (const vayu_sitl_api_t *api = sitl(); api && api->ctl)
+      api->ctl(VSIM_CTL_SET_BARO_ERR, &body, sizeof body);
+  });
+  emit logLine("rtos engine: barometer error pushed");
+  return true;
+}
+
+bool SimWorker::gpsBody(const GpsConfig &c, vsim_ctl_gps_t &out, QString *why) {
+  auto bad = [&](const char *field) {
+    if (why)
+      *why = QString::fromLatin1(field);
+    return false;
+  };
+  vsim_ctl_gps_t b{};
+  if (c.enabled) {
+    // Same bounds as the engine (vsim_proto.h, VSIM_CTL_SET_GPS), written as "in
+    // range" so a NaN fails every test and is refused.
+    if (!(c.rateHz >= 1.0f && c.rateHz <= 50.0f))
+      return bad("rate_hz (1 to 50 Hz)");
+    if (!(c.posNoiseM >= 0.0f && c.posNoiseM <= 50.0f))
+      return bad("pos_noise_m (0 to 50 m)");
+    if (!(c.velNoiseMps >= 0.0f && c.velNoiseMps <= 5.0f))
+      return bad("vel_noise_mps (0 to 5 m/s)");
+    if (!(c.lagMs >= 0.0f && c.lagMs <= 1000.0f))
+      return bad("lag_ms (0 to 1000 ms)");
+    if (!(c.sats >= 4 && c.sats <= 32))
+      return bad("sats (4 to 32)");
+    b.enable = 1;
+    b.rate_hz = c.rateHz;
+    b.pos_noise_m = c.posNoiseM;
+    b.vel_noise_mps = c.velNoiseMps;
+    b.lag_ms = c.lagMs;
+    b.sats = static_cast<uint32_t>(c.sats);
+  }
+  out = b;
+  return true;
+}
+
+bool SimWorker::gpsGlitchBody(const GpsGlitchConfig &c,
+                              vsim_ctl_gps_glitch_t &out, QString *why) {
+  auto bad = [&](const char *field) {
+    if (why)
+      *why = QString::fromLatin1(field);
+    return false;
+  };
+  const int mode = static_cast<int>(c.mode);
+  if (mode < 0 || mode > 3)
+    return bad("mode (0 to 3)");
+  vsim_ctl_gps_glitch_t b{};
+  if (mode != 0) {
+    if (!(c.durationS >= 0.0f && c.durationS <= 3600.0f))
+      return bad("duration_s (0 to 3600 s)");
+    // The engine checks each axis, |offset_ned[i]| <= 100000 m (vsim_inproc.cpp);
+    // a NaN or an infinity fails the comparison.
+    const float lim = 100000.0f;
+    if (!(std::fabs(c.offsetN) <= lim && std::fabs(c.offsetE) <= lim &&
+          std::fabs(c.offsetD) <= lim))
+      return bad("offset (each axis within 100000 m)");
+    b.mode = mode;
+    b.offset_ned[0] = c.offsetN;
+    b.offset_ned[1] = c.offsetE;
+    b.offset_ned[2] = c.offsetD;
+    b.duration_s = c.durationS;
+  }
+  out = b;
+  return true;
+}
+
+bool SimWorker::sendGps(const GpsConfig &c) {
+  vsim_ctl_gps_t body{};
+  QString why;
+  if (!gpsBody(c, body, &why)) {
+    emit logLine(QStringLiteral("rtos engine: GPS NOT sent: %1 out of range")
+                     .arg(why));
+    return false;
+  }
+  if (g_ctlSink)
+    g_ctlSink(VSIM_CTL_SET_GPS, &body, sizeof body);
+  enqueue([body] {
+    if (const vayu_sitl_api_t *api = sitl(); api && api->ctl)
+      api->ctl(VSIM_CTL_SET_GPS, &body, sizeof body);
+  });
+  emit logLine(c.enabled ? "rtos engine: GPS receiver pushed"
+                         : "rtos engine: GPS receiver off pushed");
+  return true;
+}
+
+bool SimWorker::sendGpsGlitch(const GpsGlitchConfig &c) {
+  vsim_ctl_gps_glitch_t body{};
+  QString why;
+  if (!gpsGlitchBody(c, body, &why)) {
+    emit logLine(
+        QStringLiteral("rtos engine: GPS glitch NOT sent: %1 out of range")
+            .arg(why));
+    return false;
+  }
+  if (g_ctlSink)
+    g_ctlSink(VSIM_CTL_SET_GPS_GLITCH, &body, sizeof body);
+  enqueue([body] {
+    if (const vayu_sitl_api_t *api = sitl(); api && api->ctl)
+      api->ctl(VSIM_CTL_SET_GPS_GLITCH, &body, sizeof body);
+  });
+  emit logLine("rtos engine: GPS glitch pushed");
+  return true;
+}
+
 void SimWorker::sendWorld(const WorldConfig &w) {
   vsim_ctl_world_t body{};
   body.gravity = w.gravity;
@@ -228,6 +415,112 @@ void SimWorker::sendObstacles(const QVector<Obstacle> &obs) {
     enqueue([b] { sitl()->add_obstacle(&b); });
   }
   emit logLine(QString("rtos engine: %1 obstacles pushed").arg(obs.size()));
+}
+
+#if VAYU_SITL_ABI_VERSION >= 5 && defined(VSIM_ENV_CAP)
+// The local ENV constants and wire sizes (TreeColliderWindow.h/.cpp) against the
+// SDK's own, wherever the SDK has them: a change on the engine side stops this
+// build instead of silently sending frames the engine drops.
+static_assert(vsim::procgen::kEnvBegin == std::uint32_t(VSIM_CTL_ENV_BEGIN),
+              "ENV_BEGIN subtype differs from the SDK's");
+static_assert(vsim::procgen::kEnvAdd == std::uint32_t(VSIM_CTL_ENV_ADD),
+              "ENV_ADD subtype differs from the SDK's");
+static_assert(vsim::procgen::kEnvCommit == std::uint32_t(VSIM_CTL_ENV_COMMIT),
+              "ENV_COMMIT subtype differs from the SDK's");
+static_assert(vsim::procgen::kEnvClear == std::uint32_t(VSIM_CTL_ENV_CLEAR),
+              "ENV_CLEAR subtype differs from the SDK's");
+static_assert(vsim::procgen::kEnvAddMax == VSIM_ENV_ADD_MAX,
+              "cylinders per ENV_ADD differ from the SDK's");
+static_assert(vsim::procgen::kEnvCap == VSIM_ENV_CAP,
+              "ENV cap differs from the SDK's");
+static_assert(sizeof(vsim_env_cyl_t) == 5 * sizeof(float) &&
+                  offsetof(vsim_env_cyl_t, z) == 2 * sizeof(float) &&
+                  offsetof(vsim_env_cyl_t, radius) == 3 * sizeof(float) &&
+                  offsetof(vsim_env_cyl_t, height) == 4 * sizeof(float),
+              "vsim_env_cyl_t is not x, y, z, radius, height as floats");
+static_assert(sizeof(std::uint32_t) + vsim::procgen::kEnvAddMax * sizeof(vsim_env_cyl_t) ==
+                  sizeof(vsim_ctl_env_add_t),
+              "ENV_ADD wire size (4 + 20 n, n up to 12) differs from the SDK's");
+static_assert(sizeof(float) == sizeof(vsim_ctl_env_commit_t),
+              "ENV_COMMIT body is not one float");
+#endif
+
+bool SimWorker::envCollidersAvailable() {
+#if VAYU_SITL_ABI_VERSION >= 5 && defined(VSIM_ENV_CAP)
+  return true;
+#else
+  return false;
+#endif
+}
+
+bool SimWorker::applyEnvSet(const vayu_sitl_api_t *api,
+                            const std::vector<std::vector<uint8_t>> &adds,
+                            const std::vector<uint8_t> &commit) {
+#if VAYU_SITL_ABI_VERSION >= 5 && defined(VSIM_ENV_CAP)
+  if (!api || !api->ctl)
+    return false;
+  using namespace vsim::procgen;
+  api->ctl(kEnvBegin, nullptr, 0);
+  for (const auto &m : adds)
+    api->ctl(kEnvAdd, m.data(), m.size());
+  api->ctl(kEnvCommit, commit.data(), commit.size());
+  return true;
+#else
+  (void)api;
+  (void)adds;
+  (void)commit;
+  return false;
+#endif
+}
+
+bool SimWorker::applyEnvClear(const vayu_sitl_api_t *api) {
+#if VAYU_SITL_ABI_VERSION >= 5 && defined(VSIM_ENV_CAP)
+  if (!api || !api->ctl)
+    return false;
+  api->ctl(vsim::procgen::kEnvClear, nullptr, 0);
+  return true;
+#else
+  (void)api;
+  return false;
+#endif
+}
+
+void SimWorker::setTreeColliderSinkForTest(
+    std::function<void(const procgen::ColliderWindow &)> sink) {
+  g_treeSink = std::move(sink);
+}
+
+void SimWorker::sendTreeColliders(const procgen::ColliderWindow &w) {
+  if (g_treeSink)
+    g_treeSink(w);
+  if (!envCollidersAvailable()) {
+    if (!env_unsupported_logged_) {
+      env_unsupported_logged_ = true;
+      qWarning("tree colliders disabled: the engine SDK this Navigator was built "
+               "against has no environment cylinders (needs ABI >= 5 with ENV); "
+               "trees will not collide");
+      emit logLine("rtos engine: tree colliders disabled (SDK has no ENV support)");
+    }
+    return;
+  }
+  if (w.dropped > 0) {
+    qWarning("tree colliders: %zu trunks over the engine cap of %zu were left out "
+             "(the nearest %zu are sent)",
+             w.dropped, procgen::kEnvCap, w.cylinders.size());
+    emit logLine(QString("rtos engine: WARNING: %1 tree colliders over the cap of %2 "
+                         "left out (farthest first)")
+                     .arg(w.dropped)
+                     .arg(procgen::kEnvCap));
+  }
+  if (w.cylinders.empty()) {
+    enqueue([] { applyEnvClear(sitl()); });
+    return;
+  }
+  auto adds = procgen::encodeEnvAdds(w.cylinders);
+  auto commit = procgen::encodeEnvCommit();
+  enqueue([adds = std::move(adds), commit = std::move(commit)] {
+    applyEnvSet(sitl(), adds, commit);
+  });
 }
 
 void SimWorker::sendRates(int imuHz, int physicsHz, int poseHz) {
@@ -310,8 +603,20 @@ void SimWorker::runEngine() {
                  "; RC will not reach the firmware until the app restarts");
   }
   sitl()->run_begin();
+  // Hard-contact limit: the engine's own default is off, so without this a
+  // fall costs nothing. Sent here on the stepper thread, every start (the
+  // module outlives Stop/Re-Start and keeps the value across a reset).
+  {
+    const vsim_ctl_crash_limit_t lim{vsim::crash::kLimitMps};
+    sitl()->ctl(VSIM_CTL_SET_CRASH_LIMIT, &lim, sizeof lim);
+  }
   emit logLine("rtos engine: online");
   emit online();
+
+  // From here until the loop ends, host frames for the firmware UART are queued
+  // and applied below, between steps, not injected from the GUI thread.
+  SitlModule::instance().router().set(
+      [this](std::function<void()> op) { enqueue(std::move(op)); });
 
   vsim_pose_frame_t pose;
   int n = 0;
@@ -328,9 +633,28 @@ void SimWorker::runEngine() {
     }
     sitl()->run_step();    // one 1 ms step, wall-clock paced
     if ((++n & 15) == 0) { // ~62.5 Hz to the renderer
-      sitl()->get_pose(&pose);
+      // Zeroed first: an older module writes a shorter frame and would
+      // otherwise leave the previous call's crash bytes in the tail.
+      vsim::crash::readPose(
+          [](vsim_pose_frame_t *out, size_t size) {
+            return sitl()->get_pose(out, size);
+          },
+          pose);
       emitFromFrame(&pose);
     }
+  }
+  // Stop routing first; set() waits out any dispatch in flight, so this last
+  // drain applies every frame queued for this run (none is left to replay at
+  // the next start).
+  SitlModule::instance().router().set({});
+  {
+    std::vector<std::function<void()>> batch;
+    {
+      std::lock_guard<std::mutex> lk(cmd_mtx_);
+      batch.swap(cmds_);
+    }
+    for (auto &op : batch)
+      op();
   }
   emit logLine("rtos engine: stopped");
   emit stoppedCleanly();
@@ -352,11 +676,20 @@ void SimWorker::emitFromFrame(const void *bytes) {
       (static_cast<uint64_t>(frame->tick_hi) << 32) | frame->tick_lo;
   snap.wind_w = Vec3(frame->wind_w[0], frame->wind_w[1], frame->wind_w[2]);
   snap.airspeed = frame->airspeed;
+  // Not under an ABI guard like sendAtmosphere: this reads the pose frame the
+  // pinned header defines, and a frame without the field never reaches here (the
+  // attach path skips frames older than VSIM_PROTO_VERSION or shorter than the
+  // struct; the in-process path reads into a full struct).
+  snap.air_density_ratio = frame->air_density_ratio;
   snap.ge_factor = frame->ge_factor;
   snap.batt_voltage = frame->batt_voltage;
   snap.batt_current = frame->batt_current;
   snap.batt_mah_used = frame->batt_mah_used;
   snap.batt_soc = frame->batt_soc;
+  snap.crash_flags = frame->crash_flags;
+  snap.peak_impact = frame->peak_impact;
+  snap.ctl_caps = frame->ctl_caps;
+  snap.ctl_unknown = frame->ctl_unknown;
   {
     std::lock_guard<std::mutex> lk(snap_mtx_);
     last_snap_ = snap;
@@ -374,8 +707,24 @@ void SimWorker::run() {
   stop_flag_.store(false, std::memory_order_release);
   if (attach_only_)
     runAttach(); // mirror an external sim's pose FIFO
-  else
+  else {
+    g_steppingWorkers.fetch_add(1);
     runEngine(); // drive the in-process RTOS engine
+    g_steppingWorkers.fetch_sub(1);
+  }
+}
+
+bool SimWorker::shutdownEngine() {
+  if (g_steppingWorkers.load() > 0) {
+    qWarning("[sitl] engine not stopped at exit: a worker is still stepping");
+    return false;
+  }
+  SitlModule::shutdownIfLoaded();
+  return true;
+}
+
+void SimWorker::setSteppingForTest(int workers) {
+  g_steppingWorkers.store(workers);
 }
 
 // Viewer-only mode: read an EXISTING pose FIFO published by an external sim
@@ -451,8 +800,11 @@ void SimWorker::runAttach() {
       const size_t need = sizeof(vsim_hdr_t) + hdr->payload_bytes;
       if (pos + need > buf.size())
         break; // incomplete tail
-      if (hdr->version == VSIM_PROTO_VERSION && hdr->type == VSIM_FRAME_POSE &&
-          need == sizeof(vsim_pose_frame_t)) {
+      // Append-only frame: a newer sim sends a longer tail we ignore, so accept
+      // any version >= ours whose payload holds every field we read. (A frame
+      // from an older sim lacks the tail and is skipped, not misread.)
+      if (hdr->version >= VSIM_PROTO_VERSION && hdr->type == VSIM_FRAME_POSE &&
+          need >= sizeof(vsim_pose_frame_t)) {
         last_good = buf.data() + pos;
       }
       pos += need;

@@ -41,7 +41,10 @@
 #include <QOpenGLVertexArrayObject>
 #include <QVector3D>
 
+#include "Atmosphere.h"
+#include "ShadowCascades.h"
 #include "procgen/Flora.h" // procgen::GrassLook
+#include "procgen/TerrainField.h"
 
 #include <cstdint>
 #include <future>
@@ -61,6 +64,11 @@ public:
     float heightM = 70.0f, featureM = 220.0f, macroM = 1400.0f;
     int octaves = 6;
     float lacunarity = 2.0f, gain = 0.5f, mountainMix = 0.55f;
+    // Node spacing [m] of the mesh the blades sit on (chunkM / resolution). > 0
+    // applies FieldParams::maxSlope to the grass height like the mesh does; 0 =
+    // the bare field (no cap).
+    float meshStepM = 0.0f;
+    float ridgeSoft = 0.0f; // FieldParams::ridgeSoft (the fill shader must match the mesh)
     // Grass placement (mirrors procgen::FloraParams).
     float grassMaxFrac = 0.5f, slopeLo = 0.80f, slopeHi = 0.93f;
     float heightMean = 1.0f, heightStdDev = 0.3f, flowerFrac = 0.02f;
@@ -83,6 +91,16 @@ public:
   struct Blade {
     float x, y, negH, yaw, height, flower, bend, pad0, r, g, b, pad1;
   };
+  // How many slope-cap node grids have been built (cache misses): tests.
+  // Pond records over a world rectangle, as the height shaders read them (see
+  // kFill): `dim` cells from cell `org`, 3 vec4 per cell. Tests.
+  struct WaterGrid {
+    int orgX = 0, orgY = 0, nx = 0, ny = 0;
+    float cellM = 0.0f;
+    std::vector<float> data;
+  };
+  WaterGrid waterGrid(float x0, float y0, float x1, float y1) const;
+  int nodeGridBuilds() const { return nodeBuilds_; }
   // Blades the last render() put in `ring`'s buffer (debug readback, stalls the
   // GPU: tests only). Empty if not ready.
   std::vector<Blade> readBlades(QOpenGLExtraFunctions *gl, int ring) const;
@@ -106,13 +124,15 @@ public:
   int liveObjects() const;
   bool ready() const { return ready_; }
   void setParams(const Params &p);
+  // Sky/sun look shared with the terrain (Atmosphere.h): sky colours, fog colour.
+  void setAtmosphere(const Atmosphere &a) { atmo_ = a; }
 
   // Regenerate blades around camPos and draw them. proj/view are the render
   // matrices; sunDir/time feed lighting + wind.
   void render(QOpenGLExtraFunctions *gl, const QMatrix4x4 &proj,
               const QMatrix4x4 &view, const QVector3D &camPos,
               const QVector3D &sunDir, float time,
-              const QMatrix4x4 &lightVP = QMatrix4x4(),
+              const ShadowCascadeSet &csm = ShadowCascadeSet(),
               unsigned int shadowTex = 0, bool shadowOn = false);
 
 public:
@@ -141,19 +161,42 @@ private:
                   float regionSize, float ringCell);
   procgen::FieldParams maskField() const;
 
+  Atmosphere atmo_ = Atmosphere::defaults();
   bool ready_ = false;
   MaskTile mask_[kRings];
   unsigned int maskGen_ = 1; // bumped by setParams: tiles older than it rebuild
+  float padH_ = 0.0f;        // mesh height at the origin (fill shader pad level)
   Params params_;
   // Heap-held so release() can drop them and init() build fresh ones in a new
   // context (a linked program cannot take shaders again, nor change context).
   std::unique_ptr<QOpenGLShaderProgram> fill_; // fill the height texture
+  std::unique_ptr<QOpenGLShaderProgram> nodes_; // raw heights on the mesh lattice
+  std::unique_ptr<QOpenGLShaderProgram> erode_; // one slope-cap pass
   std::unique_ptr<QOpenGLShaderProgram> comp_; // generation (samples it)
   std::unique_ptr<QOpenGLShaderProgram> draw_; // render
+  CascadeUniforms csmLocs_;                    // shadow uniforms of draw_
+  // Slope-cap node grid of each ring, kept between renders: it only depends on
+  // the lattice window (origin, size) and the params (maskGen_), so it is rebuilt
+  // when the camera moves a node, not every frame. tex[0] holds the eroded grid
+  // (tex[1] is the ping-pong scratch).
+  struct NodeGrid {
+    unsigned int tex[2] = {0, 0};
+    int size = 0; // allocated side
+    int ox = 0, oy = 0, n = 0;
+    unsigned int gen = 0;
+    bool valid = false;
+  };
+  NodeGrid nodeGrid_[kRings];
+  int nodeBuilds_ = 0; // slope-cap grids built so far (tests)
   unsigned int heightTex_ = 0; // R32F terrain-height image around the camera
   int texSize_ = 512;
   int maskSize_ = 512; // texels per mask tile side
   unsigned int ssbo_[kRings] = {0};     // per-ring blade instances
+  int waterOrg_[2] = {0, 0}, waterDim_[2] = {0, 0}; // this ring's pond cells
+  float waterCellM_ = 1.0f;
+  static constexpr int kMaxWaterCells = 48; // per side
+  unsigned int waterBuf_ = 0;           // pond records the height shaders carve with
+  std::unique_ptr<procgen::TerrainField> cpuField_; // the field the ponds come from
   unsigned int indirect_[kRings] = {0}; // per-ring DrawArraysIndirectCommand
   unsigned int counter_[kRings] = {0};  // per-ring atomic counter (-> indirect)
   QOpenGLBuffer bladeVbo_[kRings];      // per-ring LOD blade geometry

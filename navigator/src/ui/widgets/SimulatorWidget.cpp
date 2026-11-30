@@ -16,12 +16,17 @@
  */
 #include "SimulatorWidget.h"
 #include <QThread>
+#include <array>
 #include <cmath>
+#include <limits>
 #include "GlAvailability.h"
 #include "SimPanelsCommon.h"
+#include "../../autotune/BackendLocator.h"
+#include "../../vsim/CrashStatus.h"
 #include "../../vsim/FlightEventLog.h"
 #include "../../vsim/ThreadRetire.h"
 #include "../../vsim/procgen/Helipads.h"
+#include "../../vsim/VegetationRenderer.h"
 #include "../../vsim/VehicleJson.h"
 
 #include <QApplication>
@@ -119,6 +124,12 @@ void uart2_to_widget_trampoline(void *user, const uint8_t *data, size_t n) {
 // ============================================================================
 
 SimulatorWidget::SimulatorWidget(QWidget *parent) : QWidget(parent) {
+  // Finished chunks wake the GUI thread through ONE queued call at a time; the
+  // sink is closed in the destructor before this widget goes away.
+  m_chunkSink->setNotify([this]() {
+    QMetaObject::invokeMethod(
+        this, [this]() { drainChunkResults(); }, Qt::QueuedConnection);
+  });
   QSettings settings;
   m_repoRoot =
       settings.value(kRepoRootSettingKey, defaultRepoRoot()).toString();
@@ -193,7 +204,11 @@ SimulatorWidget::SimulatorWidget(QWidget *parent) : QWidget(parent) {
     for (int f = 0; f < 5; ++f)
       if (m_rcAxisCombo[f])
         m_rc->setMapping(f, m_rcAxisCombo[f]->currentData().toInt(),
-                         m_rcInvert[f]->isChecked());
+                         m_rcInvert[f]->isChecked(),
+                         f == RcBridge::Throttle && m_rcThrottleHalf &&
+                             m_rcThrottleHalf->isChecked());
+    if (m_rcUartLog)
+      m_rc->setUartLog(m_rcUartLog->isChecked());
     m_rc->start();
   } else {
     delete m_rc;
@@ -228,6 +243,9 @@ QString worldBlobPath() {
 } // namespace
 
 SimulatorWidget::~SimulatorWidget() {
+  // Workers pulling chunks outlive this call: cut their way back to us first.
+  m_chunkSink->close();
+  m_chunkQueue->reset(-1);
   // Detach the UART2 callback FIRST. The firmware threads outlive this
   // widget (vayu_sitl is one-shot — they run until the process exits), and
   // would otherwise invoke the trampoline on a half-destroyed widget:
@@ -331,6 +349,17 @@ void SimulatorWidget::buildUi() {
 
   auto *viewPanel = new SimViewPanel(*this, splitter);
   splitter->addWidget(viewPanel);
+  // The third-person camera keeps its eye above the ground. The raw field is
+  // cheap (a few samples every frame) and a metre of error is harmless there;
+  // NaN: no ground (imported mesh, no world), nothing to keep it above.
+  m_renderer->setGroundSampler([this](float x, float y) {
+    return m_terrainRawHeightAt ? m_terrainRawHeightAt(x, y)
+                                : std::numeric_limits<float>::quiet_NaN();
+  });
+  applyTerrainQuality();
+  applyWaterQuality();
+  applyVegetationTrees();
+  applySurveyGrid();
 
   m_rightStack = new QStackedWidget(splitter);
   splitter->addWidget(m_rightStack);
@@ -368,6 +397,8 @@ void SimulatorWidget::buildUi() {
   }
   m_worldEditor->setConfig(restoreWorld());
   m_worldEditor->setWindConfig(restoreWind());
+  m_worldEditor->setBaroConfig(restoreBaro());
+  m_worldEditor->setGpsConfig(restoreGps());
   if (m_renderer)
     m_renderer->setObstacles(m_worldEditor->config().obstacles);
   if (m_downRenderer)
@@ -486,19 +517,11 @@ void SimulatorWidget::startAutotune() {
   if (m_tuneSysIdBw)
     p.sysIdBwFrac = m_tuneSysIdBw->value();
   p.rtosRateCost = m_tuneCostFn && m_tuneCostFn->currentIndex() == 1;
-  for (const QString &cand :
-       {root + "/build_sitl_rtos/vayu_sitl_rtos",
-        root + "/sim/host/build_sitl_rtos/vayu_sitl_rtos"}) {
-    if (QFileInfo::exists(cand)) {
-      p.rtosBin = cand;
-      break;
-    }
-  }
+  const autotune::BackendLookup lk = autotune::findRtosBackend(
+      qEnvironmentVariable("VAYU_SITL_RTOS"), QCoreApplication::applicationDirPath(), root);
+  p.rtosBin = lk.found;
   if (p.rtosBin.isEmpty()) {
-    m_tuneLog->appendPlainText(
-        tr("[error] autotune backend not found. Build it with:\n"
-           "  cmake -S sim/host -B build_sitl_rtos -DVAYU_SITL_RTOS_BUILD=ON\n"
-           "  cmake --build build_sitl_rtos --target vayu_sitl_rtos"));
+    m_tuneLog->appendPlainText(autotune::backendNotFoundMessage(lk.tried));
     return;
   }
 
@@ -749,9 +772,42 @@ void SimulatorWidget::notifyPidGainsSent() {
   updateCustomWarning(false);
 }
 
+// The newest pose the engine has published. While the engine runs this reads
+// SimWorker::snapshot() (a mutex-guarded latch the stepper refreshes ~62 times a
+// second), so it is as fresh as the engine however long the GUI thread has been
+// busy. With no engine, or before its first pose, the GUI's parked/cached copy
+// is the truth.
+QVector3D SimulatorWidget::dronePos() const {
+  if (m_sim && m_sim->isRunning()) {
+    const vsim::SimSnapshot s = m_sim->snapshot();
+    if (s.tick_count > 0)
+      return s.pos_w;
+  }
+  return m_lastDronePos;
+}
+
+QVector3D SimulatorWidget::droneVel() const {
+  if (m_sim && m_sim->isRunning()) {
+    const vsim::SimSnapshot s = m_sim->snapshot();
+    if (s.tick_count > 0)
+      return s.vel_w;
+  }
+  return m_lastDroneVel;
+}
+
 void SimulatorWidget::updateHud(const vsim::SimSnapshot &s) {
-  m_lastDronePos = s.pos_w; // tracked for the lift-onto-terrain logic
+  m_lastDronePos = s.pos_w; // the GUI's lagging copy; decisions use dronePos()
   m_lastDroneVel = s.vel_w;
+  // Log the crash once, on the edge: the HUD pill shows it while it lasts, the
+  // log keeps it afterwards. A reset clears the engine's latch, which re-arms
+  // this for the next crash.
+  const bool crashed = vsim::crash::isCrashed(s.crash_flags);
+  if (crashed && !m_crashLogged)
+    appendLog("sim", vsim::crash::bannerText(s.crash_flags, s.peak_impact));
+  m_crashLogged = crashed;
+  if (m_worldEditor)
+    m_worldEditor->setEngineIgnoredCount(s.ctl_unknown);
+  updateTreeColliders(false);
   if (m_hud)
     m_hud->setSnapshot(s);
   if (m_horizon) {
@@ -900,23 +956,8 @@ void SimulatorWidget::loadWorldMeshToRenderer() {
     if (m_downRenderer)
       m_downRenderer->setGpuGrassActive(false);
   }
-  if (!endless && m_chunkStreamer.active()) {
-    ++m_streamGen; // invalidate in-flight builds
-    m_chunkStreamer.deactivate();
-    m_chunkCache.clear();
-    m_floraCache.clear();
-    m_floraShown.clear();
-    m_floraInflight.clear();
-    m_collisionPending = false;
-    if (m_streamTimer)
-      m_streamTimer->stop();
-    m_renderer->clearWorldChunks();
-    m_renderer->clearChunkFlora();
-    if (m_downRenderer) {
-      m_downRenderer->clearWorldChunks();
-      m_downRenderer->clearChunkFlora();
-    }
-  }
+  if (!endless && m_chunkStreamer.active())
+    releaseStreamedWorld();
 
   // Endless streaming biome: drive the chunk streamer instead of one mesh.
   if (endless) {
@@ -933,7 +974,10 @@ void SimulatorWidget::loadWorldMeshToRenderer() {
     // New generation: invalidate any in-flight builds from a prior config and
     // drop the mesh + flora caches.
     ++m_streamGen;
+    m_chunkQueue->reset(m_streamGen);
     m_chunkCache.clear();
+    m_chunkColliders.clear();
+    ++m_colliderRev;
     m_floraCache.clear();
     m_floraShown.clear();
     m_floraInflight.clear();
@@ -945,6 +989,9 @@ void SimulatorWidget::loadWorldMeshToRenderer() {
     sc.field = w.field; // user-tuned terrain shape + colour bands
     sc.field.seed = static_cast<uint32_t>(w.proceduralSeed);
     m_chunkStreamer.configure(sc);
+    m_renderer->setTerrainField(m_chunkStreamer.field()); // far-terrain ring
+    if (m_downRenderer)
+      m_downRenderer->setTerrainField(m_chunkStreamer.field());
     m_floraParams = w.flora; // user-tuned grass density / slope / height
     m_floraParams.seed = static_cast<uint32_t>(w.proceduralSeed);
     // The pads set up above sampled the PREVIOUS field (none on a fresh
@@ -965,6 +1012,7 @@ void SimulatorWidget::loadWorldMeshToRenderer() {
     gp.lacunarity = w.field.lacunarity;
     gp.gain = w.field.gain;
     gp.mountainMix = w.field.mountainMix;
+    gp.ridgeSoft = w.field.ridgeSoft;
     gp.grassMaxFrac = w.flora.grassMaxFrac;
     gp.slopeLo = w.flora.slopeLo;
     gp.slopeHi = w.flora.slopeHi;
@@ -973,6 +1021,8 @@ void SimulatorWidget::loadWorldMeshToRenderer() {
     gp.flowerFrac = w.flora.flowerFrac;
     gp.look = w.look; // live grass shading knobs
     gp.field = sc.field; // palette etc. for the ground-cover (grass) mask
+    // The mesh the blades sit on: the field with the slope cap on this lattice.
+    gp.meshStepM = sc.chunkM / float(std::max(1, sc.resolution));
     const float bpc = std::max(1.0f, w.flora.bladesPerCell);
     // Near-ring candidate spacing. GpuGrass adds a coarse FAR ring (4x cell) on
     // top for distance, so this only controls near density — push it small.
@@ -1082,15 +1132,26 @@ void SimulatorWidget::onStreamTick() {
   if (!m_chunkStreamer.active() || !m_renderer)
     return;
   QVector3D c = m_renderer->streamCenter();
+  // The renderer's centre is the pose it last DREW, which lags a busy GUI
+  // thread; the collision window must follow where the vehicle is now, or it
+  // stays behind and the vehicle falls out of it. (The free-fly camera has no
+  // physics body: its own position is the centre.)
+  if (m_sim && !m_renderer->freeFly())
+    c = dronePos();
   // The collision window leads the drone along its velocity (not when the
   // free-fly camera is the centre: that has no physics body).
-  QVector3D v = (m_sim && !m_renderer->freeFly()) ? m_lastDroneVel
-                                                  : QVector3D();
+  QVector3D v = (m_sim && !m_renderer->freeFly()) ? droneVel() : QVector3D();
   if (m_streamHint) { // a placement in flight: stream where the vehicle goes
-    const bool arrived = std::hypot(m_lastDronePos.x() - m_streamHint->x(),
-                                    m_lastDronePos.y() - m_streamHint->y()) <
-                         30.0;
-    if (arrived || !m_sim || m_streamHintAge.elapsed() > 15000) {
+    const QVector3D here = dronePos();
+    const bool arrived = std::hypot(here.x() - m_streamHint->x(),
+                                    here.y() - m_streamHint->y()) < 30.0;
+    // A deferred spawn reset keeps its hint until the reset is sent: the
+    // collision it waits for can take far longer than the 15 s cap on a slow
+    // machine, and without the hint the window falls back to where the vehicle
+    // still is.
+    const bool expired =
+        m_streamHintAge.elapsed() > 15000 && !m_spawnResetPending;
+    if (arrived || !m_sim || expired) {
       m_streamHint.reset();
     } else {
       c = QVector3D(static_cast<float>(m_streamHint->x()),
@@ -1108,6 +1169,8 @@ void SimulatorWidget::onStreamTick() {
       m_downRenderer->removeChunkFlora(key);
     }
     m_chunkCache.erase(key);
+    if (m_chunkColliders.erase(key))
+      ++m_colliderRev;
     m_floraCache.erase(key);
     m_floraShown.erase(key);
     m_floraInflight.erase(key);
@@ -1133,27 +1196,46 @@ void SimulatorWidget::onStreamTick() {
   const int res = m_chunkStreamer.config().resolution;
   const int collRes = m_chunkStreamer.config().collisionResolution;
   const int gen = m_streamGen;
-  for (const vsim::ChunkReq &req : p.toBuild) {
-    auto *watcher = new QFutureWatcher<BuiltChunk>(this);
-    connect(watcher, &QFutureWatcherBase::finished, this,
-            [this, watcher, req, gen]() {
-              if (gen == m_streamGen)
-                onChunkMeshed(req.key, watcher->result());
-              else
-                m_chunkStreamer.forget(
-                    req.key); // stale: config changed mid-build
-              watcher->deleteLater();
-            });
-    watcher->setFuture(QtConcurrent::run([field, req, chunkM, res, collRes]() {
-      BuiltChunk b;
-      b.mesh =
-          vsim::procgen::meshFieldChunk(*field, req.cx, req.cy, chunkM, res);
-      b.collMesh = collRes == res
-                       ? b.mesh // same tessellation: collide with what is drawn
-                       : vsim::procgen::meshFieldChunk(*field, req.cx, req.cy,
-                                                       chunkM, collRes);
-      return b;
-    }));
+  // Vegetation parameters for this world's palette, keeping clear of the pads
+  // and obstacles known now (later ones are removed in the renderer).
+  std::shared_ptr<const vsim::procgen::VegParams> vegParams;
+  if (m_renderer->vegetationEnabled()) {
+    auto vp = std::make_shared<vsim::procgen::VegParams>(
+        vsim::procgen::vegParamsForPalette(
+            m_chunkStreamer.config().field.palette));
+    vp->seed = m_chunkStreamer.config().field.seed ^ 0x5bd1e995u;
+    // Both views draw the same rocks, so both get the world's tint flag.
+    const bool rockTint = vp->species[vsim::procgen::kVegRock].rockTint;
+    for (vsim::SimRendererWidget *r : {m_renderer, m_downRenderer})
+      if (r)
+        r->setVegetationRockTint(rockTint);
+    vp->meshRes = m_chunkStreamer.config().resolution;
+    // Trees are always scattered; the renderer hides them while they are off
+    // (VegetationRenderer::setTreesEnabled), so the Trees checkbox can bring
+    // them back live without re-streaming the world.
+    vp->exclusions = vsim::vegExclusionsFor(
+        m_helipads, m_worldEditor->config().obstacles);
+    vegParams = std::move(vp);
+  }
+  // Hand the whole missing set to the work queue: workers pull the nearest
+  // chunk themselves (ChunkWorkQueue), so the pool stays fed while this thread
+  // is busy painting. What drifted out of range while queued is dropped.
+  {
+    auto ctx = std::make_shared<ChunkJobCtx>();
+    ctx->field = field;
+    ctx->chunkM = chunkM;
+    ctx->res = res;
+    ctx->collRes = collRes;
+    ctx->veg = vegParams;
+    ctx->gen = gen;
+    m_chunkSink->setCtx(std::move(ctx));
+    m_chunkQueue->setWindow(m_chunkStreamer.centreCx(),
+                            m_chunkStreamer.centreCy(),
+                            m_chunkStreamer.config().renderRadius + 1);
+    m_chunkQueue->push(p.toBuild, gen);
+    for (qint64 key : m_chunkQueue->takeDropped())
+      m_chunkStreamer.forget(key);
+    startChunkRunners();
   }
 
   tryBuildCollision(); // in case the neighbourhood is already cached
@@ -1162,7 +1244,104 @@ void SimulatorWidget::onStreamTick() {
   if (std::hypot(c.x() - m_lastHelipadCenter.x(),
                  c.y() - m_lastHelipadCenter.y()) > 35.0f) {
     m_lastHelipadCenter = c;
-    recomputeHelipads(c.x(), c.y());
+    refreshHelipadsAsync(c.x(), c.y());
+  }
+}
+
+namespace {
+// The chunk runners get their own pool. On the global pool a runner that puts
+// itself back after every chunk keeps ~6 chunk jobs queued ahead of everything
+// else, and the collision ship and the pad search waited behind them (the world
+// change took 2-3x longer on two starved cores). Here they only compete for the
+// CPU, which the OS shares.
+QThreadPool *chunkPool() {
+  static QThreadPool *pool = [] {
+    auto *p = new QThreadPool; // lives to process exit
+    p->setMaxThreadCount(std::max(1, QThread::idealThreadCount()));
+    return p;
+  }();
+  return pool;
+}
+
+// One pulling worker: mesh the nearest queued chunk, hand it to the GUI, then
+// start another runner if work remains (on chunkPool, see above).
+void chunkRunner(std::shared_ptr<vsim::ChunkWorkQueue> q,
+                 std::shared_ptr<ChunkSink> sink, int maxRunners) {
+  const auto ctx = sink->ctx();
+  vsim::ChunkReq r;
+  if (ctx && q->pop(ctx->gen, r)) {
+    ChunkSink::Done d;
+    d.gen = ctx->gen;
+    d.key = r.key;
+    BuiltChunk &b = d.built;
+    if (ctx->veg)
+      b.veg = vsim::procgen::scatterVegetation(*ctx->field, r.cx, r.cy,
+                                               ctx->chunkM, *ctx->veg);
+    b.mesh = vsim::procgen::meshFieldChunk(*ctx->field, r.cx, r.cy, ctx->chunkM,
+                                           ctx->res);
+    b.collMesh = ctx->collRes == ctx->res
+                     ? b.mesh // same tessellation: collide with what is drawn
+                     : vsim::procgen::meshFieldChunk(*ctx->field, r.cx, r.cy,
+                                                     ctx->chunkM, ctx->collRes);
+    sink->post(std::move(d));
+  }
+  q->releaseRunner();
+  if (q->pending() > 0 && q->acquireRunner(maxRunners))
+    chunkPool()->start(
+        [q, sink, maxRunners]() { chunkRunner(q, sink, maxRunners); });
+}
+} // namespace
+
+void SimulatorWidget::startChunkRunners() {
+  const int maxRunners = std::max(1, m_chunkStreamer.config().maxInFlight);
+  if (!m_chunkSink->ctx())
+    return;
+  while (m_chunkQueue->pending() >
+             static_cast<std::size_t>(m_chunkQueue->runners()) &&
+         m_chunkQueue->acquireRunner(maxRunners)) {
+    auto q = m_chunkQueue;
+    auto sink = m_chunkSink;
+    chunkPool()->start(
+        [q, sink, maxRunners]() { chunkRunner(q, sink, maxRunners); });
+  }
+}
+
+// Stop the streamer and drop everything it loaded: the renderers' chunks and
+// flora and the widget's caches. In-flight builds are invalidated by the new
+// generation. The widget itself stays usable.
+void SimulatorWidget::releaseStreamedWorld() {
+  ++m_streamGen; // invalidate in-flight builds
+  m_chunkQueue->reset(m_streamGen);
+  m_chunkStreamer.deactivate();
+  m_renderer->setTerrainField(nullptr);
+  if (m_downRenderer)
+    m_downRenderer->setTerrainField(nullptr);
+  m_chunkCache.clear();
+  m_chunkColliders.clear();
+  ++m_colliderRev;
+  m_floraCache.clear();
+  m_floraShown.clear();
+  m_floraInflight.clear();
+  m_collisionPending = false;
+  if (m_streamTimer)
+    m_streamTimer->stop();
+  m_renderer->clearWorldChunks();
+  m_renderer->clearChunkFlora();
+  if (m_downRenderer) {
+    m_downRenderer->clearWorldChunks();
+    m_downRenderer->clearChunkFlora();
+  }
+}
+
+void SimulatorWidget::drainChunkResults() {
+  for (ChunkSink::Done &d : m_chunkSink->take()) {
+    // A result of an older generation is dropped as it is. The streamer was
+    // reconfigured (or deactivated) when the generation changed, so it knows
+    // nothing of this build; forgetting the key here would erase the NEW
+    // generation's entry for the same chunk (worlds share the chunk grid) and
+    // have it planned and built a second time.
+    if (d.gen == m_streamGen)
+      onChunkMeshed(d.key, d.built);
   }
 }
 
@@ -1177,9 +1356,19 @@ void SimulatorWidget::onChunkMeshed(qint64 key, const BuiltChunk &built) {
   m_chunkCache[key] =
       std::make_shared<const vsim::procgen::ProcMesh>(built.collMesh);
   const vsim::ChunkMeshData d = vsim::toChunkMeshData(key, built.mesh);
-  m_renderer->setWorldChunk(d.key, d.positions, d.normals, d.colors);
+  m_renderer->setWorldChunk(d.key, d.positions, d.normals, d.colors, d.splitColors, d.edge, d.edgeColors);
   if (m_downRenderer)
-    m_downRenderer->setWorldChunk(d.key, d.positions, d.normals, d.colors);
+    m_downRenderer->setWorldChunk(d.key, d.positions, d.normals, d.colors, d.splitColors, d.edge, d.edgeColors);
+  if (m_renderer->vegetationEnabled()) {
+    const float cm = m_chunkStreamer.config().chunkM;
+    const float vx = (vsim::ChunkStreamer::cxOf(key) + 0.5f) * cm;
+    const float vy = (vsim::ChunkStreamer::cyOf(key) + 0.5f) * cm;
+    m_renderer->setChunkVegetation(key, built.veg, vx, vy, cm * 0.5f);
+    m_chunkColliders[key] = vsim::procgen::vegetationColliders(built.veg);
+    ++m_colliderRev;
+    if (m_downRenderer)
+      m_downRenderer->setChunkVegetation(key, built.veg, vx, vy, cm * 0.5f);
+  }
 
   tryBuildCollision();
 }
@@ -1295,8 +1484,11 @@ void SimulatorWidget::tryBuildCollision() {
   // centred on the view and refreshed lazily, so it can lag this window (or
   // miss its far corners) and a pad the engine lacks lets the vehicle sink
   // through the deck. The heavy concat + BVH build happen on the worker.
-  std::vector<QVector3D> extra;
-  appendHelipadCollision(extra, window);
+  // The pad search is far too slow for the GUI thread (a window holds dozens of
+  // candidates, each sampling the exact surface 17 times: 150-650 ms), so the
+  // worker makes the pad solids from a snapshot of the world.
+  const PadWorld padW = padWorld();
+  const auto onSearch = m_testOnPadSearch;
   // The local terrain just changed under the drone (spawn or a crossing); if
   // that left it buried it is re-dropped above the new surface -- but only once
   // this collision has actually reached the engine (async build), so the lift
@@ -1304,10 +1496,15 @@ void SimulatorWidget::tryBuildCollision() {
   // airborne or resting drone is untouched.
   WorldShipReq req;
   req.chunks = std::move(chunks);
-  req.extra = std::move(extra);
+  req.makeExtra = [padW, window, onSearch]() {
+    if (onSearch)
+      onSearch();
+    return padCollisionSoup(padW, window);
+  };
   req.doubleSided = m_worldEditor->config().worldMeshDoubleSided;
   req.lift = true;
   req.coverage = window;
+  req.recentre = true;
   enqueueShip(std::move(req));
 }
 
@@ -1330,21 +1527,91 @@ void SimulatorWidget::recomputeHelipads(float cx, float cy) {
     m_downRenderer->setHelipads(m_helipads);
 }
 
-std::vector<QVector3D> SimulatorWidget::helipadsAround(float cx, float cy,
-                                                       float range) const {
+void SimulatorWidget::refreshHelipadsAsync(float cx, float cy) {
+  if (!m_terrainHeightAt) { // no world: nothing to search, the sync path clears
+    recomputeHelipads(cx, cy);
+    return;
+  }
+  if (m_padWatcher) { // one at a time; the newest centre wins
+    m_padPending = QPointF(cx, cy);
+    return;
+  }
+  const PadWorld w = padWorld();
+  const auto onSearch = m_testOnPadSearch;
+  auto *watcher = new QFutureWatcher<std::vector<QVector3D>>(this);
+  m_padWatcher = watcher;
+  connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, w]() {
+    m_padWatcher = nullptr;
+    if (w.field == m_chunkStreamer.field()) { // else the world changed under it
+      m_helipads = watcher->result();
+      if (m_renderer)
+        m_renderer->setHelipads(m_helipads);
+      if (m_downRenderer)
+        m_downRenderer->setHelipads(m_helipads);
+    }
+    watcher->deleteLater();
+    if (m_padPending) {
+      const QPointF next = *m_padPending;
+      m_padPending.reset();
+      refreshHelipadsAsync(float(next.x()), float(next.y()));
+    }
+  });
+  watcher->setFuture(QtConcurrent::run([w, cx, cy, onSearch]() {
+    if (onSearch)
+      onSearch();
+    return padsOf(w, cx, cy, 260.0f);
+  }));
+}
+
+SimulatorWidget::PadWorld SimulatorWidget::padWorld() const {
+  PadWorld w;
+  w.field = m_chunkStreamer.field();
+  w.chunkM = m_chunkStreamer.config().chunkM;
+  w.collisionRes = m_chunkStreamer.config().collisionResolution;
+  return w;
+}
+
+std::vector<QVector3D> SimulatorWidget::padsOf(const PadWorld &w, float cx,
+                                               float cy, float range) {
   std::vector<QVector3D> pads;
-  if (!m_terrainHeightAt)
+  const auto f = w.field;
+  if (!f)
     return pads;
+  // The meshed (slope-capped) surface for heights, the raw field for slopes.
+  const vsim::procgen::HeightFn surface = [f, w](float n, float e) {
+    return vsim::procgen::surfaceHeight(*f, n, e, w.chunkM, w.collisionRes);
+  };
+  const vsim::procgen::HeightFn raw = [f](float n, float e) {
+    return f->height(n, e);
+  };
   vsim::procgen::HelipadParams hp;
   hp.radiusM = vsim::SimRendererWidget::kHelipadRadiusM;
-  for (const auto &p : vsim::procgen::helipadsAround(
-           m_terrainHeightAt, m_terrainRawHeightAt, cx, cy, range, hp))
+  // The footprint ring's samples come from one small window of the same
+  // surface, not one window each.
+  hp.footprintSurface = [f, w](float x, float y, float r) {
+    const auto win = std::make_shared<const vsim::procgen::SurfaceWindow>(
+        *f, x, y, r, w.chunkM, w.collisionRes);
+    return vsim::procgen::HeightFn(
+        [win](float a, float b) { return win->at(a, b); });
+  };
+  hp.blocked = [f](float x, float y, float r) {
+    return f->water().nearWater(f->heightSource(), x, y, r);
+  };
+  for (const auto &p : vsim::procgen::helipadsAround(surface, raw, cx, cy,
+                                                     range, hp))
     pads.emplace_back(p.x, p.y, p.z);
   return pads;
 }
 
-void SimulatorWidget::appendHelipadCollision(std::vector<QVector3D> &pos,
-                                             const QRectF &window) const {
+std::vector<QVector3D> SimulatorWidget::helipadsAround(float cx, float cy,
+                                                       float range) const {
+  if (!m_terrainHeightAt)
+    return {};
+  return padsOf(padWorld(), cx, cy, range);
+}
+
+std::vector<QVector3D>
+SimulatorWidget::padCollisionSoup(const PadWorld &w, const QRectF &window) {
   const float R = vsim::SimRendererWidget::kHelipadRadiusM;
   // Every pad of the window (pads are a pure function of the world, so the set
   // does not depend on where the view has been); a margin of R keeps a pad
@@ -1353,38 +1620,21 @@ void SimulatorWidget::appendHelipadCollision(std::vector<QVector3D> &pos,
   const float reach =
       float(std::hypot(window.width(), window.height()) * 0.5) + R;
   const std::vector<QVector3D> pads =
-      helipadsAround(float(mid.x()), float(mid.y()), reach);
-  const int N = 20; // collision tessellation (coarser than render is fine)
-  // Every triangle is emitted with BOTH windings so it collides regardless of
-  // the BVH's single/double-sided flag (the drone must rest on the deck top).
-  auto tri2 = [&](const QVector3D &a, const QVector3D &b, const QVector3D &c) {
-    pos.push_back(a);
-    pos.push_back(b);
-    pos.push_back(c);
-    pos.push_back(a);
-    pos.push_back(c);
-    pos.push_back(b);
-  };
-  const QRectF reachRect = window.adjusted(-R, -R, R, R);
-  for (const QVector3D &pad : pads) {
-    if (!reachRect.contains(pad.x(), pad.y()))
-      continue;
-    const float px = pad.x(), py = pad.y();
-    const float zDeck =
-        -pad.z() - vsim::SimRendererWidget::kHelipadDeckM; // top
-    const float zBase = -pad.z();                          // terrain
-    const QVector3D ctr(px, py, zDeck);
-    for (int j = 0; j < N; ++j) {
-      const double a0 = 2 * M_PI * j / N, a1 = 2 * M_PI * (j + 1) / N;
-      const QVector3D r0(px + R * std::cos(a0), py + R * std::sin(a0), zDeck);
-      const QVector3D r1(px + R * std::cos(a1), py + R * std::sin(a1), zDeck);
-      const QVector3D b0(px + R * std::cos(a0), py + R * std::sin(a0), zBase);
-      const QVector3D b1(px + R * std::cos(a1), py + R * std::sin(a1), zBase);
-      tri2(ctr, r0, r1); // deck cap (landing surface)
-      tri2(r0, b0, b1);  // side wall down to terrain
-      tri2(r0, b1, r1);
-    }
-  }
+      padsOf(w, float(mid.x()), float(mid.y()), reach);
+  std::vector<vsim::procgen::PgVec3> centres;
+  centres.reserve(pads.size());
+  for (const QVector3D &p : pads)
+    centres.push_back({p.x(), p.y(), p.z()});
+  const std::vector<vsim::procgen::PgVec3> soup =
+      vsim::procgen::helipadCollisionSoup(
+          centres, float(window.left()), float(window.top()),
+          float(window.right()), float(window.bottom()), R,
+          vsim::SimRendererWidget::kHelipadDeckM);
+  std::vector<QVector3D> out;
+  out.reserve(soup.size());
+  for (const auto &v : soup)
+    out.emplace_back(v.x, v.y, v.z);
+  return out;
 }
 
 float SimulatorWidget::landingSurfaceZ(float x, float y) const {
@@ -1476,10 +1726,19 @@ void SimulatorWidget::placeVehicleOnWorld() {
     // Running: what Reset does, held until the new collision is in the engine
     // (the same hold Start uses), so the body is never placed over ground the
     // engine does not have yet.
-    if (spawnResetWaitsForCollision())
+    if (spawnResetWaitsForCollision()) {
       m_spawnResetPending = true;
-    else
+      // The reset puts the vehicle on the home pad once the collision is in, so
+      // stream THERE meanwhile. Without the hint the window and the collision
+      // are built around where the vehicle still is (far off after a long
+      // flight), thrown away at the reset, and built again at the pad.
+      if (m_chunkStreamer.active() && m_terrainHeightAt) {
+        m_streamHint = QPointF(m_homePad.x(), m_homePad.y());
+        m_streamHintAge.start();
+      }
+    } else {
       sendSpawnReset();
+    }
     return;
   }
   // Stopped: nothing is simulated, so park the vehicle the 3D view draws (and
@@ -1511,8 +1770,9 @@ bool SimulatorWidget::spawnResetWaitsForCollision() const {
 void SimulatorWidget::liftDroneToSurface() {
   if (!m_sim || !m_terrainHeightAt)
     return;
-  const float x = m_lastDronePos.x();
-  const float y = m_lastDronePos.y();
+  const QVector3D here = dronePos();
+  const float x = here.x();
+  const float y = here.y();
   // Terrain is a single-valued height field, so the analytic height under the
   // drone is exactly where a ray cast straight down from far above would hit.
   const float h = m_terrainHeightAt(x, y); // surface elevation [m] above z=0
@@ -1524,10 +1784,9 @@ void SimulatorWidget::liftDroneToSurface() {
   // has sunk into the terrain. A drone resting on or flying above the surface is
   // left alone (no yanking a landed or airborne drone).
   const float buriedEps = 0.3f;
-  if (m_lastDronePos.z() <= surfaceZ + buriedEps) {
+  if (here.z() <= surfaceZ + buriedEps) {
     qInfo("lift skipped: drone z=%.2f is not below the surface z=%.2f",
-          static_cast<double>(m_lastDronePos.z()),
-          static_cast<double>(surfaceZ));
+          static_cast<double>(here.z()), static_cast<double>(surfaceZ));
     return;
   }
 
@@ -1535,7 +1794,7 @@ void SimulatorWidget::liftDroneToSurface() {
   // settles instead of spawning embedded in a slope (which wedges it tilted).
   const float dropClearance = 1.5f;
   qInfo("lift: re-dropping drone from z=%.2f to surface z=%.2f",
-        static_cast<double>(m_lastDronePos.z()), static_cast<double>(surfaceZ));
+        static_cast<double>(here.z()), static_cast<double>(surfaceZ));
   m_sim->sendResetPose(x, y, surfaceZ - dropClearance);
   appendLog("world",
             tr("re-dropped drone above terrain (surface %1 m)")
@@ -1565,7 +1824,18 @@ void SimulatorWidget::sendWorldMeshToSim(vsim::LoadedMesh m, bool liftAfter,
 void SimulatorWidget::enqueueShip(WorldShipReq req) {
   // A newer request supersedes everything older: bump the generation so a
   // running build aborts at its next checkpoint and its result is discarded.
-  m_shipGen->fetch_add(1);
+  // The exception is a recentre arriving while a recentre build that already
+  // covers the vehicle is running: on a slow machine (or a busy GUI thread)
+  // the window moves again before any build lands, so newest-wins starves
+  // them all and the vehicle sits over terrain the engine does not have. The
+  // running one finishes and lands; the newer one starts right after it.
+  // (cancelWorldShip still invalidates it, so a world change drops it.)
+  const bool finishRunning =
+      req.recentre && m_shipWatcher && m_shipRunningRecentre &&
+      m_shipRunningCover &&
+      m_shipRunningCover->contains(dronePos().x(), dronePos().y());
+  if (!finishRunning)
+    m_shipGen->fetch_add(1);
   if (m_shipWatcher) { // one worker at a time; the latest request waits its turn
     if (m_shipPending)
       req.lift = req.lift || m_shipPending->lift;
@@ -1585,6 +1855,7 @@ void SimulatorWidget::startShipJob(WorldShipReq req) {
   m_shipRunningTmp = tmp;
   m_shipRunningLift = req.lift;
   m_shipRunningCover = req.coverage;
+  m_shipRunningRecentre = req.recentre;
 
   auto *watcher = new QFutureWatcher<WorldShipResult>(this);
   m_shipWatcher = watcher;
@@ -1597,7 +1868,8 @@ void SimulatorWidget::startShipJob(WorldShipReq req) {
   // its own captured data, so it is safe even if the widget goes away first.
   watcher->setFuture(QtConcurrent::run(
       [genPtr, gen, tmp, mesh = req.mesh, chunks = std::move(req.chunks),
-        extra = std::move(req.extra), ds = req.doubleSided,
+        extra = std::move(req.extra), makeExtra = std::move(req.makeExtra),
+        ds = req.doubleSided,
         delayMs = m_testShipDelayMs]() {
         if (delayMs > 0)
           QThread::msleep(static_cast<unsigned long>(delayMs));
@@ -1607,6 +1879,12 @@ void SimulatorWidget::startShipJob(WorldShipReq req) {
           return r;
         QElapsedTimer t;
         t.start();
+        std::vector<QVector3D> made;
+        if (makeExtra) {
+          made = makeExtra();
+          if (stale())
+            return r;
+        }
         std::vector<float> verts;
         if (mesh) {
           verts.reserve(mesh->positions.size() * 3);
@@ -1616,7 +1894,7 @@ void SimulatorWidget::startShipJob(WorldShipReq req) {
             verts.push_back(p.z());
           }
         } else {
-          std::size_t n = extra.size();
+          std::size_t n = extra.size() + made.size();
           for (const auto &c : chunks)
             n += c->positions.size();
           verts.reserve(n * 3);
@@ -1627,11 +1905,13 @@ void SimulatorWidget::startShipJob(WorldShipReq req) {
               verts.push_back(p.z);
             }
         }
-        for (const QVector3D &p : extra) {
-          verts.push_back(p.x());
-          verts.push_back(p.y());
-          verts.push_back(p.z());
-        }
+        for (const std::vector<QVector3D> *soup :
+             std::array<const std::vector<QVector3D> *, 2>{&extra, &made})
+          for (const QVector3D &p : *soup) {
+            verts.push_back(p.x());
+            verts.push_back(p.y());
+            verts.push_back(p.z());
+          }
         const uint32_t nverts = static_cast<uint32_t>(verts.size() / 3);
         std::vector<uint8_t> blob =
             vsim::buildWorldBvh(verts.data(), nverts, ds, r.nodes);
@@ -1715,8 +1995,8 @@ void SimulatorWidget::onShipFinished(const WorldShipResult &r, int gen,
         m_spawnResetPending = false;
         sendSpawnReset();
       } else if (lift && (!m_shipRunningCover ||
-                   m_shipRunningCover->contains(m_lastDronePos.x(),
-                                                m_lastDronePos.y())))
+                   m_shipRunningCover->contains(dronePos().x(),
+                                                dronePos().y())))
         liftDroneToSurface();
       if (m_heldPose && collisionCovers(m_heldPose->x, m_heldPose->y))
         releaseHeldPose("collision shipped", false);
@@ -1739,6 +2019,96 @@ void SimulatorWidget::onShipFinished(const WorldShipResult &r, int gen,
     m_spawnResetPending = false;
     sendSpawnReset();
   }
+}
+
+void SimulatorWidget::applyTerrainQuality() {
+  QString q = QSettings().value(kTerrainQualityKey, QStringLiteral("auto"))
+                  .toString().toLower();
+  const QString env = qEnvironmentVariable("NAV_TERRAIN_QUALITY").toLower();
+  if (env == QLatin1String("low") || env == QLatin1String("high") ||
+      env == QLatin1String("auto"))
+    q = env;
+  for (vsim::SimRendererWidget *r : {m_renderer, m_downRenderer}) {
+    if (!r)
+      continue;
+    if (q == QLatin1String("low"))
+      r->setTerrainQuality(vsim::terrain::Quality::Low);
+    else if (q == QLatin1String("high"))
+      r->setTerrainQuality(vsim::terrain::Quality::High);
+    else
+      r->setTerrainQualityAuto();
+  }
+}
+
+void SimulatorWidget::applyWaterQuality() {
+  QString q = QSettings().value(kWaterQualityKey, QStringLiteral("auto"))
+                  .toString().toLower();
+  const QString env = qEnvironmentVariable("NAV_WATER_QUALITY").toLower();
+  if (env == QLatin1String("low") || env == QLatin1String("high") ||
+      env == QLatin1String("auto"))
+    q = env;
+  for (vsim::SimRendererWidget *r : {m_renderer, m_downRenderer}) {
+    if (!r)
+      continue;
+    if (q == QLatin1String("low"))
+      r->setWaterQuality(vsim::terrain::Quality::Low);
+    else if (q == QLatin1String("high"))
+      r->setWaterQuality(vsim::terrain::Quality::High);
+    else
+      r->setWaterQualityAuto();
+  }
+}
+
+void SimulatorWidget::applyVegetationTrees() {
+  const bool on = vsim::VegetationRenderer::treesEnabledByConfig();
+  for (vsim::SimRendererWidget *r : {m_renderer, m_downRenderer})
+    if (r)
+      r->setVegetationTreesEnabled(on);
+  updateTreeColliders(false); // off sends the clear, on rebuilds the window
+}
+
+void SimulatorWidget::updateTreeColliders(bool force) {
+  if (!m_sim || !m_renderer)
+    return;
+  using namespace vsim::procgen;
+  // Trunks collide only while they are drawn: the Trees switch and the
+  // vegetation switch (without it no chunk has instances).
+  const bool trees =
+      m_renderer->vegetationTreesEnabled() && m_renderer->vegetationEnabled();
+  ColliderBuildKey now;
+  now.valid = true;
+  now.trees = trees;
+  now.rocks = false;
+  const auto &sc = m_chunkStreamer.config();
+  now.seed = quint32(sc.field.seed);
+  now.palette = quint32(sc.field.palette);
+  now.streamGen = quint32(m_streamGen);
+  now.rev = m_colliderRev;
+  // With Trees off nothing depends on where the drone is: no resend on a move.
+  now.x = trees ? m_lastDronePos.x() : 0.0f;
+  now.y = trees ? m_lastDronePos.y() : 0.0f;
+  if (!force && !colliderWindowNeedsRebuild(m_colliderBuilt, now))
+    return;
+  ColliderWindow w;
+  if (trees) {
+    std::vector<VegCollider> all;
+    for (const auto &kv : m_chunkColliders)
+      all.insert(all.end(), kv.second.begin(), kv.second.end());
+    ColliderOptions o;
+    o.trees = true;
+    const float speed = std::hypot(m_lastDroneVel.x(), m_lastDroneVel.y());
+    w = treeColliderWindow(all, PgVec3{m_lastDronePos.x(), m_lastDronePos.y(), m_lastDronePos.z()},
+                           speed, o);
+  }
+  m_sim->sendTreeColliders(w);
+  m_colliderBuilt = now;
+}
+
+void SimulatorWidget::applySurveyGrid() {
+  const bool on = vsim::SimRendererWidget::surveyGridByConfig();
+  for (vsim::SimRendererWidget *r : {m_renderer, m_downRenderer})
+    if (r)
+      r->setSurveyGrid(on);
 }
 
 void SimulatorWidget::pushRatesToSim() {
@@ -1868,9 +2238,13 @@ void SimulatorWidget::pushRcMapping(int func) {
     return;
   const int axis = m_rcAxisCombo[func]->currentData().toInt();
   const bool inv = m_rcInvert[func]->isChecked();
+  const bool half = func == RcBridge::Throttle && m_rcThrottleHalf &&
+                    m_rcThrottleHalf->isChecked();
   if (m_rc)
-    m_rc->setMapping(func, axis, inv);
+    m_rc->setMapping(func, axis, inv, half);
   QSettings s;
+  if (func == RcBridge::Throttle)
+    s.setValue(kRcThrottleHalfKey, half);
   s.setValue(QString(kRcMapAxisKey) + QString::number(func), axis);
   s.setValue(QString(kRcMapInvKey) + QString::number(func), inv);
 }
@@ -1922,6 +2296,8 @@ void SimulatorWidget::applyRcSource() {
       m_rcAxisCombo[f]->setEnabled(!uart);
     if (m_rcInvert[f])
       m_rcInvert[f]->setEnabled(!uart);
+    if (f == RcBridge::Throttle && m_rcThrottleHalf)
+      m_rcThrottleHalf->setEnabled(!uart);
   }
 
   // Push to the bridge (no-op until it exists; the ctor calls this again).
@@ -2106,7 +2482,8 @@ void SimulatorWidget::startInAppSim() {
                     .arg(Units::toAngle(yaw), 6, 'f', dec)
                     .arg(Units::altSuffix(), Units::angleSuffix()));
             updateHud(snap);
-            m_propAudio.setMotors(snap.motor_omega);
+            if (m_sim) // a pose queued before Stop must not restart the props
+              m_propAudio.setMotors(snap.motor_omega);
           });
   connect(m_sim, &vsim::SimWorker::logLine, this,
           [this](const QString &s) { appendLog("vsim", s); });
@@ -2130,7 +2507,10 @@ void SimulatorWidget::startInAppSim() {
     m_sim->sendGeometry(cfg); // in-process physics motor layout
     m_sim->sendWorld(m_worldEditor->config());
     m_sim->sendObstacles(m_worldEditor->config().obstacles);
+    updateTreeColliders(true); // trunks of the loaded chunks, or a clear
     m_sim->sendWind(m_worldEditor->windConfig()); // restore wind across restart
+    m_sim->sendBaroErr(m_worldEditor->baroConfig()); // and the barometer error
+    m_sim->sendGps(m_worldEditor->gpsConfig());      // and the GPS receiver
     pushNoise();  // apply the configured sensor models (σ / enable)
     pushFaults(); // re-assert any latched faults across the restart
     loadWorldMeshToRenderer(); // re-loads + ships the collision BVH now m_sim exists
@@ -2222,7 +2602,8 @@ void SimulatorWidget::attachExternalSim() {
                       .arg(Units::toAngle(yaw), 6, 'f', dec)
                       .arg(Units::altSuffix(), Units::angleSuffix()));
             updateHud(snap);
-            m_propAudio.setMotors(snap.motor_omega);
+            if (m_sim) // a pose queued before Stop must not restart the props
+              m_propAudio.setMotors(snap.motor_omega);
           });
   connect(m_sim, &vsim::SimWorker::logLine, this,
           [this](const QString &s) { appendLog("attach", s); });
@@ -2281,7 +2662,7 @@ void SimulatorWidget::stopInAppSim() {
   m_retrier.cancelAll(); // nothing left to ACK
   if (m_retryTimer)
     m_retryTimer->stop();
-  m_propAudio.setMotors({0.0f, 0.0f, 0.0f, 0.0f}); // silence once stopped
+  m_propAudio.silence(); // ramp down and release the stream once stopped
   m_simStartBtn->setEnabled(!startBlocked());
   if (m_simAttachBtn)
     m_simAttachBtn->setEnabled(true);
@@ -2573,6 +2954,7 @@ void SimulatorWidget::persistWorld(const vsim::WorldConfig &w) {
     s.setValue("ry", o.rotate.y());
     s.setValue("rz", o.rotate.z());
     s.setValue("rest", o.restitution);
+    s.setValue("style", o.style);
   }
   s.endArray();
   s.endGroup();
@@ -2620,6 +3002,7 @@ vsim::WorldConfig SimulatorWidget::restoreWorld() {
     o.rotate = QVector3D(s.value("rx").toFloat(), s.value("ry").toFloat(),
                          s.value("rz").toFloat());
     o.restitution = s.value("rest", 0.3).toFloat();
+    o.style = s.value("style", 0).toInt(); // absent in older settings
     w.obstacles.push_back(o);
   }
   s.endArray();
@@ -2671,6 +3054,70 @@ vsim::WindConfig SimulatorWidget::restoreWind() {
   w.enabled = s.value("windEnabled", w.enabled).toBool();
   s.endGroup();
   return w;
+}
+
+void SimulatorWidget::persistBaro(const vsim::BaroErrConfig &b) {
+  QSettings s;
+  s.beginGroup(kWorldGroup);
+  s.setValue("baroNoisePa", b.noisePa);
+  s.setValue("baroWalk", b.walkPaPerSqrtS);
+  s.setValue("baroLagMs", b.lagMs);
+  s.setValue("baroRateHz", b.rateHz);
+  s.endGroup();
+}
+
+vsim::BaroErrConfig SimulatorWidget::restoreBaro() {
+  vsim::BaroErrConfig b; // all zero (off) if nothing saved
+  QSettings s;
+  s.beginGroup(kWorldGroup);
+  b.noisePa = s.value("baroNoisePa", b.noisePa).toFloat();
+  b.walkPaPerSqrtS = s.value("baroWalk", b.walkPaPerSqrtS).toFloat();
+  b.lagMs = s.value("baroLagMs", b.lagMs).toFloat();
+  b.rateHz = s.value("baroRateHz", b.rateHz).toFloat();
+  s.endGroup();
+  // A stored value outside the engine's limits (an edited settings file) would
+  // be refused at send time; start from "off" instead of showing it as set.
+  vsim_ctl_baro_err_t probe{};
+  if (!vsim::SimWorker::baroErrBody(b, probe))
+    return vsim::BaroErrConfig{};
+  return b;
+}
+
+void SimulatorWidget::persistGps(const vsim::GpsConfig &g) {
+  QSettings s;
+  s.beginGroup(kWorldGroup);
+  s.setValue("gpsEnabled", g.enabled);
+  s.setValue("gpsRateHz", g.rateHz);
+  s.setValue("gpsPosNoiseM", g.posNoiseM);
+  s.setValue("gpsVelNoiseMps", g.velNoiseMps);
+  s.setValue("gpsLagMs", g.lagMs);
+  s.setValue("gpsSats", g.sats);
+  s.endGroup();
+}
+
+vsim::GpsConfig SimulatorWidget::restoreGps() {
+  // A fresh sim models a GPS receiver (RTL and the map need one); the checkbox
+  // switches it off to test the no-GPS paths, and a world that saved a setting
+  // keeps it.
+  vsim::GpsConfig fresh;
+  fresh.enabled = true;
+  vsim::GpsConfig g = fresh;
+  QSettings s;
+  s.beginGroup(kWorldGroup);
+  g.enabled = s.value("gpsEnabled", g.enabled).toBool();
+  g.rateHz = s.value("gpsRateHz", g.rateHz).toFloat();
+  g.posNoiseM = s.value("gpsPosNoiseM", g.posNoiseM).toFloat();
+  g.velNoiseMps = s.value("gpsVelNoiseMps", g.velNoiseMps).toFloat();
+  g.lagMs = s.value("gpsLagMs", g.lagMs).toFloat();
+  g.sats = s.value("gpsSats", g.sats).toInt();
+  s.endGroup();
+  // A stored value outside the engine's limits (an edited settings file) would
+  // be refused at send time; start from the fresh default instead of showing
+  // it as set.
+  vsim_ctl_gps_t probe{};
+  if (!vsim::SimWorker::gpsBody(g, probe))
+    return fresh;
+  return g;
 }
 
 // Worker/firmware thread: append the just-written UART2 bytes to the coalescing

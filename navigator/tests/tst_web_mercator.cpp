@@ -1,0 +1,157 @@
+/*
+ * Copyright (C) 2026 NAVRobotec Pvt Ltd
+ * Author: Ragnar Vallhala
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+// Web Mercator maths behind the map panel: known tile positions, round trips,
+// wrapping and the scale at latitude.
+
+#include "MapLayers.h"
+#include "WebMercator.h"
+
+#include <QtTest>
+
+#include <cmath>
+
+class TstWebMercator : public QObject {
+  Q_OBJECT
+private slots:
+  void originIsTheWorldCentre() {
+    const auto w = webmerc::lonLatToWorld(0.0, 0.0, 3);
+    QCOMPARE(w.x, webmerc::worldSize(3) / 2);
+    QVERIFY(std::abs(w.y - webmerc::worldSize(3) / 2) < 1e-6);
+  }
+
+  void knownTileAtZoomTen() {
+    // Greenwich Observatory is in tile 511/340 at zoom 10.
+    const auto w = webmerc::lonLatToWorld(-0.0015, 51.4779, 10);
+    QCOMPARE(int(std::floor(w.x / webmerc::kTileSize)), 511);
+    QCOMPARE(int(std::floor(w.y / webmerc::kTileSize)), 340);
+  }
+
+  void roundTripKeepsThePosition_data() {
+    QTest::addColumn<double>("lon");
+    QTest::addColumn<double>("lat");
+    QTest::addColumn<int>("zoom");
+    QTest::newRow("jammu") << 74.857 << 32.7266 << 16;
+    QTest::newRow("south") << -70.5 << -54.8 << 12;
+    QTest::newRow("near-date-line") << 179.9 << 10.0 << 8;
+    QTest::newRow("zoom-1") << 12.0 << 45.0 << 1;
+  }
+  void roundTripKeepsThePosition() {
+    QFETCH(double, lon);
+    QFETCH(double, lat);
+    QFETCH(int, zoom);
+    const auto w = webmerc::lonLatToWorld(lon, lat, zoom);
+    const auto b = webmerc::worldToLonLat(w.x, w.y, zoom);
+    QVERIFY(std::abs(b.lonDeg - lon) < 1e-7);
+    QVERIFY(std::abs(b.latDeg - lat) < 1e-7);
+  }
+
+  void latitudeIsClampedToTheProjection() {
+    const auto n = webmerc::lonLatToWorld(0.0, 89.9, 4);
+    const auto s = webmerc::lonLatToWorld(0.0, -89.9, 4);
+    QVERIFY(n.y >= 0.0 && n.y < 1e-3);
+    QVERIFY(std::abs(s.y - webmerc::worldSize(4)) < 1e-3);
+  }
+
+  void longitudeWraps() {
+    QVERIFY(std::abs(webmerc::wrapLon(190.0) - (-170.0)) < 1e-9);
+    QVERIFY(std::abs(webmerc::wrapLon(-190.0) - 170.0) < 1e-9);
+    QCOMPARE(webmerc::wrapLon(180.0), -180.0);
+    // A world x past the east edge reads back as the same place, wrapped.
+    const double size = webmerc::worldSize(5);
+    const auto a = webmerc::worldToLonLat(10.0, 100.0, 5);
+    const auto b = webmerc::worldToLonLat(10.0 + size, 100.0, 5);
+    QVERIFY(std::abs(a.lonDeg - b.lonDeg) < 1e-9);
+  }
+
+  void tileIndicesWrapEastWestButNotNorthSouth() {
+    QCOMPARE(webmerc::wrapTileX(-1, 3), 7);
+    QCOMPARE(webmerc::wrapTileX(8, 3), 0);
+    QCOMPARE(webmerc::wrapTileX(3, 3), 3);
+    QVERIFY(webmerc::tileYValid(0, 3));
+    QVERIFY(webmerc::tileYValid(7, 3));
+    QVERIFY(!webmerc::tileYValid(-1, 3));
+    QVERIFY(!webmerc::tileYValid(8, 3));
+  }
+
+  void scaleShrinksWithLatitudeAndHalvesPerZoom() {
+    const double eq = webmerc::metersPerPixel(0.0, 10);
+    QVERIFY(std::abs(eq - 152.874) <
+            0.01); // the standard zoom-10 equator scale
+    QVERIFY(std::abs(webmerc::metersPerPixel(0.0, 11) - eq / 2) < 1e-9);
+    QVERIFY(std::abs(webmerc::metersPerPixel(60.0, 10) - eq / 2) < 0.01);
+  }
+
+  void offsetMetersIsTrueEastAndNorth() {
+    const auto d = webmerc::offsetMeters(0.0, 0.0, 0.001, 0.001);
+    QVERIFY(std::abs(d.x - 111.32) < 0.01);
+    QVERIFY(std::abs(d.y - 111.32) < 0.01);
+    const auto h = webmerc::offsetMeters(60.0, 10.0, 60.0, 10.001);
+    QVERIFY(std::abs(h.x - 55.66) < 0.01); // east shrinks by cos(60 deg)
+    QVERIFY(std::abs(h.y) < 1e-9);
+  }
+
+  // ---- map layers -----------------------------------------------------------
+  void baseLayersAreCompleteAndValid() {
+    const auto &b = maplayers::baseLayers();
+    QCOMPARE(int(b.size()), 3);
+    QCOMPARE(QString(b[0].id), QString("street"));
+    QCOMPARE(QString(b[1].id), QString("terrain"));
+    QCOMPARE(QString(b[2].id), QString("satellite"));
+    for (const auto &l : b) {
+      QVERIFY2(maplayers::templateValid(l.url), l.id);
+      QVERIFY2(QString(l.url).startsWith("https://"), l.id); // never plain http
+      QVERIFY2(QString(l.attribution).size() > 10, l.id);    // always credited
+      QVERIFY2(l.maxZoom >= 15 && l.maxZoom <= webmerc::kMaxZoom, l.id);
+    }
+  }
+
+  void unknownLayerIdFallsBackToStreet() {
+    QCOMPARE(maplayers::baseIndexOf("satellite"), 2);
+    QCOMPARE(maplayers::baseIndexOf("terrain"), 1);
+    QCOMPARE(maplayers::baseIndexOf("nonsense"), 0);
+    QCOMPARE(maplayers::baseIndexOf(""), 0);
+  }
+
+  void templateNeedsHttpAndAllThreePlaceholders() {
+    QVERIFY(maplayers::templateValid("https://t.example/{z}/{x}/{y}.png"));
+    QVERIFY(maplayers::templateValid("http://t.example/?x={x}&y={y}&z={z}"));
+    QVERIFY(!maplayers::templateValid("ftp://t.example/{z}/{x}/{y}.png"));
+    QVERIFY(!maplayers::templateValid("file:///etc/{z}/{x}/{y}"));
+    QVERIFY(!maplayers::templateValid("https://t.example/{z}/{x}.png"));
+    QVERIFY(!maplayers::templateValid("t.example/{z}/{x}/{y}.png"));
+    QVERIFY(!maplayers::templateValid(""));
+  }
+
+  void expandPutsEveryPlaceholderInWhateverOrder() {
+    QCOMPARE(QString::fromStdString(maplayers::expand(
+                 "https://t.example/{z}/{x}/{y}.png", 12, 2345, 1678)),
+             QString("https://t.example/12/2345/1678.png"));
+    // Esri orders them z/y/x.
+    QCOMPARE(QString::fromStdString(
+                 maplayers::expand(maplayers::baseLayers()[2].url, 5, 7, 9)),
+             QString("https://server.arcgisonline.com/ArcGIS/rest/services/"
+                     "World_Imagery/MapServer/tile/5/9/7"));
+    // A key carrying braces-free text is untouched; a repeated placeholder is
+    // replaced everywhere.
+    QCOMPARE(QString::fromStdString(maplayers::expand(
+                 "https://t/{z}/{x}/{y}?k=abc&z={z}", 3, 1, 2)),
+             QString("https://t/3/1/2?k=abc&z=3"));
+  }
+};
+
+QTEST_APPLESS_MAIN(TstWebMercator)
+#include "tst_web_mercator.moc"

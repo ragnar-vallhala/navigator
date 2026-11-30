@@ -129,7 +129,7 @@ struct WorldConfig {
   float gravity = 9.81f;       // m/s^2
   float ground_z = 0.0f;       // NED z of ground [m]
   float restitution = 0.0f;    // bounce factor [0,1]
-  float linear_drag = 0.10f;   // N per (m/s)
+  float linear_drag = 0.01f;   // N per (m/s); body drag is SET_ATMOS (Aero.h)
   float angular_drag = 0.005f; // N*m per (rad/s)
   // Ground-contact righting: how hard/fast a tipped airframe topples to level.
   float ground_right_gain = 40.0f; // rad/s² per sin(tilt)
@@ -169,6 +169,45 @@ struct WindConfig {
   float turbSigma = 0.0f;    // turbulence RMS [m/s]
   float turbTau = 1.0f;      // correlation time [s]
   bool enabled = false;
+};
+
+// What a barometer does to the true pressure (VSIM_CTL_SET_BARO_ERR). All zero
+// is off: the reading is the exact pressure. About 12 Pa is one metre of height
+// near sea level.
+struct BaroErrConfig {
+  float noisePa = 0.0f;         // white noise per reading, 1 sigma [Pa], 0..500
+  float walkPaPerSqrtS = 0.0f;  // random-walk offset [Pa/sqrt(s)], 0..50
+  float lagMs = 0.0f;           // first-order response time constant, 0..2000
+  float rateHz = 0.0f;          // output rate; 0 = every physics step, else 1..1000
+};
+
+// A modelled GNSS receiver (VSIM_CTL_SET_GPS). Off is the default: no receiver,
+// no fix. Enabled, the engine makes a fix rateHz times a second from the true
+// position and velocity, `lagMs` old, with white noise per axis. Rate and lag
+// are what an RTL or failsafe test needs to vary, so both are exposed.
+struct GpsConfig {
+  bool enabled = false;
+  float rateHz = 10.0f;      // fixes per second, 1..50
+  float posNoiseM = 0.0f;    // position noise per axis, 1 sigma [m], 0..50
+  float velNoiseMps = 0.0f;  // velocity noise per axis, 1 sigma [m/s], 0..5
+  float lagMs = 0.0f;        // age of the reported data [ms], 0..1000
+  int sats = 12;             // satellites reported, 4..32
+};
+
+// A fault in the modelled receiver (VSIM_CTL_SET_GPS_GLITCH). It acts only
+// while the receiver is enabled, and sending a new GpsConfig clears it.
+enum class GpsGlitchMode : int {
+  None = 0,     // clears any glitch
+  Offset = 1,   // the reported position jumps by the NED offset and stays
+  Dropout = 2,  // loss of fix: no new reports, fix type 0, no satellites
+  Freeze = 3,   // reports keep coming but repeat the last good position
+};
+struct GpsGlitchConfig {
+  GpsGlitchMode mode = GpsGlitchMode::None;
+  float offsetN = 0.0f;   // Offset mode: metres north
+  float offsetE = 0.0f;   // east
+  float offsetD = 0.0f;   // down; each axis is limited to 100000 m
+  float durationS = 0.0f; // 0..3600 sim seconds; 0 holds until cleared or reset
 };
 
 } // namespace vsim

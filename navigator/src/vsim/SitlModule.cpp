@@ -17,6 +17,7 @@
 #include "SitlModule.h"
 
 #include <QCoreApplication>
+#include <atomic>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -167,12 +168,33 @@ SitlModule::SitlModule() {
 bool SitlModule::send(const QByteArray &frame) const {
   if (!api_ || frame.isEmpty())
     return false;
-  api_->uart2_rx(reinterpret_cast<const uint8_t *>(frame.constData()),
-                 static_cast<size_t>(frame.size()));
+  // The bytes are copied: the action may run later, on the engine thread.
+  const auto *api = api_;
+  const QByteArray copy = frame;
+  router_.run([api, copy] {
+    api->uart2_rx(reinterpret_cast<const uint8_t *>(copy.constData()),
+                  static_cast<size_t>(copy.size()));
+  });
   return true;
+}
+
+namespace {
+std::atomic<SitlModule *> g_loaded{nullptr}; // set once an instance exists
 }
 
 SitlModule &SitlModule::instance() {
   static SitlModule inst;
+  g_loaded.store(&inst, std::memory_order_release);
   return inst;
+}
+
+void SitlModule::shutdownIfLoaded() {
+  SitlModule *m = g_loaded.load(std::memory_order_acquire);
+  if (!m || !m->api_ || m->stopped_)
+    return;
+#if VAYU_SITL_ABI_VERSION >= 6
+  m->stopped_ = true;
+  if (m->api_->stop_and_join)
+    m->api_->stop_and_join();
+#endif
 }
