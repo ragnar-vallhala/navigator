@@ -85,6 +85,7 @@ void HttpRangeReader::markChanged() {
 }
 
 void HttpRangeReader::reset() {
+  ++m_gen; // what was asked before this is of the old archive: not used
   m_changed = false;
   m_archiveEtag.clear();
   m_haveHead = false;
@@ -115,11 +116,16 @@ void HttpRangeReader::fetch(quint64 offset, quint64 length, bool head,
   }
   // The cache answers from its own thread; `this` as the context drops the
   // answer if the reader is gone by then.
-  m_cache->get(this, key, QDateTime::currentMSecsSinceEpoch(),
-               [this, key, offset, length, head, done = std::move(done)](
-                   std::optional<TileCache::Entry> hit) mutable {
-                 afterCache(key, offset, length, head, hit, std::move(done));
-               });
+  m_cache->get(
+      this, key, QDateTime::currentMSecsSinceEpoch(),
+      [this, gen = m_gen, key, offset, length, head,
+       done = std::move(done)](std::optional<TileCache::Entry> hit) mutable {
+        if (gen != m_gen) { // reset() since: this is of the old archive
+          done(failResult(tr("the map archive was reopened")));
+          return;
+        }
+        afterCache(key, offset, length, head, hit, std::move(done));
+      });
 }
 
 void HttpRangeReader::afterCache(const QString &key, quint64 offset,
@@ -180,6 +186,7 @@ void HttpRangeReader::network(const QString &key, quint64 offset,
   req.setTransferTimeout(kTimeoutMs);
   QNetworkReply *rep = m_nam->get(req);
   const QPointer<HttpRangeReader> self(this);
+  const quint64 gen = m_gen;
 
   // A server that ignores Range sends 200 and the whole file: stop at once.
   QObject::connect(rep, &QNetworkReply::metaDataChanged, rep, [rep] {
@@ -198,6 +205,10 @@ void HttpRangeReader::network(const QString &key, quint64 offset,
     rep->deleteLater();
     if (!self)
       return;
+    if (gen != self->m_gen) { // reset() since: an answer about the old archive
+      done(failResult(tr("the map archive was reopened")));
+      return;
+    }
     const int st =
         rep->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QByteArray newEtag = rep->rawHeader("ETag");

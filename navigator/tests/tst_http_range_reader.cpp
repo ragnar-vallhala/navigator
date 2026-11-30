@@ -398,6 +398,44 @@ private slots:
     QVERIFY(!g.r.ok);
   }
 
+  void aResetWhileTheCacheIsBeingReadDropsThatAnswer() {
+    Server srv;
+    srv.body = pattern(5000);
+    srv.cacheControl =
+        "max-age=3600"; // fresh in the cache after the first read
+    QTemporaryDir t;
+    AsyncTileCache cache(t.path(), 1 << 20);
+    QNetworkAccessManager nam;
+    HttpRangeReader rd(&nam, &cache, srv.url(), "test");
+    Got h, g0;
+    rd.readHead(into(h));
+    QTRY_VERIFY(h.done);
+    rd.read(100, 20, into(g0));
+    QTRY_VERIFY(g0.done);
+    // Asked again (a fresh cache hit, answered later) and reset in between:
+    // the hit is of the archive before the reset and must not be served.
+    Got g;
+    rd.read(100, 20, into(g));
+    rd.reset();
+    QTRY_VERIFY(g.done);
+    QVERIFY(!g.r.ok);
+    // The same for a request that goes to the network.
+    Got n;
+    rd.read(900, 20, into(n));
+    rd.reset();
+    QTRY_VERIFY(n.done);
+    QVERIFY(!n.r.ok);
+    // After the reset the reader works again from the server's head.
+    Got h2, g2;
+    rd.readHead(into(h2));
+    QTRY_VERIFY(h2.done);
+    QVERIFY(h2.r.ok);
+    rd.read(100, 20, into(g2));
+    QTRY_VERIFY(g2.done);
+    QVERIFY(g2.r.ok);
+    QCOMPARE(g2.r.data, srv.body.mid(100, 20));
+  }
+
   void aStaleCopyServesWhenTheServerIsGone() {
     QTemporaryDir t;
     AsyncTileCache cache(t.path(), 1 << 20);

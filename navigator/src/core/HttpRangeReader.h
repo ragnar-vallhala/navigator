@@ -76,5 +76,6 @@ private:
   QByteArray m_archiveEtag;  // of the head; empty until known (or none sent)
   qint64 m_headStoredMs = 0; // when the head in use was stored
   bool m_haveHead = false;   // the head has been read; ETag checks apply
+  quint64 m_gen = 0;         // bumped by reset(): older answers are not used
   bool m_changed = false;
 };
