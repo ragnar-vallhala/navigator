@@ -126,6 +126,27 @@ private slots:
     }
   }
 
+  void aCreditLinkIsHttpsAndTheOsmLayersLinkToTheCopyrightPage() {
+    for (const auto &l : maplayers::baseLayers()) {
+      const QString u = QString(l.attributionUrl);
+      QVERIFY2(u.isEmpty() || u.startsWith("https://"), l.id); // never http
+    }
+    // OpenStreetMap asks for the credit to link to its copyright page.
+    const auto &b = maplayers::baseLayers();
+    QCOMPARE(QString(b[0].attributionUrl),
+             QString("https://www.openstreetmap.org/copyright"));
+    QCOMPARE(QString(b[3].attributionUrl), QString(b[0].attributionUrl));
+  }
+
+  void theMapMayBeZoomedAFewLevelsPastTheDeepestTiles() {
+    QCOMPARE(maplayers::kOverZoom, 3);
+    // Every layer's scaled-up zoom is still one the map maths handles.
+    for (const auto &l : maplayers::baseLayers())
+      QVERIFY2(std::min(l.maxZoom, webmerc::kMaxZoom) + maplayers::kOverZoom <
+                   30,
+               l.id);
+  }
+
   void unknownLayerIdFallsBackToStreet() {
     QCOMPARE(maplayers::baseIndexOf("street-india"), 3);
     QCOMPARE(maplayers::baseIndexOf("satellite"), 2);

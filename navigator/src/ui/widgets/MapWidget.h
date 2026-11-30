@@ -35,8 +35,10 @@
 #include <QList>
 #include <QPixmap>
 #include <QPointF>
+#include <QRect>
 #include <QSet>
 #include <QString>
+#include <QUrl>
 #include <QVector>
 #include <QWidget>
 #include <memory>
@@ -112,6 +114,9 @@ private:
   void drawTiles(QPainter &p);
   void drawTrackAndMarkers(QPainter &p);
   void drawOverlay(QPainter &p);
+  // The deepest zoom the layer has tiles for (the map goes kOverZoom past it).
+  int tileMaxZoom() const;
+  QUrl creditUrl() const; // the https link of the credit, or an invalid url
   void request(int layer, int z, int x, int y);
   void pump();
   void onReply(QNetworkReply *r);
@@ -142,6 +147,8 @@ private:
   bool m_online = true;
   int m_base = 0; // index into maplayers::baseLayers()
   bool m_dragging = false;
+  QRect m_creditRect;           // where the credit was drawn last; empty = none
+  bool m_creditPressed = false; // a press that began on a linked credit
   QPointF m_dragLast;
 
   bool m_haveVehicle = false;
