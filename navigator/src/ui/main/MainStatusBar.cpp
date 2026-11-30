@@ -25,6 +25,11 @@ MainStatusBar::MainStatusBar(QWidget *parent) : QStatusBar(parent) {
   m_connStatus->setStyleSheet(
       QString("color: %1; font-weight: bold;").arg(Theme::hex(Theme::kDanger)));
 
+  m_checksStatus = new QLabel(this);
+  m_checksStatus->setStyleSheet(
+      QString("color: %1; font-weight: bold;").arg(Theme::hex(Theme::kWarn)));
+  m_checksStatus->setVisible(false);
+
   m_syncStatus = new QLabel("  Diff: ---  ", this);
   m_syncStatus->setStyleSheet(QString("color: %1; font-family: Monospace;")
                                   .arg(Theme::hex(Theme::kTextMuted)));
@@ -42,6 +47,7 @@ MainStatusBar::MainStatusBar(QWidget *parent) : QStatusBar(parent) {
   // Mockup parity: segments are left-aligned; a build/protocol/nav hint sits
   // on the far right. addWidget() docks left, addPermanentWidget() docks right.
   addWidget(m_connStatus);
+  addWidget(m_checksStatus);
   addWidget(m_syncStatus);
   addWidget(m_pktStatus);
   addWidget(m_rateStatus);
@@ -67,6 +73,12 @@ void MainStatusBar::setConnectionStatus(bool connected,
     m_connStatus->setStyleSheet(QString("color: %1; font-weight: bold;")
                                     .arg(Theme::hex(Theme::kDanger)));
   }
+}
+
+void MainStatusBar::setChecksLine(const QString &text) {
+  m_checksStatus->setText(text.isEmpty() ? QString()
+                                         : QString("  ⚠ %1  ").arg(text));
+  m_checksStatus->setVisible(!text.isEmpty());
 }
 
 void MainStatusBar::setReplayStatus() {

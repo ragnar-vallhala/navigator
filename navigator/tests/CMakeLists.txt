@@ -171,6 +171,7 @@ navigator_test(tst_preflight_widget
     tst_preflight_widget.cpp
     ${SRC}/ui/widgets/PreflightWidget.cpp
     ${SRC}/ui/widgets/CollapsibleSection.cpp
+    ${SRC}/ui/main/MainStatusBar.cpp
     ${SRC}/protocol/DroneProtocol.cpp
     ${SRC}/protocol/NavlinkRouter.cpp
     ${SRC}/protocol/TelemetryEngine.cpp

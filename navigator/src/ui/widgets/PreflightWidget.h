@@ -57,9 +57,11 @@ public:
   void setParams(params::ParamService *svc);
   // Gate Apply on the link state (the vehicle cannot take a write otherwise).
   void setConnected(bool connected);
-  // The checks the vehicle reports switched off (FAILSAFE_STATUS.chk_off): the
-  // standing "N preflight checks disabled" line. Only switchable bits count.
-  void setDisabledChecks(uint16_t chkOff);
+  // The standing line about checks the vehicle runs without (empty: none shown),
+  // see preflight::standingLine.
+  void setDisabledLine(const QString &text);
+  // While armed the vehicle refuses a write (the limits are locked): Apply is off.
+  void setArmed(bool armed);
 
   // For tests.
   QString disabledBannerText() const;
@@ -68,6 +70,7 @@ public:
   QDoubleSpinBox *levelWarnBox() const { return m_levelWarn; }
   QDoubleSpinBox *levelFailBox() const { return m_levelFail; }
   QPushButton *applyButton() const { return m_apply; }
+  QString applyToolTip() const;
   bool settingsBusy() const { return m_busy; }
   void applyClicked() { onApply(); }
 
@@ -81,6 +84,7 @@ private:
   params::ParamService *m_params = nullptr;
   params::ParamApplier *m_applier = nullptr;
   bool m_connected = false;
+  bool m_armed = false;
   bool m_busy = false;    // a parameter apply is running
   bool m_dirty = false;   // the user edited a control since it was filled
   bool m_filling = false; // the controls are being set from code

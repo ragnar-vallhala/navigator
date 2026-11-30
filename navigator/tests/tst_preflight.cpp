@@ -404,6 +404,21 @@ private slots:
     QCOMPARE(v[6].second, 8.0);
   }
 
+  // A feed that is not current must read as unknown, never as "none disabled".
+  void aStaleFailsafeFeedSaysUnknownNotNone() {
+    QVERIFY(standingLine(true, true, 0).isEmpty()); // current, none off
+    QCOMPARE(standingLine(true, true, NAVLINK_PREFLIGHT_CHECK_GPS),
+             QStringLiteral("1 preflight check disabled"));
+    // stale (or never received) while telemetry flows: not known
+    QCOMPARE(standingLine(false, true, 0),
+             QStringLiteral("disabled checks: unknown"));
+    // whatever a stale report held does not matter: still unknown, not a count
+    QCOMPARE(standingLine(false, true, NAVLINK_PREFLIGHT_CHECK_GPS),
+             QStringLiteral("disabled checks: unknown"));
+    // no telemetry at all: no vehicle to say anything about
+    QVERIFY(standingLine(false, false, 0).isEmpty());
+  }
+
   void bannerSaysHowManyChecksAreOff() {
     QVERIFY(disabledBanner(0).isEmpty());
     QCOMPARE(disabledBanner(NAVLINK_PREFLIGHT_CHECK_RC),

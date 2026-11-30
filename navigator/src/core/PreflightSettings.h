@@ -119,4 +119,15 @@ inline QString disabledBanner(uint16_t chkOff) {
                 : QStringLiteral("%1 preflight checks disabled").arg(n);
 }
 
+// The standing line for the toolbar/status bar and the panel. A feed that is not
+// current says "unknown", never "all run": a stale or missing FAILSAFE_STATUS
+// cannot tell which checks are off, and an empty line would read as none. With
+// no telemetry at all there is no vehicle to speak of, so nothing is shown.
+inline QString standingLine(bool failsafeFresh, bool linkLive,
+                            uint16_t chkOff) {
+  if (failsafeFresh)
+    return disabledBanner(chkOff);
+  return linkLive ? QStringLiteral("disabled checks: unknown") : QString();
+}
+
 } // namespace preflight

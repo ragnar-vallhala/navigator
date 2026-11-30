@@ -1869,7 +1869,15 @@ void MainWindow::onUiTimer() {
             return std::nullopt;
           });
     const uint16_t chkOff = fsFresh ? s.failsafe.chkOff : uint16_t(0);
-    m_preflightWidget->setDisabledChecks(chkOff & preflight::kSwitchable);
+    // A stale or missing FAILSAFE_STATUS cannot say which checks are off, so the
+    // line says "unknown" there rather than showing none. It stands in the
+    // status bar too, where it is seen before an arm.
+    const bool linkLive = preflight::fresh(s.lastAttMs, nowMs) ||
+                          preflight::fresh(s.lastImuMs, nowMs);
+    const QString line = preflight::standingLine(fsFresh, linkLive, chkOff);
+    m_preflightWidget->setDisabledLine(line);
+    m_preflightWidget->setArmed(s.armed);
+    m_statusBar->setChecksLine(line);
     m_preflightWidget->setChecks(preflight::evaluate(s, nowMs, limits, chkOff));
   }
   // GPS_RAW: the receiver's fix and satellites; "no GPS" until one arrives, and

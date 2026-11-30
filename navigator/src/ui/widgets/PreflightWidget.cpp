@@ -299,8 +299,18 @@ void PreflightWidget::setConnected(bool connected) {
 }
 
 void PreflightWidget::updateApplyEnabled() {
-  m_apply->setEnabled(m_connected && !m_busy);
+  m_apply->setEnabled(m_connected && !m_busy && !m_armed);
+  m_apply->setToolTip(m_armed ? tr("Locked while armed") : QString());
 }
+
+void PreflightWidget::setArmed(bool armed) {
+  if (armed == m_armed)
+    return;
+  m_armed = armed;
+  updateApplyEnabled();
+}
+
+QString PreflightWidget::applyToolTip() const { return m_apply->toolTip(); }
 
 void PreflightWidget::setBusy(bool busy) {
   m_busy = busy;
@@ -367,8 +377,8 @@ void PreflightWidget::syncFromVehicle() {
 }
 
 void PreflightWidget::onApply() {
-  if (!m_params || !m_applier)
-    return;
+  if (!m_params || !m_applier || m_armed)
+    return; // the vehicle refuses a write while armed
   switch (params::routeFor(m_params->client().state())) {
   case params::Route::Params:
     break;
@@ -407,8 +417,7 @@ void PreflightWidget::onApply() {
   setBusy(true);
 }
 
-void PreflightWidget::setDisabledChecks(uint16_t chkOff) {
-  const QString t = preflight::disabledBanner(chkOff);
+void PreflightWidget::setDisabledLine(const QString &t) {
   m_disabledBanner->setText(t);
   m_disabledBanner->setVisible(!t.isEmpty());
 }

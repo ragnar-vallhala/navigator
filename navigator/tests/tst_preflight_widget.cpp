@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 #include <QtTest>
+#include "MainStatusBar.h"
 #include "PreflightWidget.h"
 
 #include "FakeParamFc.h"
@@ -165,7 +166,9 @@ private slots:
   void nothingIsWrittenBeforeTheTableIsRead();
   void applyNeedsALink();
   void controlsAreLockedWhileItRuns();
-  void theBannerCountsSwitchableChecksOnly();
+  void theStandingLineShowsAndHides();
+  void applyIsLockedWhileArmed();
+  void theStatusBarLineStandsApartFromThePanel();
 };
 
 void TstPreflightWidget::showsTheDefaultLimitsBeforeAVehicleReports() {
@@ -286,17 +289,56 @@ void TstPreflightWidget::controlsAreLockedWhileItRuns() {
   QVERIFY(p.w.applyButton()->isEnabled());
 }
 
-void TstPreflightWidget::theBannerCountsSwitchableChecksOnly() {
+void TstPreflightWidget::theStandingLineShowsAndHides() {
   PreflightWidget w;
   QVERIFY(!w.disabledBannerVisible());
-  w.setDisabledChecks(NAVLINK_PREFLIGHT_CHECK_GPS | NAVLINK_PREFLIGHT_CHECK_RC);
+  w.setDisabledLine(preflight::standingLine(
+      true, true, NAVLINK_PREFLIGHT_CHECK_GPS | NAVLINK_PREFLIGHT_CHECK_RC));
   QVERIFY(w.disabledBannerVisible());
   QCOMPARE(w.disabledBannerText(),
            QStringLiteral("2 preflight checks disabled"));
-  w.setDisabledChecks(NAVLINK_PREFLIGHT_MASK_FIXED); // never believed
+  // a stale feed: unknown, shown, never "none"
+  w.setDisabledLine(preflight::standingLine(false, true, 0));
+  QVERIFY(w.disabledBannerVisible());
+  QCOMPARE(w.disabledBannerText(), QStringLiteral("disabled checks: unknown"));
+  w.setDisabledLine(
+      preflight::standingLine(true, true, NAVLINK_PREFLIGHT_MASK_FIXED));
+  QVERIFY(!w.disabledBannerVisible()); // a fixed bit is never believed
+  w.setDisabledLine(QString());
   QVERIFY(!w.disabledBannerVisible());
-  w.setDisabledChecks(0);
-  QVERIFY(!w.disabledBannerVisible());
+}
+
+void TstPreflightWidget::applyIsLockedWhileArmed() {
+  Rig r;
+  Panel p;
+  p.w.setParams(&r.svc);
+  r.up();
+  QVERIFY(p.w.applyButton()->isEnabled());
+  QVERIFY(p.w.applyToolTip().isEmpty());
+  p.w.setArmed(true);
+  QVERIFY(!p.w.applyButton()->isEnabled());
+  QCOMPARE(p.w.applyToolTip(), QStringLiteral("Locked while armed"));
+  p.w.levelWarnBox()->setValue(4.0);
+  r.fc.sets = 0;
+  p.w.applyClicked(); // even a direct call sends nothing while armed
+  r.run(500);
+  QCOMPARE(r.fc.sets, 0);
+  p.w.setArmed(false);
+  QVERIFY(p.w.applyButton()->isEnabled());
+  QVERIFY(p.w.applyToolTip().isEmpty());
+}
+
+void TstPreflightWidget::theStatusBarLineStandsApartFromThePanel() {
+  MainStatusBar bar;
+  QVERIFY(!bar.checksLineVisible());
+  bar.setChecksLine(QStringLiteral("2 preflight checks disabled"));
+  QVERIFY(bar.checksLineVisible());
+  QVERIFY(
+      bar.checksLine().contains(QLatin1String("2 preflight checks disabled")));
+  bar.setChecksLine(QStringLiteral("disabled checks: unknown"));
+  QVERIFY(bar.checksLine().contains(QLatin1String("unknown")));
+  bar.setChecksLine(QString());
+  QVERIFY(!bar.checksLineVisible());
 }
 
 QTEST_MAIN(TstPreflightWidget)
