@@ -24,6 +24,7 @@
 // through ParamApplier as one apply.
 
 #include <QString>
+#include <QVector>
 #include <QWidget>
 
 #include "Preflight.h"
@@ -31,7 +32,9 @@
 class QCheckBox;
 class QDoubleSpinBox;
 class QLabel;
+class QFrame;
 class QPushButton;
+class QScrollArea;
 class QSpinBox;
 class QVBoxLayout;
 class CollapsibleSection;
@@ -46,8 +49,9 @@ class PreflightWidget : public QWidget {
 public:
   explicit PreflightWidget(QWidget *parent = nullptr);
 
-  // Show these results. Cheap to call at the render rate: the list is rebuilt
-  // only when something changed.
+  // Show these results. Cheap to call at the render rate: nothing is touched
+  // when nothing changed, and the rows are updated in place (not rebuilt) while
+  // the set of checks stays the same, so a scrolled view does not jump.
   void setChecks(const QVector<preflight::Check> &checks);
 
   preflight::Verdict verdict() const { return m_verdict; }
@@ -71,6 +75,7 @@ public:
   QDoubleSpinBox *levelFailBox() const { return m_levelFail; }
   QPushButton *applyButton() const { return m_apply; }
   QString applyToolTip() const;
+  QScrollArea *scrollArea() const { return m_scroll; }
   bool settingsBusy() const { return m_busy; }
   void applyClicked() { onApply(); }
 
@@ -102,8 +107,17 @@ private:
   QPushButton *m_apply = nullptr;
   QLabel *m_note = nullptr;
 
+  struct Row {
+    QString id;
+    QFrame *dot = nullptr;
+    QLabel *text = nullptr;
+  };
+  void fillRow(const Row &r, const preflight::Check &c) const;
+
   QLabel *m_banner = nullptr;
+  QScrollArea *m_scroll = nullptr;
   QVBoxLayout *m_rows = nullptr;
+  QVector<Row> m_rowWidgets;
   int m_rowCount = 0;
   QString m_signature;
   preflight::Verdict m_verdict = preflight::Verdict::NotReady;
