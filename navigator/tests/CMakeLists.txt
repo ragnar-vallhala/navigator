@@ -927,6 +927,13 @@ navigator_test(tst_pmtiles
 target_include_directories(tst_pmtiles PRIVATE ${SRC}/core)
 target_link_libraries(tst_pmtiles PRIVATE ZLIB::ZLIB)
 
+# ---- Size-capped persistent tile bytes cache (own files, range responses) ---
+navigator_test(tst_tilecache
+    tst_tilecache.cpp
+    ${SRC}/core/TileCache.cpp
+)
+target_include_directories(tst_tilecache PRIVATE ${SRC}/core)
+
 # ---- GPS_RAW: decode through the router and the status text ----------------
 navigator_test(tst_gps_raw
     tst_gps_raw.cpp
