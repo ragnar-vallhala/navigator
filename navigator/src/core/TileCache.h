@@ -66,7 +66,10 @@ public:
   // Empty the cache. clear() deletes everything at once; for a big cache use
   // beginClear() and then clearStep() until it returns false. From beginClear
   // on, what was held counts as gone (a get misses) though its files go in
-  // steps; what is stored afterwards is kept.
+  // steps; what is stored afterwards is kept. A file `clear-pending` is kept in
+  // the cache directory from beginClear until the last file is gone: a clear
+  // cut short (the app ended) is picked up again by open(), which counts what
+  // was stored before the marker as still to go.
   void clear();
   void beginClear();
   // Delete up to `maxFiles` of what beginClear() marked. True while more is left.
@@ -89,6 +92,7 @@ private:
     qint64 bytes = 0;
     quint64 order = 0; // larger = used more recently
   };
+  QString markerPath() const;
   QString pathFor(const QString &hash) const;
   static QString hashOf(const QString &key);
   void drop(const QString &hash);
@@ -97,6 +101,7 @@ private:
   qint64 m_cap;
   qint64 m_size = 0;
   quint64 m_clock = 0;
+  bool m_marked = false;        // the clear-pending file is on disk
   quint64 m_clearBelow = 0;     // entries with an order up to this were cleared
   QHash<QString, Slot> m_index; // hash -> slot
   std::map<quint64, QString> m_lru; // order -> hash, oldest first

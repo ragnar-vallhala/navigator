@@ -134,17 +134,43 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT(c.count(), 1, 10000);
   }
 
-  void aPendingClearIsFinishedWhenTheCacheEnds() {
+  void aPendingClearIsCarriedOverToTheNextStart() {
     QTemporaryDir t;
     {
       AsyncTileCache c(t.path(), 1 << 24);
       for (int i = 0; i < 700; ++i)
         c.put(QString("k%1").arg(i), QByteArray(200, 'x'), metaNow());
       c.clear();
-    } // ended at once: the clear must not be left half done
+    } // ended at once: the exit does not wait for the files to go
     TileCache again(t.path(), 1 << 24);
     QVERIFY(again.open());
+    while (again.clearStep(300)) {
+    } // whatever was left is still marked, and goes
     QCOMPARE(again.count(), 0);
+    QVERIFY(!QFile::exists(t.path() + "/clear-pending"));
+  }
+
+  void aClearCutShortIsFinishedInStepsByTheNextCache() {
+    QTemporaryDir t;
+    {
+      TileCache pre(t.path(), 1 << 24);
+      QVERIFY(pre.open());
+      for (int i = 0; i < 700; ++i)
+        pre.put(QString("k%1").arg(i), QByteArray(200, 'x'), metaNow());
+      pre.beginClear(); // and the app ended before any file went
+    }
+    QVERIFY(QFile::exists(t.path() + "/clear-pending"));
+    QTest::qWait(20);
+    AsyncTileCache c(t.path(), 1 << 24);
+    c.put("new", QByteArray(10, 'n'), metaNow()); // after the start: kept
+    Got old, fresh;
+    c.get(this, "k5", 2000, into(old));
+    c.get(this, "new", 2000, into(fresh));
+    QTRY_VERIFY(old.done && fresh.done);
+    QVERIFY(!old.e.has_value()); // gone at once, though its file may be there
+    QVERIFY(fresh.e.has_value());
+    QTRY_COMPARE_WITH_TIMEOUT(c.count(), 1, 10000);
+    QTRY_VERIFY(!QFile::exists(t.path() + "/clear-pending"));
   }
 
   void theScanHappensOnTheWorkerAndFindsWhatIsThere() {
