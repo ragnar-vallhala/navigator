@@ -90,6 +90,19 @@ inline QString armRefusalText(uint8_t code) {
     return QStringLiteral("no IMU samples");
   case NAVLINK_ARM_REFUSAL_BATTERY_LOW:
     return QStringLiteral("battery low");
+  // The preflight checks, worded as the FC words them (arm_refusal_reason).
+  case NAVLINK_ARM_REFUSAL_NOT_LEVEL:
+    return QStringLiteral("not level");
+  case NAVLINK_ARM_REFUSAL_ACC_MAGNITUDE:
+    return QStringLiteral("accelerometer reads off 1 g");
+  case NAVLINK_ARM_REFUSAL_NOT_STILL:
+    return QStringLiteral("not still");
+  case NAVLINK_ARM_REFUSAL_NO_BARO:
+    return QStringLiteral("no barometer reading");
+  case NAVLINK_ARM_REFUSAL_GYRO_OFFSET:
+    return QStringLiteral("gyro offset not learned");
+  case NAVLINK_ARM_REFUSAL_PREFLIGHT_STARTING:
+    return QStringLiteral("preflight checks starting");
   default:
     return QStringLiteral("refused, reason unknown");
   }
