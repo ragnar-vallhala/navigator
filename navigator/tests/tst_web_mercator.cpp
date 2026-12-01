@@ -127,6 +127,38 @@ private slots:
     }
   }
 
+  void aLayerMaySplitItsDeepestZoomsIntoASecondArchive() {
+    const auto &b = maplayers::baseLayers();
+    // Street (India): z0-12 in the first archive, z13 alone in the second.
+    const auto &s = b[3];
+    QCOMPARE(s.maxZoom, 13);
+    QCOMPARE(s.deepFromZoom, 13);
+    QVERIFY(maplayers::archiveUrlValid(s.deepUrl));
+    QVERIFY(QString(s.deepUrl).startsWith("https://"));
+    QVERIFY(QString(s.deepUrl) != QString(s.url));
+    QCOMPARE(QString(maplayers::sourceUrlFor(s, 0)), QString(s.url));
+    QCOMPARE(QString(maplayers::sourceUrlFor(s, 12)), QString(s.url));
+    QCOMPARE(QString(maplayers::sourceUrlFor(s, 13)), QString(s.deepUrl));
+    QCOMPARE(QString(maplayers::sourceUrlFor(s, 14)), QString(s.deepUrl));
+    // Every layer: a split starts within its own depth, and one without a
+    // second archive always reads its own url.
+    for (const auto &l : b) {
+      if (QString(l.deepUrl).isEmpty()) {
+        QCOMPARE(l.deepFromZoom, 0);
+        for (int z = 0; z <= 22; ++z)
+          QCOMPARE(QString(maplayers::sourceUrlFor(l, z)), QString(l.url));
+      } else {
+        QVERIFY2(l.deepFromZoom >= 1 && l.deepFromZoom <= l.maxZoom, l.id);
+        QVERIFY2(l.archive, l.id);
+      }
+    }
+    // A split whose second url is missing falls back to the first.
+    const maplayers::Layer broken{
+        "x", "X", "https://a/x.pmtiles", "credit credit", 13, true, "", "", 13};
+    QCOMPARE(QString(maplayers::sourceUrlFor(broken, 13)),
+             QString("https://a/x.pmtiles"));
+  }
+
   void aCreditLinkIsHttpsAndTheOsmLayersLinkToTheCopyrightPage() {
     for (const auto &l : maplayers::baseLayers()) {
       const QString u = QString(l.attributionUrl);

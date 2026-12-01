@@ -436,7 +436,7 @@ void MapWidget::pump() {
     const Tile t = m_queue.takeFirst();
     if (maplayers::baseLayers()[size_t(t.layer)].archive) {
       ++m_active;
-      sourceFor(t.layer)->requestTile(t.z, t.x, t.y);
+      sourceFor(t.layer, t.z)->requestTile(t.z, t.x, t.y);
       continue;
     }
     const QString url = QString::fromStdString(
@@ -460,8 +460,12 @@ void MapWidget::pump() {
   }
 }
 
-PmTilesSource *MapWidget::sourceFor(int layer) {
-  if (PmTilesSource *s = m_sources.value(layer))
+PmTilesSource *MapWidget::sourceFor(int layer, int z) {
+  // A layer may split its zooms over two archives: one source for each.
+  const auto &l = maplayers::baseLayers()[size_t(layer)];
+  const char *const archiveUrl = maplayers::sourceUrlFor(l, z);
+  const int key = layer * 2 + (archiveUrl != l.url ? 1 : 0);
+  if (PmTilesSource *s = m_sources.value(key))
     return s;
   ensureArchiveCache();
   const QByteArray agent =
@@ -471,7 +475,7 @@ PmTilesSource *MapWidget::sourceFor(int layer) {
                    ? QStringLiteral("dev")
                    : QCoreApplication::applicationVersion())
           .toUtf8();
-  const QUrl url(QString::fromUtf8(maplayers::baseLayers()[size_t(layer)].url));
+  const QUrl url(QString::fromUtf8(archiveUrl));
   auto *src =
       new PmTilesSource(std::make_unique<HttpRangeReader>(
                             m_archiveNet, m_archiveCache.get(), url, agent),
@@ -487,7 +491,7 @@ PmTilesSource *MapWidget::sourceFor(int layer) {
           [this, layer](int z, int x, int y, const QString &why) {
             onArchiveFailed(layer, z, x, y, why);
           });
-  m_sources.insert(layer, src);
+  m_sources.insert(key, src);
   return src;
 }
 
