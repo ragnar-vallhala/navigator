@@ -120,7 +120,7 @@ private:
   void request(int layer, int z, int x, int y);
   void pump();
   void onReply(QNetworkReply *r);
-  PmTilesSource *sourceFor(int layer);
+  PmTilesSource *sourceFor(int layer, int z);
   void ensureArchiveCache();
   void onArchiveTile(int layer, int z, int x, int y, const QByteArray &bytes);
   void onArchiveMissing(int layer, int z, int x, int y);

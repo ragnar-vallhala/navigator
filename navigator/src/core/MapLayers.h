@@ -36,7 +36,19 @@ struct Layer {
   bool archive = false;
   // Where the credit links to (https), when it is clicked; "" = plain text.
   const char *attributionUrl = "";
+  // An archive layer may keep its deepest zooms in a second archive (the
+  // street map's z13 alone is 3 GB): from `deepFromZoom` up, tiles are read
+  // from `deepUrl`; shallower ones stay in `url`. "" / 0 = a single archive.
+  const char *deepUrl = "";
+  int deepFromZoom = 0;
 };
+
+// The archive (or template) that holds tile zoom `z` of this layer.
+inline const char *sourceUrlFor(const Layer &l, int z) {
+  return (l.deepFromZoom > 0 && z >= l.deepFromZoom && l.deepUrl[0] != '\0')
+             ? l.deepUrl
+             : l.url;
+}
 
 // The map may be zoomed this many levels past a layer's deepest tiles: the
 // deepest tile is then scaled up, so a flight can still be followed closely.
@@ -57,14 +69,15 @@ inline const std::array<Layer, 5> &baseLayers() {
        "Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User "
        "Community",
        19},
-      // A PMTiles archive of the OpenStreetMap street map, read with Range
-      // requests from the project's map server: India only, z0-12, PNG. The
-      // tiles it has are kept on disk, so a map flown once shows again
-      // without a network.
+      // PMTiles archives of the OpenStreetMap street map, read with Range
+      // requests from the project's map server: India only, PNG, z0-12 in one
+      // file and z13 alone in a second. The tiles read are kept on disk, so a
+      // map flown once shows again without a network.
       {"street-india", "Street (India)",
        "https://maps.navrobotec.in/osm/street-png-z12-20261129.pmtiles",
-       "© OpenStreetMap contributors", 12, true,
-       "https://www.openstreetmap.org/copyright"},
+       "© OpenStreetMap contributors", 13, true,
+       "https://www.openstreetmap.org/copyright",
+       "https://maps.navrobotec.in/osm/street-png-z13-20261129.pmtiles", 13},
       // Sentinel-2 cloudless (EOX), India only, z0-12 (about 38 m a pixel) as
       // JPEG in a PMTiles archive on the project's map server. The map may be
       // zoomed three levels past it. CC BY 4.0: the credit and its link are
