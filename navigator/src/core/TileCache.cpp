@@ -128,11 +128,17 @@ QString TileCache::pathFor(const QString &hash) const {
          QStringLiteral(".tc");
 }
 
+QString TileCache::markerPath() const {
+  return m_dir + QStringLiteral("/clear-pending");
+}
+
 bool TileCache::open() {
   m_index.clear();
   m_lru.clear();
   m_size = 0;
   m_clock = 0;
+  m_clearBelow = 0;
+  m_marked = false;
   if (!QDir().mkpath(m_dir))
     return false;
   struct Found {
@@ -158,10 +164,22 @@ bool TileCache::open() {
   std::sort(found.begin(), found.end(), [](const Found &a, const Found &b) {
     return a.mtime != b.mtime ? a.mtime < b.mtime : a.hash < b.hash;
   });
+  // A clear that was cut short: what was stored up to the marker's time is
+  // still to go (the entries are in time order, so that is a prefix).
+  const QFileInfo marker(markerPath());
+  const qint64 clearedAtMs =
+      marker.exists() ? marker.lastModified().toMSecsSinceEpoch() : -1;
   for (const Found &f : found) {
     m_index.insert(f.hash, {f.bytes, ++m_clock});
     m_lru.emplace(m_clock, f.hash);
     m_size += f.bytes;
+    if (f.mtime <= clearedAtMs)
+      m_clearBelow = m_clock;
+  }
+  if (marker.exists()) {
+    m_marked = clearing();
+    if (!m_marked)
+      QFile::remove(markerPath()); // nothing of it was left
   }
   return true; // over the cap, if it was lowered: the caller trims
 }
@@ -261,7 +279,17 @@ void TileCache::clear() {
   clearStep(int(std::min<qsizetype>(m_index.size(), 1 << 30)));
 }
 
-void TileCache::beginClear() { m_clearBelow = m_clock; }
+void TileCache::beginClear() {
+  m_clearBelow = m_clock;
+  if (m_index.isEmpty())
+    return; // nothing to go: no marker
+  // Written before any file goes. A byte, so the write sets its time.
+  QFile f(markerPath());
+  if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    f.write("1");
+    m_marked = true;
+  }
+}
 
 bool TileCache::clearing() const {
   return !m_lru.empty() && m_lru.begin()->first <= m_clearBelow;
@@ -272,6 +300,10 @@ bool TileCache::clearStep(int maxFiles) {
     // A copy: drop() erases the map node the name lives in.
     const QString oldest = m_lru.begin()->second;
     drop(oldest);
+  }
+  if (m_marked && !clearing()) {
+    QFile::remove(markerPath());
+    m_marked = false;
   }
   return clearing();
 }

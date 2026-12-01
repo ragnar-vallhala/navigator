@@ -270,6 +270,66 @@ private slots:
     QCOMPARE(d.count(), 1);
   }
 
+  void aClearCutShortGoesOnAfterARestart() {
+    QTemporaryDir t;
+    const QString marker = t.path() + "/clear-pending";
+    {
+      TileCache c(t.path(), 1 << 20);
+      QVERIFY(c.open());
+      for (int i = 0; i < 40; ++i)
+        c.put(QStringLiteral("k%1").arg(i), "x", meta());
+      QVERIFY(!QFile::exists(marker));
+      c.beginClear();
+      QVERIFY(QFile::exists(marker)); // written before any file goes
+      QVERIFY(c.clearStep(10));
+      QCOMPARE(c.count(), 30);
+    } // the app ended with 30 files still to go
+    TileCache d(t.path(), 1 << 20);
+    QVERIFY(d.open());
+    QVERIFY(d.clearing());
+    QVERIFY(!d.get("k35", 0).has_value()); // a read misses at once
+    while (d.clearStep(10)) {
+    }
+    QCOMPARE(d.count(), 0);
+    QVERIFY(!QFile::exists(marker)); // done: nothing left to resume
+    TileCache e(t.path(), 1 << 20);
+    QVERIFY(e.open());
+    QVERIFY(!e.clearing());
+  }
+
+  void whatWasStoredAfterTheClearSurvivesTheRestart() {
+    QTemporaryDir t;
+    {
+      TileCache c(t.path(), 1 << 20);
+      QVERIFY(c.open());
+      for (int i = 0; i < 10; ++i)
+        c.put(QStringLiteral("old%1").arg(i), "x", meta());
+      c.beginClear();
+      QTest::qWait(20); // so the new file is stamped after the marker
+      c.put("later", "y", meta());
+    }
+    TileCache d(t.path(), 1 << 20);
+    QVERIFY(d.open());
+    QVERIFY(d.clearing());
+    QVERIFY(d.get("later", 0).has_value());
+    while (d.clearStep(4)) {
+    }
+    QCOMPARE(d.count(), 1);
+    QVERIFY(d.get("later", 0).has_value());
+  }
+
+  void clearingAnEmptyCacheLeavesNoMarker() {
+    QTemporaryDir t;
+    TileCache c(t.path(), 1 << 20);
+    QVERIFY(c.open());
+    c.beginClear();
+    QVERIFY(!QFile::exists(t.path() + "/clear-pending"));
+    c.put("a", "x", meta());
+    c.clear(); // a whole clear in one go leaves none behind either
+    QVERIFY(!QFile::exists(t.path() + "/clear-pending"));
+    QCOMPARE(c.count(), 0);
+  }
+
   void refreshExtendsTheLifeAndKeepsTheData() {
     QTemporaryDir t;
     TileCache c(t.path(), 1 << 20);

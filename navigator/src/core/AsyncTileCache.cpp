@@ -35,10 +35,8 @@ AsyncTileCache::~AsyncTileCache() {
       [this] {
         delete m_trim; // on its own thread, so no cross-thread timer calls
         m_trim = nullptr;
-        // A clear started and not finished would come back after a restart.
-        if (m_ok)
-          while (m_c->clearStep(300)) {
-          }
+        // A clear not finished stays marked on disk and goes on at the next
+        // start: the exit does not wait for it.
       },
       Qt::BlockingQueuedConnection); // also lets the queued work finish
   m_thread.quit();
