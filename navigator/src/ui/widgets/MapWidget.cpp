@@ -745,7 +745,11 @@ void MapWidget::drawOverlay(QPainter &p) {
   // Attribution: required wherever a provider's tiles are shown.
   if (m_online || !m_tiles.isEmpty()) {
     const QString a = attributionText();
-    const QRect r = fm.boundingRect(a).adjusted(-5, -2, 5, 2).translated(0, 0);
+    // A long credit (some licences ask for a sentence) wraps instead of
+    // running off the panel.
+    const QRect r = fm.boundingRect(QRect(0, 0, std::max(40, width() - 14), 0),
+                                    Qt::TextWordWrap, a)
+                        .adjusted(-5, -2, 5, 2);
     const QRect at(width() - r.width() - 2, height() - r.height() - 2,
                    r.width(), r.height());
     p.fillRect(at, QColor(255, 255, 255, 190));
@@ -754,7 +758,7 @@ void MapWidget::drawOverlay(QPainter &p) {
     QFont f = p.font();
     f.setUnderline(link); // a linked credit reads as clickable
     p.setFont(f);
-    p.drawText(at, Qt::AlignCenter, a);
+    p.drawText(at, Qt::AlignCenter | Qt::TextWordWrap, a);
     m_creditRect = at;
   } else {
     m_creditRect = QRect();

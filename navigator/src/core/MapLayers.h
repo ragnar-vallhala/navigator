@@ -42,8 +42,8 @@ struct Layer {
 // deepest tile is then scaled up, so a flight can still be followed closely.
 constexpr int kOverZoom = 3;
 
-inline const std::array<Layer, 4> &baseLayers() {
-  static const std::array<Layer, 4> k = {{
+inline const std::array<Layer, 5> &baseLayers() {
+  static const std::array<Layer, 5> k = {{
       {"street", "Street", "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
        "© OpenStreetMap contributors", 19, false,
        "https://www.openstreetmap.org/copyright"},
@@ -65,6 +65,16 @@ inline const std::array<Layer, 4> &baseLayers() {
        "https://maps.navrobotec.in/osm/street-png-z12-20261129.pmtiles",
        "© OpenStreetMap contributors", 12, true,
        "https://www.openstreetmap.org/copyright"},
+      // Sentinel-2 cloudless (EOX), India only, z0-12 (about 38 m a pixel) as
+      // JPEG in a PMTiles archive on the project's map server. The map may be
+      // zoomed three levels past it. CC BY 4.0: the credit and its link are
+      // the licence's attribution and stay as the provider asks.
+      {"satellite-india", "Satellite (India)",
+       "https://maps.navrobotec.in/satellite/s2cloudless2016-z12-20261201."
+       "pmtiles",
+       "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH "
+       "(Contains modified Copernicus Sentinel data 2016 & 2017)",
+       12, true, "https://s2maps.eu"},
   }};
   return k;
 }
