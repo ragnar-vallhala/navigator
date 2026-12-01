@@ -35,6 +35,7 @@ private slots:
   void armRefusalAloneIsNotAnAlarm();
   void unknownRefusalCodeIsStillARefusal();
   void everyKnownRefusalHasText();
+  void preflightRefusalsAreNamedAsTheFcNamesThem();
   void pilotTookOverAndUntrustedAreShown();
   void alarmFollowsLevelOrLanding();
   void fcOwnsTheBatteryAlertOnlyWithCells();
@@ -76,8 +77,7 @@ void TstFailsafeStatus::battLevelTexts() {
            QStringLiteral("Battery critical, landing"));
   FailsafeStatusData w{};
   w.battLevel = NAVLINK_BATT_LEVEL_WARN;
-  QCOMPARE(failsafe::statusLine(true, true, w),
-           QStringLiteral("Battery low"));
+  QCOMPARE(failsafe::statusLine(true, true, w), QStringLiteral("Battery low"));
 }
 
 void TstFailsafeStatus::unknownBattLevelIsNotOk() {
@@ -129,8 +129,7 @@ void TstFailsafeStatus::armRefusalShownOnlyWhileDisarmed() {
   QCOMPARE(failsafe::statusLine(true, false, s),
            QStringLiteral("Arm refused: throttle not at minimum"));
   // Armed or in flight the FC always reads THROTTLE_NOT_MIN: true, useless.
-  QCOMPARE(failsafe::statusLine(true, true, s),
-           QStringLiteral("Failsafe: OK"));
+  QCOMPARE(failsafe::statusLine(true, true, s), QStringLiteral("Failsafe: OK"));
 }
 
 void TstFailsafeStatus::armRefusalAloneIsNotAnAlarm() {
@@ -149,12 +148,38 @@ void TstFailsafeStatus::unknownRefusalCodeIsStillARefusal() {
 
 void TstFailsafeStatus::everyKnownRefusalHasText() {
   for (uint8_t c = NAVLINK_ARM_REFUSAL_SWITCH_NOT_DOWN;
-       c <= NAVLINK_ARM_REFUSAL_BATTERY_LOW; ++c) {
+       c <= NAVLINK_ARM_REFUSAL_PREFLIGHT_STARTING; ++c) {
     const QString t = failsafe::armRefusalText(c);
     QVERIFY2(!t.isEmpty(), qPrintable(QString::number(c)));
     QVERIFY2(!t.contains(QStringLiteral("unknown")), qPrintable(t));
   }
   QCOMPARE(failsafe::armRefusalText(NAVLINK_ARM_REFUSAL_NONE), QString());
+}
+
+void TstFailsafeStatus::preflightRefusalsAreNamedAsTheFcNamesThem() {
+  // vayu firmware arm_refusal_reason; shown on the status line while disarmed.
+  const struct {
+    uint8_t code;
+    const char *text;
+  } want[] = {
+      {NAVLINK_ARM_REFUSAL_NOT_LEVEL, "not level"},
+      {NAVLINK_ARM_REFUSAL_ACC_MAGNITUDE, "accelerometer reads off 1 g"},
+      {NAVLINK_ARM_REFUSAL_NOT_STILL, "not still"},
+      {NAVLINK_ARM_REFUSAL_NO_BARO, "no barometer reading"},
+      {NAVLINK_ARM_REFUSAL_GYRO_OFFSET, "gyro offset not learned"},
+      {NAVLINK_ARM_REFUSAL_PREFLIGHT_STARTING, "preflight checks starting"},
+  };
+  for (const auto &w : want) {
+    FailsafeStatusData s{};
+    s.armRefusal = w.code;
+    QCOMPARE(failsafe::armRefusalText(w.code), QString::fromLatin1(w.text));
+    QCOMPARE(failsafe::statusLine(true, false, s),
+             QStringLiteral("Arm refused: ") + QString::fromLatin1(w.text));
+    QVERIFY(!failsafe::isAlarm(s)); // a refusal alone is not an alarm
+  }
+  // The first code past the list is still a refusal, with no name.
+  QVERIFY(failsafe::armRefusalText(NAVLINK_ARM_REFUSAL_PREFLIGHT_STARTING + 1)
+              .contains(QStringLiteral("reason unknown")));
 }
 
 void TstFailsafeStatus::pilotTookOverAndUntrustedAreShown() {
