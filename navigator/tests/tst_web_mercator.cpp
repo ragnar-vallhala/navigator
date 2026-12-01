@@ -107,12 +107,13 @@ private slots:
   // ---- map layers -----------------------------------------------------------
   void baseLayersAreCompleteAndValid() {
     const auto &b = maplayers::baseLayers();
-    QCOMPARE(int(b.size()), 4);
+    QCOMPARE(int(b.size()), 5);
     QCOMPARE(QString(b[0].id), QString("street"));
     QCOMPARE(QString(b[1].id), QString("terrain"));
     QCOMPARE(QString(b[2].id), QString("satellite"));
     QCOMPARE(QString(b[3].id), QString("street-india"));
-    QVERIFY(b[3].archive); // the only one read from an archive
+    QCOMPARE(QString(b[4].id), QString("satellite-india"));
+    QVERIFY(b[3].archive && b[4].archive); // the two read from an archive
     for (const auto &l : b) {
       QVERIFY2(l.archive ? maplayers::archiveUrlValid(l.url)
                          : maplayers::templateValid(l.url),
@@ -136,6 +137,13 @@ private slots:
     QCOMPARE(QString(b[0].attributionUrl),
              QString("https://www.openstreetmap.org/copyright"));
     QCOMPARE(QString(b[3].attributionUrl), QString(b[0].attributionUrl));
+    // The Sentinel-2 cloudless licence (CC BY 4.0) asks for EOX's credit, with
+    // its link, as the provider words it.
+    QCOMPARE(QString(b[4].attributionUrl), QString("https://s2maps.eu"));
+    QVERIFY(QString(b[4].attribution).contains("EOX IT Services GmbH"));
+    QVERIFY(QString(b[4].attribution).contains("Copernicus Sentinel data"));
+    QVERIFY(QString(b[4].attribution).contains("https://s2maps.eu"));
+    QVERIFY(QString(b[4].attribution).contains("2016 & 2017"));
   }
 
   void theMapMayBeZoomedAFewLevelsPastTheDeepestTiles() {
@@ -148,6 +156,7 @@ private slots:
   }
 
   void unknownLayerIdFallsBackToStreet() {
+    QCOMPARE(maplayers::baseIndexOf("satellite-india"), 4);
     QCOMPARE(maplayers::baseIndexOf("street-india"), 3);
     QCOMPARE(maplayers::baseIndexOf("satellite"), 2);
     QCOMPARE(maplayers::baseIndexOf("terrain"), 1);
