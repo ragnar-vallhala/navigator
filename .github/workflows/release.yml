@@ -60,10 +60,10 @@ env:
   # intended, an unverifiable binary is not bundled.
   NAV_VERSION: '1.4.0'
   # Firmware the SITL module comes from: keep equal to VAYU_FW_VERSION in ci.yml.
-  VAYU_FW_VERSION: v0.4.0
+  VAYU_FW_VERSION: v0.5.0
   # SHA-256 of that release's SDK tarball (see the qt-build action): a release
   # asset can be replaced under the same tag. Bump it with VAYU_FW_VERSION.
-  VAYU_SDK_SHA256: 3d4b103b16e7e0ed1f4d7d67977ba6b073ee35d9987c08ecf4c0d0f729b17873
+  VAYU_SDK_SHA256: 8c30b5ca64e6f7b8d72fd5129e48f4195395a5d1536a5291da7a889e5a25a5bf
 
 jobs:
   meta:

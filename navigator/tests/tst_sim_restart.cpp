@@ -40,6 +40,7 @@
 #include "CommandCodec.h"
 #include "CommandRetrier.h"
 #include "SimWorker.h"
+#include "FailsafeStatus.h"
 #include "SitlModule.h"
 
 #include "navlink_msgs.h"
@@ -67,12 +68,27 @@ struct TsResp {
   bool have = false;
   quint64 t1 = 0, t2 = 0, t3 = 0, t4 = 0;
 } g_ts;
+// The FC's own arm decision (FAILSAFE_STATUS.arm_refusal); -1 until one arrives.
+std::atomic<int> g_refusal{-1};
 navlink_parser_t g_parser;
 navlink_handlers_t g_handlers;
 
 void onAck(void *, const navlink_frame_hdr_t *, const navlink_command_ack_t *m) {
   std::lock_guard<std::mutex> lk(g_mtx);
   g_acks.emplace_back(m->command, m->result);
+}
+void onFailsafe(void *, const navlink_frame_hdr_t *,
+                const navlink_failsafe_status_t *m) {
+  g_refusal.store(int(m->arm_refusal));
+}
+// A refusal that only means "not yet": it clears by itself once the FC has its
+// still window, a baro sample, an estimate and IMU samples. Anything else needs
+// an action, not time.
+bool refusalIsNotYet(int r) {
+  return r < 0 || r == NAVLINK_ARM_REFUSAL_PREFLIGHT_STARTING ||
+         r == NAVLINK_ARM_REFUSAL_NO_BARO ||
+         r == NAVLINK_ARM_REFUSAL_NO_INITIAL_ESTIMATE ||
+         r == NAVLINK_ARM_REFUSAL_NO_IMU_SAMPLES;
 }
 void onTimeSync(void *, const navlink_frame_hdr_t *,
                 const navlink_time_sync_t *m) {
@@ -207,6 +223,7 @@ void TstSimRestart::initTestCase() {
   g_handlers = navlink_handlers_t{};
   g_handlers.on_command_ack = &onAck;
   g_handlers.on_time_sync = &onTimeSync;
+  g_handlers.on_failsafe_status = &onFailsafe;
   ready_ = true;
 }
 
@@ -322,6 +339,7 @@ void TstSimRestart::stopStartTwice() {
       std::lock_guard<std::mutex> lk(g_mtx);
       g_acks.clear();
     }
+    g_refusal.store(-1);
     vsim::SimWorker *sim = nullptr;
     startRun(&sim);
     QVERIFY2(sim, tag.constData());
@@ -399,7 +417,28 @@ void TstSimRestart::stopStartTwice() {
              qPrintable(tag + ": flight-mode command did not end ACK OK"));
 
     const int feeders = openersOf(slave_); // checked after the arm window
-    // ---- arm: switch up with the throttle low arms once and stays armed
+    // ---- arm: switch up with the throttle low arms once and stays armed.
+    // The FC decides an arm on the switch's UP EDGE only, and a refusal latches
+    // until the switch goes down and up again. The switch has been down since
+    // Start, so wait until the FC itself reports no refusal (preflight needs a
+    // still window and a baro sample first), then raise it. Not a fixed sleep:
+    // how long that takes depends on the engine and the machine.
+    {
+      QElapsedTimer ready;
+      ready.start();
+      while (ready.elapsed() < 20000 &&
+             g_refusal.load() != NAVLINK_ARM_REFUSAL_NONE &&
+             refusalIsNotYet(g_refusal.load()))
+        QTest::qWait(50);
+      const int r = g_refusal.load();
+      QVERIFY2(r == NAVLINK_ARM_REFUSAL_NONE,
+               qPrintable(tag + ": the FC still refuses to arm after " +
+                          QString::number(ready.elapsed()) + " ms: " +
+                          (r < 0 ? QStringLiteral("no FAILSAFE_STATUS received")
+                                 : failsafe::armRefusalText(uint8_t(r)))));
+      qInfo("%s: FC ready to arm after %lld ms", tag.constData(),
+            (long long)ready.elapsed());
+    }
     rc_.arm.store(2000);
     QTest::qWait(500); // let the firmware take it
     const std::vector<Sample> armed = window(2.0);
