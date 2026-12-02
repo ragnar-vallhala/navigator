@@ -41,6 +41,10 @@ struct Layer {
   // from `deepUrl`; shallower ones stay in `url`. "" / 0 = a single archive.
   const char *deepUrl = "";
   int deepFromZoom = 0;
+  // Pixels of edge padding on each side of every tile (the tile's real
+  // content is the middle): a hillshade tile is 512 px plus 3 px each side so
+  // its shading has no seam at the tile joints. 0 = none.
+  int edgePx = 0;
 };
 
 // The archive (or template) that holds tile zoom `z` of this layer.
@@ -90,6 +94,53 @@ inline const std::array<Layer, 5> &baseLayers() {
        12, true, "https://s2maps.eu"},
   }};
   return k;
+}
+
+// Layers drawn over the base map, mutually independent (each on or off). They
+// share the tile cache and the archive sources with the base layers under
+// indices after the last base layer (see layerAt()).
+inline const std::array<Layer, 1> &overlayLayers() {
+  static const std::array<Layer, 1> k = {{
+      // Hillshade of the Copernicus DEM GLO-30, 8-bit grayscale WebP, z0-12,
+      // light from the north-west (azimuth 315, altitude 45), on the project's
+      // map server. The credit is the DEM licence's own wording (it is also the
+      // archive's `attribution` metadata) and is shown while the layer is on.
+      {"hillshade", "Hillshade",
+       "https://maps.navrobotec.in/terrain/hillshade-20261130.pmtiles",
+       "Copernicus DEM GLO-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence "
+       "and Space GmbH 2014-2018 provided under COPERNICUS by the European "
+       "Union and ESA; all rights reserved",
+       12, true, "", "", 0, 3},
+  }};
+  return k;
+}
+
+// The layer with this index: the base layers first, then the overlays. Tile
+// keys, sources and the request queue address layers by this index.
+inline const Layer &layerAt(int index) {
+  const auto &b = baseLayers();
+  const size_t i = index < 0 ? 0 : size_t(index);
+  return i < b.size() ? b[i] : overlayLayers()[i - b.size()];
+}
+
+// The layer index of overlay `i` (into overlayLayers()).
+inline int overlayLayerIndex(size_t i) {
+  return int(baseLayers().size() + i);
+}
+
+inline bool isOverlay(int layerIndex) {
+  return layerIndex >= int(baseLayers().size());
+}
+
+// Where a tile's content is inside its decoded pixels: `edge` px of padding
+// on every side (clamped so a small or odd image still yields a square).
+struct Inner {
+  int offset = 0;
+  int size = 0;
+};
+inline Inner innerOf(int pixelWidth, int edgePx) {
+  const int e = edgePx > 0 && pixelWidth > 2 * edgePx ? edgePx : 0;
+  return {e, pixelWidth - 2 * e};
 }
 
 // Index of the base layer with this id; 0 (street) when unknown.

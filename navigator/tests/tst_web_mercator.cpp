@@ -105,6 +105,52 @@ private slots:
   }
 
   // ---- map layers -----------------------------------------------------------
+  void theHillshadeOverlayIsAWebpArchiveWithItsDemCredit() {
+    const auto &o = maplayers::overlayLayers();
+    QCOMPARE(o.size(), size_t(1));
+    const auto &h = o[0];
+    QCOMPARE(QString(h.id), QString("hillshade"));
+    QVERIFY(h.archive && maplayers::archiveUrlValid(h.url));
+    QVERIFY(QString(h.url).endsWith(".pmtiles"));
+    QCOMPARE(h.maxZoom, 12);
+    QCOMPARE(h.edgePx, 3);
+    // The licence's credit: the DEM and both rights holders.
+    const QString c = h.attribution;
+    QVERIFY(c.contains("Copernicus DEM GLO-30"));
+    QVERIFY(c.contains("DLR e.V."));
+    QVERIFY(c.contains("Airbus Defence and Space GmbH"));
+    QVERIFY(c.contains("European Union and ESA"));
+  }
+
+  void overlayIndicesFollowTheBaseLayers() {
+    const int n = int(maplayers::baseLayers().size());
+    QCOMPARE(maplayers::overlayLayerIndex(0), n);
+    QVERIFY(!maplayers::isOverlay(0));
+    QVERIFY(!maplayers::isOverlay(n - 1));
+    QVERIFY(maplayers::isOverlay(n));
+    QCOMPARE(QString(maplayers::layerAt(n).id), QString("hillshade"));
+    QCOMPARE(QString(maplayers::layerAt(0).id), QString("street"));
+    QCOMPARE(QString(maplayers::layerAt(-3).id), QString("street")); // clamped
+    // The tile key carries the layer in 8 bits: the overlay must fit.
+    QVERIFY(maplayers::overlayLayerIndex(maplayers::overlayLayers().size() - 1) <
+            256);
+  }
+
+  void aPaddedTileDrawsOnlyItsMiddle() {
+    // 512 px of content with 3 px of padding on each side is 518 px.
+    const auto in = maplayers::innerOf(518, 3);
+    QCOMPARE(in.offset, 3);
+    QCOMPARE(in.size, 512);
+    // No padding configured: the whole image.
+    const auto whole = maplayers::innerOf(256, 0);
+    QCOMPARE(whole.offset, 0);
+    QCOMPARE(whole.size, 256);
+    // An image too small to hold the padding is used whole, not inverted.
+    const auto tiny = maplayers::innerOf(5, 3);
+    QCOMPARE(tiny.offset, 0);
+    QCOMPARE(tiny.size, 5);
+  }
+
   void baseLayersAreCompleteAndValid() {
     const auto &b = maplayers::baseLayers();
     QCOMPARE(int(b.size()), 5);

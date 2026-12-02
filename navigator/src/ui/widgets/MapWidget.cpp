@@ -53,6 +53,7 @@
 namespace {
 constexpr int kMaxConnections = 2; // OSM tile usage policy
 constexpr qint64 kRetryMs = 30000; // a failed tile waits this long
+constexpr double kHillshadeOpacity = 0.55; // of the multiplied shading
 constexpr int kMaxTrackPoints = 20000;
 constexpr double kTrackStepM = 2.0; // a new track point after this much travel
 constexpr int kFixZoom = 16;        // first fix zooms in to about street level
@@ -73,7 +74,7 @@ quint64 MapWidget::keyOf(int layer, int z, int x, int y) {
 QString MapWidget::layerUrl(int layer) const {
   if (layer == 0)
     return tileUrlTemplate();
-  return QString::fromLatin1(maplayers::baseLayers()[size_t(layer)].url);
+  return QString::fromLatin1(maplayers::layerAt(layer).url);
 }
 
 int MapWidget::tileMaxZoom() const {
@@ -84,7 +85,12 @@ int MapWidget::tileMaxZoom() const {
 int MapWidget::maxZoom() const { return tileMaxZoom() + maplayers::kOverZoom; }
 
 QString MapWidget::attributionText() const {
-  return QString::fromUtf8(maplayers::baseLayers()[size_t(m_base)].attribution);
+  QString a =
+      QString::fromUtf8(maplayers::baseLayers()[size_t(m_base)].attribution);
+  if (m_hillshade) // the DEM's credit is shown for as long as it is drawn
+    a += QStringLiteral(" | Hillshade: ") +
+         QString::fromUtf8(maplayers::overlayLayers()[0].attribution);
+  return a;
 }
 
 MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
@@ -116,6 +122,7 @@ MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
   m_online = st.value(QStringLiteral("map/online"), true).toBool();
   m_base = maplayers::baseIndexOf(
       st.value(QStringLiteral("map/base")).toString().toStdString());
+  m_hillshade = st.value(QStringLiteral("map/hillshade"), false).toBool();
   m_zoom = std::min(m_zoom, maxZoom());
 
   auto *bar = new QHBoxLayout;
@@ -162,6 +169,14 @@ MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
     group->addAction(a);
     connect(a, &QAction::triggered, this, [this, i] { setBaseLayer(int(i)); });
   }
+  // Overlays, each on or off over whichever base layer is chosen.
+  menu->addSeparator();
+  m_hillshadeAct = menu->addAction(tr("Hillshade"));
+  m_hillshadeAct->setCheckable(true);
+  m_hillshadeAct->setChecked(m_hillshade);
+  m_hillshadeAct->setToolTip(
+      tr("Terrain shading over the map (Copernicus DEM GLO-30)"));
+  connect(m_hillshadeAct, &QAction::toggled, this, &MapWidget::setHillshade);
   // Downloaded archive maps: how much disk they may take, and a way to empty it.
   menu->addSeparator();
   auto *capMenu = menu->addMenu(tr("Downloaded map space"));
@@ -409,6 +424,15 @@ void MapWidget::setBaseLayer(int index) {
   update();
 }
 
+void MapWidget::setHillshade(bool on) {
+  m_hillshade = on;
+  QSettings().setValue(QStringLiteral("map/hillshade"), on);
+  if (m_hillshadeAct && m_hillshadeAct->isChecked() != on)
+    m_hillshadeAct->setChecked(on);
+  m_overlayError.clear();
+  update();
+}
+
 // ---------------------------------------------------------------------------
 // Tiles
 // ---------------------------------------------------------------------------
@@ -434,7 +458,7 @@ void MapWidget::request(int layer, int z, int x, int y) {
 void MapWidget::pump() {
   while (m_active < kMaxConnections && !m_queue.isEmpty()) {
     const Tile t = m_queue.takeFirst();
-    if (maplayers::baseLayers()[size_t(t.layer)].archive) {
+    if (maplayers::layerAt(t.layer).archive) {
       ++m_active;
       sourceFor(t.layer, t.z)->requestTile(t.z, t.x, t.y);
       continue;
@@ -462,7 +486,7 @@ void MapWidget::pump() {
 
 PmTilesSource *MapWidget::sourceFor(int layer, int z) {
   // A layer may split its zooms over two archives: one source for each.
-  const auto &l = maplayers::baseLayers()[size_t(layer)];
+  const auto &l = maplayers::layerAt(layer);
   const char *const archiveUrl = maplayers::sourceUrlFor(l, z);
   const int key = layer * 2 + (archiveUrl != l.url ? 1 : 0);
   if (PmTilesSource *s = m_sources.value(key))
@@ -500,14 +524,25 @@ void MapWidget::onArchiveTile(int layer, int z, int x, int y,
   --m_active;
   const quint64 k = keyOf(layer, z, x, y);
   m_inFlight.remove(k);
+  const bool overlay = maplayers::isOverlay(layer);
   QImage img;
   if (img.loadFromData(bytes)) {
-    m_tiles.insert(k, new QPixmap(QPixmap::fromImage(img)));
-    m_failures = 0;
-    m_lastError.clear();
+    // A hillshade tile (518 x 518) weighs about four base tiles in the cache.
+    const int cost = std::max(1, img.width() * img.height() / (256 * 256));
+    m_tiles.insert(k, new QPixmap(QPixmap::fromImage(img)), cost);
+    if (overlay) {
+      m_overlayError.clear();
+    } else {
+      m_failures = 0;
+      m_lastError.clear();
+    }
   } else {
-    ++m_failures;
-    m_lastError = tr("a map tile could not be decoded");
+    // An overlay's trouble is its own line on the map, not "tiles unavailable"
+    // for the base map underneath.
+    (overlay ? m_overlayError : m_lastError) =
+        tr("a map tile could not be decoded");
+    if (!overlay)
+      ++m_failures;
     m_failedAtMs.insert(k, QDateTime::currentMSecsSinceEpoch());
   }
   pump();
@@ -529,8 +564,12 @@ void MapWidget::onArchiveFailed(int layer, int z, int x, int y,
   --m_active;
   const quint64 k = keyOf(layer, z, x, y);
   m_inFlight.remove(k);
-  ++m_failures;
-  m_lastError = why;
+  if (maplayers::isOverlay(layer)) {
+    m_overlayError = why;
+  } else {
+    ++m_failures;
+    m_lastError = why;
+  }
   m_failedAtMs.insert(k, QDateTime::currentMSecsSinceEpoch());
   pump();
   update();
@@ -569,14 +608,26 @@ void MapWidget::drawTiles(QPainter &p) {
   m_queue.clear();
   p.fillRect(rect(), palette().window());
   drawLayer(p, m_base);
+  if (m_hillshade && m_online) {
+    // Terrain shading multiplied over the map: flat ground (a mid-light gray)
+    // dims it a little, slopes facing away from the light more, the lit ones
+    // not at all.
+    p.save();
+    p.setCompositionMode(QPainter::CompositionMode_Multiply);
+    p.setOpacity(kHillshadeOpacity);
+    drawLayer(p, maplayers::overlayLayerIndex(0));
+    p.restore();
+  }
   pump();
 }
 
 void MapWidget::drawLayer(QPainter &p, int layer) {
+  const auto &lay = maplayers::layerAt(layer);
+  const bool overlay = maplayers::isOverlay(layer);
 
   // Past the layer's deepest tiles the deepest ones are drawn scaled up:
   // `tz` is the zoom tiles are read at, a tile is `tsd` px on screen.
-  const int tz = std::min(m_zoom, tileMaxZoom());
+  const int tz = std::min(m_zoom, std::min(webmerc::kMaxZoom, lay.maxZoom));
   const int n = webmerc::tileCount(tz);
   const QPointF c = centerWorld();
   const double left = c.x() - width() / 2.0, top = c.y() - height() / 2.0;
@@ -596,7 +647,8 @@ void MapWidget::drawLayer(QPainter &p, int layer) {
                        tsd);
       const QPixmap *pm = tileFor(layer, tz, wx, ty);
       if (pm) {
-        p.drawPixmap(dst, *pm, QRectF(pm->rect()));
+        const auto in = maplayers::innerOf(pm->width(), lay.edgePx);
+        p.drawPixmap(dst, *pm, QRectF(in.offset, in.offset, in.size, in.size));
         continue;
       }
       request(layer, tz, wx, ty);
@@ -606,13 +658,14 @@ void MapWidget::drawLayer(QPainter &p, int layer) {
         const QPixmap *par = tileFor(layer, tz - dz, wx >> dz, ty >> dz);
         if (!par)
           continue;
-        const int sub = ts >> dz;
-        const QRectF src((wx & ((1 << dz) - 1)) * sub,
-                         (ty & ((1 << dz) - 1)) * sub, sub, sub);
+        const auto in = maplayers::innerOf(par->width(), lay.edgePx);
+        const int sub = in.size >> dz;
+        const QRectF src(in.offset + (wx & ((1 << dz) - 1)) * sub,
+                         in.offset + (ty & ((1 << dz) - 1)) * sub, sub, sub);
         p.drawPixmap(dst, *par, src);
         drew = true;
       }
-      if (!drew) {
+      if (!drew && !overlay) {
         p.setPen(grid);
         p.drawRect(dst);
       }
@@ -724,6 +777,8 @@ void MapWidget::drawOverlay(QPainter &p) {
     note = tr("Tiles unavailable: %1").arg(m_lastError);
   if (!note.isEmpty())
     block(note, false);
+  if (m_hillshade && m_online && !m_overlayError.isEmpty())
+    block(tr("Hillshade unavailable: %1").arg(m_overlayError), false);
 
   // Scale bar.
   const double mpp = webmerc::metersPerPixel(m_centerLat, m_zoom);
@@ -751,8 +806,10 @@ void MapWidget::drawOverlay(QPainter &p) {
     const QString a = attributionText();
     // A long credit (some licences ask for a sentence) wraps instead of
     // running off the panel.
-    const QRect r = fm.boundingRect(QRect(0, 0, std::max(40, width() - 14), 0),
-                                    Qt::TextWordWrap, a)
+    // It stays clear of the scale bar's label at the left (its bar is up to
+    // 140 px wide), which a credit with the DEM's line added would cover.
+    const int creditW = std::max(40, width() - (a.size() > 120 ? 160 : 14));
+    const QRect r = fm.boundingRect(QRect(0, 0, creditW, 0), Qt::TextWordWrap, a)
                         .adjusted(-5, -2, 5, 2);
     const QRect at(width() - r.width() - 2, height() - r.height() - 2,
                    r.width(), r.height());
