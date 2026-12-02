@@ -7,6 +7,10 @@
 // through its qwebp image plugin, a separate package. This test fails on a
 // build host (Linux or Windows CI, a developer machine) that lacks it, and
 // checks that PmTilesSource says so when it opens a WebP archive.
+//
+// The cases that need the plugin SKIP where it is missing (a developer
+// machine), unless NAVIGATOR_REQUIRE_WEBP=1, which CI sets so that a runner or
+// release image without the plugin fails hard.
 
 #include <QtTest>
 
@@ -63,19 +67,32 @@ QByteArray webpHeader() {
   return h;
 }
 
+bool webpRequired() {
+  return qEnvironmentVariable("NAVIGATOR_REQUIRE_WEBP") == "1";
+}
+bool qtHasWebp() {
+  return QImageReader::supportedImageFormats().contains("webp");
+}
+
 } // namespace
 
 class TstWebpDecode : public QObject {
   Q_OBJECT
 private slots:
   void qtListsWebp() {
-    QVERIFY2(QImageReader::supportedImageFormats().contains("webp"),
+    if (!qtHasWebp() && !webpRequired())
+      QSKIP("Qt has no WebP reader (qt6-image-formats-plugins); "
+            "NAVIGATOR_REQUIRE_WEBP=1 makes this a failure");
+    QVERIFY2(qtHasWebp(),
              "Qt has no WebP reader: install the Qt image-formats plugins "
              "(Debian qt6-image-formats-plugins, MSYS2 "
              "mingw-w64-ucrt-x86_64-qt6-imageformats)");
   }
 
   void aRealHillshadeTileDecodes() {
+    if (!qtHasWebp() && !webpRequired())
+      QSKIP("Qt has no WebP reader (qt6-image-formats-plugins); "
+            "NAVIGATOR_REQUIRE_WEBP=1 makes this a failure");
     QFile f(QStringLiteral(NAV_TEST_DATA_DIR
                            "/hillshade/hillshade-z5-x23-y13.webp"));
     QVERIFY(f.open(QIODevice::ReadOnly));

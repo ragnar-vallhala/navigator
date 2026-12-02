@@ -130,6 +130,7 @@ jobs:
         # engine finds it on the first search path.
         env:
           QT_QPA_PLATFORM: offscreen
+          NAVIGATOR_REQUIRE_WEBP: "1" # tst_webp_decode fails, not skips, without qwebp
         run: |
           cp vayu-sitl-sdk/lib/libvayu_sitl.so navigator/build-tidy/
           ctest --test-dir navigator/build-tidy --output-on-failure
@@ -588,6 +589,7 @@ jobs:
       - name: ctest
         env:
           QT_QPA_PLATFORM: offscreen
+          NAVIGATOR_REQUIRE_WEBP: "1" # tst_webp_decode fails, not skips, without qwebp
         run: ctest --test-dir build-win --output-on-failure
       - name: Water cache thread cases, 200 runs
         # tst_waterfield's thread case hung once for 300 s on this job (11 green
