@@ -61,7 +61,8 @@ Every event has `t_us` (int, µs) and `kind`.
 | `start` | none | right after the header (`t_us` 0) |
 | `rc` | `channels` (int array, µs, order roll, pitch, throttle, yaw, arm, ch6), `source` (`"joystick"`, `"uart"`, or `"disabled"` when RC is switched off in the UI) | when a channel changes, and at least every 100 ms (10 Hz) otherwise while the run is live. Analog channels (roll, pitch, throttle, yaw) count as changed only when they differ by more than 2 µs from the last *written* value (joystick jitter is ignored, slow drift is not); any change of the arm channel or ch6 counts |
 | `mode` | `from` (string or null for the first report), `to`, `source` (`"rc"` or `"gcs"`) | the firmware reports a different flight mode (`STABILISE`, `ACRO`) or mode source |
-| `arm` | `armed` (bool) | the armed state seen in telemetry changes |
+| `arm` | `armed` (bool), `nav_state` (string or null: the vehicle's state, e.g. `ARMED`, `IN_AIR`, `STANDBY`) | the vehicle armed (reached `ARMED` or `IN_AIR`) or disarmed after having armed. Entering `FAILSAFE` is not an arm, see `failsafe` |
+| `failsafe` | `from` (string or null: the state it left), `while_armed` (bool: it had armed before) | the vehicle entered `FAILSAFE`. `STANDBY` to `FAILSAFE` (no RC signal, for example the sim with no joystick) has `while_armed` false and no `arm` event |
 | `fault` | `id` (string), `active` (bool), `detail` (string or null) | a simulator fault is injected (`active` true) or cleared |
 | `marker` | `text` (string) | the user pressed **Add marker** (or called `SimulatorWidget::addMarker`) |
 | `stop` | `reason` (`"user"`, `"fault"`, `"exit"`) | the run ends: Stop pressed, the engine worker died, or Navigator closing |
@@ -75,7 +76,7 @@ changes other than STABILISE/ACRO.
 
 ## Example
 
-From a real 3.4 s run (the `rc` stream is cut to its first sample):
+From a real 3.4 s run (the `rc` stream is cut to its first sample). It was recorded before `arm` carried `nav_state` and before the `failsafe` kind existed; its `arm` at 1.8 s, with the sticks at rest, is probably the `STANDBY` to `FAILSAFE` case that no longer counts as an arm:
 
 ```json
 {"app_version":"1.0.0","gt_file":"gt-2026-11-15_00-24-26.bin","module_build_id":"v0.2.1 2026-11-10","run_id":"2026-11-15_00-24-26","schema":"nav-flight-events/1","sdk_version":4,"t0_unix_ms":1794682466897,"vehicle_sha256":"83fe75e2815ce9413ffecaa42b106e11d49efc802aa47877dacb8a6f285f55fc","world_preset":null,"world_seed":1337}

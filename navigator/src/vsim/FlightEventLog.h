@@ -74,7 +74,12 @@ public:
   bool rc(qint64 tUs, const QVector<int> &channels, const QString &source);
   bool mode(qint64 tUs, const QString &from, const QString &to,
             const QString &source = {}); // source: rc | gcs
-  bool arm(qint64 tUs, bool armed);
+  // `navState`: the vehicle's state name at that moment (HEARTBEAT.nav_state),
+  // so a log reader can tell ARMED / IN_AIR from anything else.
+  bool arm(qint64 tUs, bool armed, const QString &navState = {});
+  // The vehicle entered FAILSAFE. `from` is the state it left (null if none
+  // was known); `whileArmed` is whether it had armed before.
+  bool failsafe(qint64 tUs, const QString &from, bool whileArmed);
   bool fault(qint64 tUs, const QString &id, bool active,
              const QString &detail = {});
   bool start(qint64 tUs);

@@ -46,6 +46,7 @@
 #include "core/GpsStatus.h"
 #include <QPointer>
 #include "Drone3DWidget.h"   // Added
+#include "NavState.h" // ArmTracker: what the vehicle did vs what the UI shows
 #include "TelemetryEngine.h" // owns DroneProtocol + the VehicleState store
 #include "TimeSyncEstimator.h" // NTP clock-sync filter for the time-sync handshake
 #include "ImuPanel.h"
@@ -317,7 +318,9 @@ private:
   static constexpr int kSyncFastMs = 400; // acquisition period until locked
 
   // ---- State ----
-  bool m_armed = false;
+  bool m_armed =
+      false; // the UI rule (navstate::armed): ARMED, IN_AIR, FAILSAFE
+  navstate::ArmTracker m_armTrack; // ARMED / IN_AIR reached, for events
   params::ParamService *m_params = nullptr; // the vehicle parameter service
 #ifdef NAVIGATOR_HAS_SITL
   params::ParamApplier *m_applier = nullptr; // the autotune Apply writes through it
