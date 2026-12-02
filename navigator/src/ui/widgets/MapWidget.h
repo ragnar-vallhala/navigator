@@ -43,6 +43,8 @@
 #include <QWidget>
 #include <memory>
 
+class QAction;
+
 class QNetworkAccessManager;
 class PmTilesSource;
 class AsyncTileCache;
@@ -75,6 +77,9 @@ public:
 
   int baseLayer() const { return m_base; }
   void setBaseLayer(int index);
+  // Terrain shading drawn over the base layer (the hillshade archive).
+  bool hillshade() const { return m_hillshade; }
+  void setHillshade(bool on);
 
   // The downloaded-archive tile cache (PMTiles layers): what it holds, its
   // size limit, and a way to empty it.
@@ -146,6 +151,8 @@ private:
   bool m_follow = true;
   bool m_online = true;
   int m_base = 0; // index into maplayers::baseLayers()
+  bool m_hillshade = false;
+  QString m_overlayError; // why the hillshade tiles failed; "" = none
   bool m_dragging = false;
   QRect m_creditRect;           // where the credit was drawn last; empty = none
   bool m_creditPressed = false; // a press that began on a linked credit
@@ -161,4 +168,5 @@ private:
   QToolButton *m_followBtn = nullptr;
   QToolButton *m_onlineBtn = nullptr;
   QToolButton *m_layerBtn = nullptr;
+  QAction *m_hillshadeAct = nullptr;
 };
