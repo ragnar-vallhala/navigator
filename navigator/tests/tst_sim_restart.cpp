@@ -40,6 +40,7 @@
 #include "CommandCodec.h"
 #include "CommandRetrier.h"
 #include "SimWorker.h"
+#include "SitlArmReady.h"
 #include "SitlModule.h"
 
 #include "navlink_msgs.h"
@@ -207,6 +208,7 @@ void TstSimRestart::initTestCase() {
   g_handlers = navlink_handlers_t{};
   g_handlers.on_command_ack = &onAck;
   g_handlers.on_time_sync = &onTimeSync;
+  g_handlers.on_failsafe_status = &sitltest::onFailsafeStatus;
   ready_ = true;
 }
 
@@ -399,7 +401,19 @@ void TstSimRestart::stopStartTwice() {
              qPrintable(tag + ": flight-mode command did not end ACK OK"));
 
     const int feeders = openersOf(slave_); // checked after the arm window
-    // ---- arm: switch up with the throttle low arms once and stays armed
+    // ---- arm: switch up with the throttle low arms once and stays armed.
+    // The FC decides an arm on the switch's UP EDGE only, and a refusal latches
+    // until the switch goes down and up again. The switch has been down since
+    // Start, so wait until the FC itself reports no refusal (preflight needs a
+    // still window and a baro sample first), then raise it. Not a fixed sleep:
+    // how long that takes depends on the engine and the machine.
+    {
+      qint64 waited = 0;
+      const QString why = sitltest::waitFcReadyToArm(20000, &waited);
+      QVERIFY2(why.isEmpty(), qPrintable(tag + ": " + why));
+      qInfo("%s: FC ready to arm after %lld ms", tag.constData(),
+            (long long)waited);
+    }
     rc_.arm.store(2000);
     QTest::qWait(500); // let the firmware take it
     const std::vector<Sample> armed = window(2.0);

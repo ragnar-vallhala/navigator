@@ -30,6 +30,7 @@
 #include "AirframePresets.h"
 #include "CommandCodec.h"
 #include "SimWorker.h"
+#include "SitlArmReady.h"
 #include "SitlModule.h"
 
 #include "navlink_msgs.h"
@@ -199,6 +200,7 @@ void TstAirframeFlight::initTestCase() {
   navlink_parser_init(&g_parser);
   g_handlers = navlink_handlers_t{};
   g_handlers.on_command_ack = &onAck;
+  g_handlers.on_failsafe_status = &sitltest::onFailsafeStatus;
   g_handlers.on_time_sync = &onTimeSync;
 
   sim_ = new vsim::SimWorker;
@@ -427,6 +429,13 @@ bool TstAirframeFlight::takeoff(const vsim::AirframePreset &p) {
   rc_.roll = rc_.pitch = rc_.yaw = 1500;
   sim_->sendResetPose(0, 0, -0.05f);
   configure(p);
+  // The switch has been down since the top of this function. The FC decides an
+  // arm on the up edge only, so raise it once the FC says it would accept it.
+  const QString why = sitltest::waitFcReadyToArm();
+  if (!why.isEmpty()) {
+    qWarning("takeoff: %s", qPrintable(why));
+    return false;
+  }
   rc_.arm = 2000;
   waitSim(0.5);
   std::vector<Sample> climb;

@@ -810,7 +810,7 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
       ${SRC}/protocol/CommandCodec.cpp ${SRC}/protocol/CommandCodec.h
       ${SRC}/core/crc.cpp)
   target_include_directories(tst_sim_restart PRIVATE
-      ${SRC}/vsim ${SRC}/ui/widgets ${VAYU_SITL_SDK})
+      ${SRC}/vsim ${SRC}/ui/widgets ${SRC}/core ${VAYU_SITL_SDK})
   target_link_libraries(tst_sim_restart PRIVATE navlink_codec)
   if(WIN32)
     target_link_libraries(tst_sim_restart PRIVATE winmm)
