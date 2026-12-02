@@ -25,6 +25,8 @@
 // Rule: ARMED, IN_AIR and FAILSAFE are armed; UNINITIALIZED, INIT, STANDBY,
 // PREARM, TERMINATED and CALIBRATING are not; any other value is UNKNOWN and
 // counts as armed (fail safe: locks stay on, a disarm needs confirmation).
+#include "navlink_msgs.h"
+
 #include <QString>
 #include <cstdint>
 
@@ -47,7 +49,9 @@ inline const char *name(uint8_t navState) {
 inline bool armed(uint8_t navState) {
   if (!known(navState))
     return true;
-  return navState == 4 || navState == 5 || navState == 6;
+  return navState == NAVLINK_NAV_STATE_ARMED ||
+         navState == NAVLINK_NAV_STATE_IN_AIR ||
+         navState == NAVLINK_NAV_STATE_FAILSAFE;
 }
 
 // Same rule from a state name; `ok` is false for text that is not a state name
@@ -101,11 +105,13 @@ class ArmTracker {
 public:
   ArmEdges update(uint8_t navState) {
     ArmEdges e;
-    e.failsafe = navState == 6 && m_last != 6;
-    if (navState == 4 || navState == 5) {
+    e.failsafe = navState == NAVLINK_NAV_STATE_FAILSAFE &&
+                 m_last != NAVLINK_NAV_STATE_FAILSAFE;
+    if (navState == NAVLINK_NAV_STATE_ARMED ||
+        navState == NAVLINK_NAV_STATE_IN_AIR) {
       e.armed = !m_armed;
       m_armed = true;
-    } else if (known(navState) && navState != 6) {
+    } else if (known(navState) && navState != NAVLINK_NAV_STATE_FAILSAFE) {
       e.disarmed = m_armed;
       m_armed = false;
     }

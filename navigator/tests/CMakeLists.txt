@@ -818,6 +818,24 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
   set_tests_properties(tst_sim_restart PROPERTIES
       ENVIRONMENT "QT_QPA_PLATFORM=offscreen;VAYU_SITL_MODULE=${CMAKE_BINARY_DIR}/libvayu_sitl${CMAKE_SHARED_MODULE_SUFFIX}"
       TIMEOUT 120)
+
+  navigator_test(tst_sim_arm_refusal
+      tst_sim_arm_refusal.cpp
+      ${SRC}/vsim/SitlModule.cpp ${SRC}/vsim/SitlModule.h
+      ${SRC}/vsim/VfsDir.cpp ${SRC}/vsim/VfsDir.h
+      ${SRC}/vsim/SimWorker.cpp ${SRC}/vsim/SimWorker.h
+      ${SRC}/vsim/procgen/TreeColliderWindow.cpp
+      ${SRC}/protocol/CommandCodec.cpp ${SRC}/protocol/CommandCodec.h
+      ${SRC}/core/crc.cpp)
+  target_include_directories(tst_sim_arm_refusal PRIVATE
+      ${SRC}/vsim ${SRC}/ui/widgets ${SRC}/core ${VAYU_SITL_SDK})
+  target_link_libraries(tst_sim_arm_refusal PRIVATE navlink_codec)
+  if(WIN32)
+    target_link_libraries(tst_sim_arm_refusal PRIVATE winmm)
+  endif()
+  set_tests_properties(tst_sim_arm_refusal PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;VAYU_SITL_MODULE=${CMAKE_BINARY_DIR}/libvayu_sitl${CMAKE_SHARED_MODULE_SUFFIX}"
+      TIMEOUT 120)
 endif()
 
 # ---- Workspace manager (docking layer behind the workspace mock) -----------
