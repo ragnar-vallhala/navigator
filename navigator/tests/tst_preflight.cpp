@@ -320,6 +320,57 @@ private slots:
     QCOMPARE(verdict(evaluate(v, kNow)), Verdict::NotReady);
   }
 
+  // FAILSAFE_STATUS is sent at 1 Hz: a gap of 0.9 to 1.4 s between frames is
+  // normal (jitter, the sim's pacing, a late frame) and must not turn the
+  // FC-derived lines to "unknown".
+  void failsafeStatusRidesOutAOneHertzFeed() {
+    for (qint64 gap : {0, 100, 900, 1000, 1100, 1400, 2400, 3499}) {
+      VehicleState v = healthy();
+      v.lastFailsafeMs = kNow - gap;
+      QVERIFY2(failsafeFresh(v, kNow), qPrintable(QString::number(gap)));
+      QVERIFY(statusOf(v, "fcarm") != Status::Unknown);
+      QCOMPARE(verdict(evaluate(v, kNow)), Verdict::Ready);
+      QVERIFY(standingLine(failsafeFresh(v, kNow), true, 0).isEmpty());
+      v.failsafe.chkOff = NAVLINK_PREFLIGHT_CHECK_GPS;
+      QCOMPARE(standingLine(failsafeFresh(v, kNow), true, v.failsafe.chkOff),
+               QStringLiteral("1 preflight check disabled"));
+    }
+  }
+
+  // A feed that stops does go unknown, at 3.5 s, not before and not after.
+  void failsafeStatusGoesUnknownWhenTheFeedStops() {
+    VehicleState v = healthy();
+    v.lastFailsafeMs = kNow - kFailsafeFreshMs + 1;
+    QVERIFY(failsafeFresh(v, kNow));
+    v.lastFailsafeMs = kNow - kFailsafeFreshMs;
+    QVERIFY(!failsafeFresh(v, kNow));
+    QCOMPARE(statusOf(v, "fcarm"), Status::Unknown);
+    QCOMPARE(standingLine(failsafeFresh(v, kNow), true, 0),
+             QStringLiteral("disabled checks: unknown"));
+    v.lastFailsafeMs = 0; // never one
+    QVERIFY(!failsafeFresh(v, kNow));
+    v.lastFailsafeMs = kNow + 5; // a stamp from the future is not fresh
+    QVERIFY(!failsafeFresh(v, kNow));
+  }
+
+  // The longer window must not keep a dead link reading as "checks fine":
+  // once ATT and IMU stop (1 s), the FC's last status is no longer believed,
+  // even though it is far inside 3.5 s.
+  void deadLinkIsNotFreshInsideTheLongWindow() {
+    VehicleState v = healthy();
+    v.lastFailsafeMs = kNow - 200;
+    v.lastAttMs = v.lastImuMs = kNow - kFreshMs; // link stopped 1 s ago
+    QVERIFY(!failsafeFresh(v, kNow));
+    QCOMPARE(statusOf(v, "fcarm"), Status::Unknown);
+    QCOMPARE(verdict(evaluate(v, kNow)), Verdict::NotReady);
+    // Either fast feed alone keeps the link live.
+    v.lastImuMs = kNow - 100;
+    QVERIFY(failsafeFresh(v, kNow));
+    v.lastImuMs = kNow - kFreshMs;
+    v.lastAttMs = kNow - 100;
+    QVERIFY(failsafeFresh(v, kNow));
+  }
+
   void armedOrFailsafeStateIsNotReady() {
     VehicleState v = healthy();
     v.armed = true;
