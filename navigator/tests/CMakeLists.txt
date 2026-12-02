@@ -1100,3 +1100,16 @@ if(TARGET Navigator AND TARGET navigator_workspace)
   target_link_libraries(tst_panel_real_min PRIVATE ${_pr_lib})
   set_tests_properties(tst_panel_real_min PROPERTIES TIMEOUT 120)
 endif()
+
+# ---- WebP decode: Qt's qwebp plugin must be installed ------------------------
+# The hillshade overlay is WebP. Fails on a build host without the Qt
+# image-formats plugins (Linux CI, Windows CI) before a release ships without.
+navigator_test(tst_webp_decode
+    tst_webp_decode.cpp
+    ${SRC}/core/PmTilesSource.cpp
+    ${SRC}/core/PmTiles.cpp
+)
+target_include_directories(tst_webp_decode PRIVATE ${SRC}/core)
+target_link_libraries(tst_webp_decode PRIVATE ZLIB::ZLIB)
+target_compile_definitions(tst_webp_decode PRIVATE
+    NAV_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")

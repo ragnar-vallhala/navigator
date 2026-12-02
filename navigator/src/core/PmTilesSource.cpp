@@ -18,6 +18,7 @@
 #include "PmTilesSource.h"
 
 #include <QDateTime>
+#include <QImageReader>
 
 #include <limits>
 #include <utility>
@@ -29,13 +30,27 @@ bool inside(quint64 off, quint64 len, quint64 total) {
 bool supported(pmtiles::Compression c) {
   return c == pmtiles::Compression::None || c == pmtiles::Compression::Gzip;
 }
+// The QImageReader name of a raster tile type (parseHeader's checked type).
+const char *formatName(pmtiles::TileType t) {
+  return t == pmtiles::TileType::Png    ? "png"
+         : t == pmtiles::TileType::Jpeg ? "jpeg"
+                                        : "webp";
+}
+bool qtCanDecode(const QByteArray &format) {
+  return QImageReader::supportedImageFormats().contains(format);
+}
 } // namespace
 
 PmTilesSource::PmTilesSource(std::unique_ptr<RangeReader> reader,
                              QObject *parent)
-    : QObject(parent), m_reader(std::move(reader)) {}
+    : QObject(parent), m_reader(std::move(reader)),
+      m_canDecode(&qtCanDecode) {}
 
 PmTilesSource::~PmTilesSource() = default;
+
+void PmTilesSource::setFormatCheck(FormatCheck check) {
+  m_canDecode = check ? std::move(check) : FormatCheck(&qtCanDecode);
+}
 
 void PmTilesSource::fail(const QString &why) {
   m_state = State::Failed;
@@ -91,6 +106,10 @@ void PmTilesSource::onHead(const RangeResult &r) {
       h->tileType != pmtiles::TileType::Jpeg &&
       h->tileType != pmtiles::TileType::Webp)
     return fail(tr("not a raster archive (png, jpeg or webp)"));
+  if (const QByteArray fmt = formatName(h->tileType); !m_canDecode(fmt))
+    return fail(tr("this build cannot decode %1 map tiles: the Qt %1 image "
+                   "plugin is missing (WebP: qt6-image-formats-plugins)")
+                    .arg(QString::fromLatin1(fmt).toUpper()));
   if (!supported(h->internalCompression) || !supported(h->tileCompression))
     return fail(tr("archive uses a compression this build cannot read"));
   if (h->rootLength == 0 || h->rootLength > quint64(pmtiles::kMaxInflated))
