@@ -2202,9 +2202,14 @@ void SimulatorWidget::setFlightModeStatus(quint8 mode, quint8 source) {
     m_hud->setFlightMode(modeStr); // show it in the viewport HUD too
 }
 
-void SimulatorWidget::noteArmed(bool armed) {
+void SimulatorWidget::noteArmed(bool armed, const QString &navState) {
   if (m_events.isOpen())
-    m_events.arm(runUs(), armed);
+    m_events.arm(runUs(), armed, navState);
+}
+
+void SimulatorWidget::noteFailsafe(const QString &from, bool whileArmed) {
+  if (m_events.isOpen())
+    m_events.failsafe(runUs(), from, whileArmed);
 }
 
 void SimulatorWidget::addMarker(const QString &text) {

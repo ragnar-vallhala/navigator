@@ -1920,10 +1920,20 @@ void MainWindow::onUiTimer() {
 
   // Sparse pills + arm state — edge-guarded so we only restyle on change.
   if (feedActive) {
+    // What the vehicle did on this state change, as opposed to what the arm UI
+    // below shows: FAILSAFE counts as armed there (DISARM stays available), but
+    // STANDBY -> FAILSAFE never armed, so it is no arm event.
+    navstate::ArmEdges edges;
     if (!s.vehicleState.isEmpty() && s.vehicleState != m_lastPushedState) {
       const bool enteringFailsafe = s.vehicleState.contains("FAILSAFE") &&
                                     !m_lastPushedState.contains("FAILSAFE");
+      const QString leftState = m_lastPushedState;
       m_lastPushedState = s.vehicleState;
+      edges = m_armTrack.updateByName(s.vehicleState);
+#ifdef NAVIGATOR_HAS_SITL
+      if (edges.failsafe && m_simulatorWidget)
+        m_simulatorWidget->noteFailsafe(leftState, edges.failsafeWhileArmed);
+#endif
       applyVehicleStatePill(s.vehicleState);
       if (m_calibrationWidget)
         m_calibrationWidget->setVehicleState(s.vehicleState);
@@ -1932,24 +1942,31 @@ void MainWindow::onUiTimer() {
         Notify::error(this, tr("FAILSAFE"));
       }
     }
+    // The arm UI: buttons, locks, the faults panel. FAILSAFE counts as armed.
     if (s.armed != m_armed) {
       m_armed = s.armed;
       refreshXferAvailability();
-#ifdef NAVIGATOR_HAS_SITL
-      if (m_simulatorWidget)
-        m_simulatorWidget->noteArmed(m_armed);
-#endif
       if (m_faultsPanel)
         m_faultsPanel->setArmed(m_armed);
       if (m_toolbar)
         m_toolbar->setArmState(m_armed);
-      m_chime.play(m_armed ? ChimeAudio::Kind::Arm : ChimeAudio::Kind::Disarm);
+    }
+    // The vehicle actually armed (ARMED / IN_AIR reached) or disarmed after
+    // having armed: the toast, the chime, the home point and the event log.
+    // Independent of the UI flag above, which FAILSAFE -> ARMED leaves set.
+    if (edges.armed || edges.disarmed) {
+#ifdef NAVIGATOR_HAS_SITL
+      if (m_simulatorWidget)
+        m_simulatorWidget->noteArmed(edges.armed, s.vehicleState);
+#endif
+      m_chime.play(edges.armed ? ChimeAudio::Kind::Arm
+                               : ChimeAudio::Kind::Disarm);
       // Home is where the vehicle armed, if the receiver had a position then.
-      if (m_armed && m_mapWidget &&
+      if (edges.armed && m_mapWidget &&
           gpsstatus::isFresh(s.lastGpsMs, nowMs) &&
           gpsstatus::hasPosition(s.gps))
         m_mapWidget->setHome(s.gps.latE7 / 1e7, s.gps.lonE7 / 1e7);
-      if (m_armed)
+      if (edges.armed)
         Notify::ok(this, tr("Armed"));
       else
         Notify::info(this, tr("Disarmed"));
