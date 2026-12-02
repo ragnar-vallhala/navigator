@@ -1801,8 +1801,7 @@ void MainWindow::onUiTimer() {
       s.lastBatteryMs != 0 && (nowMs - s.lastBatteryMs) < kTelemetryStaleMs;
   // FAILSAFE_STATUS: what the FC itself decided. Fresh = one arrived recently;
   // never before the first (that reads "unknown", not OK).
-  const bool fsFresh =
-      s.lastFailsafeMs != 0 && (nowMs - s.lastFailsafeMs) < kTelemetryStaleMs;
+  const bool fsFresh = preflight::failsafeFresh(s, nowMs);
   if (m_batteryCalibDialog) {
     // Counts are evidence of the divider whether or not a pack is PRESENT.
     const uint8_t f = s.battery.flags;
