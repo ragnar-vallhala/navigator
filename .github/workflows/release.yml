@@ -130,6 +130,7 @@ jobs:
           packages: >-
             cmake ninja-build curl file desktop-file-utils
             qt6-base-dev qt6-base-private-dev qt6-base-dev-tools qt6-serialport-dev
+            qt6-image-formats-plugins
             libgl1-mesa-dev libassimp-dev libpulse-dev
             libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
             libxcb-render-util0 libxcb-shape0 libxcb-xkb1
@@ -243,6 +244,7 @@ jobs:
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-qt6-base
             mingw-w64-ucrt-x86_64-qt6-serialport
+            mingw-w64-ucrt-x86_64-qt6-imageformats
             git curl unzip
       - name: Configure + build (Release, GCS-only)
         # As the windows job of ci.yml; SITL needs a POSIX host.

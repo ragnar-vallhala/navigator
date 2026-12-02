@@ -468,7 +468,8 @@ jobs:
           packages: >-
             cmake ninja-build python3-numpy
             qt6-base-dev qt6-base-private-dev qt6-base-dev-tools
-            qt6-serialport-dev libgl1-mesa-dev libassimp-dev libpulse-dev
+            qt6-serialport-dev qt6-image-formats-plugins
+            libgl1-mesa-dev libassimp-dev libpulse-dev
             xvfb libgl1-mesa-dri libxkbcommon-x11-0 libxcb-icccm4
             libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0
             libxcb-xkb1
@@ -577,6 +578,7 @@ jobs:
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-qt6-base
             mingw-w64-ucrt-x86_64-qt6-serialport
+            mingw-w64-ucrt-x86_64-qt6-imageformats
             git
       - name: Configure + build
         run: |

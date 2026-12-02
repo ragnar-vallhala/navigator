@@ -32,6 +32,7 @@
 #include <QObject>
 #include <QString>
 #include <QVector>
+#include <functional>
 #include <memory>
 #include <utility>
 
@@ -56,6 +57,14 @@ public:
   explicit PmTilesSource(std::unique_ptr<RangeReader> reader,
                          QObject *parent = nullptr);
   ~PmTilesSource() override;
+
+  // Whether this build can decode tiles of an image format ("png", "jpeg",
+  // "webp"). Default: Qt's QImageReader has a reader for it. A format with no
+  // reader (WebP needs Qt's qwebp image plugin, a separate package) fails the
+  // OPEN with a message, instead of every tile failing later as "could not be
+  // decoded". Replaceable so a test can stand in for a build without it.
+  using FormatCheck = std::function<bool(const QByteArray &format)>;
+  void setFormatCheck(FormatCheck check);
 
   // Start opening (reads the header and root directory). Safe to repeat.
   void open();
@@ -105,6 +114,7 @@ private:
   QVector<Pending> m_held;
   quint64 m_gen = 0;       // bumped when the archive is reopened
   qint64 m_failedAtMs = 0; // when it last failed to open
+  FormatCheck m_canDecode; // never empty after construction
 
   struct Waiter {
     Pending p;

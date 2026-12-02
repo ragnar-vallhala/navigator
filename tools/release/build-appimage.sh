@@ -83,6 +83,13 @@ PATH="$TOOLS_DIR:$PATH" "$TOOLS_DIR/linuxdeploy-x86_64.AppImage" \
   --custom-apprun "$here/packaging/linux/AppRun" \
   --plugin qt
 
+# The hillshade overlay is WebP; Qt reads it only through its qwebp plugin
+# (package qt6-image-formats-plugins). Fail the build if it did not get bundled.
+if ! find "$AD/usr" -name 'libqwebp.so' | grep -q .; then
+  echo "libqwebp.so is not in the AppDir: install qt6-image-formats-plugins" >&2
+  exit 1
+fi
+
 # --- licences ------------------------------------------------------------------
 doc="$AD/usr/share/doc/navigator"
 cp "$here/LICENSE.md" "$doc/LICENSE.md"
