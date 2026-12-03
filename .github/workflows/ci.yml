@@ -97,6 +97,11 @@ jobs:
         with:
           vayu-token: ${{ secrets.VAYU_RELEASE_TOKEN }}
           extra-packages: python3-numpy python3-pytest
+      - name: fetch-nav.sh SHA-256 pin checks (offline)
+        # release.yml pins the nav assets' hashes and fetch-nav.sh enforces
+        # them; the release workflow only runs on a tag, so its refusal
+        # logic is exercised here with a made-up asset.
+        run: bash tools/release/test-fetch-nav.sh
       - name: Headless SDK unit tests (wire drift vs vsim_proto.h)
         # navigator/headless-sdk hand-mirrors the vsim wire layer in Python.
         # tests/unit/test_wire_drift.py parses the static_assert sizes out of
