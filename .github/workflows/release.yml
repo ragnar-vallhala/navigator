@@ -60,6 +60,12 @@ env:
   # intended, an unverifiable binary is not bundled. fetch-nav.sh checks each
   # asset against the release's own SHA256SUMS.
   NAV_VERSION: '1.5.0'
+  # SHA-256 of that release's two assets, pinned like VAYU_SDK_SHA256 below:
+  # fetch-nav.sh also checks them against the release's own SHA256SUMS, but a
+  # replaced asset together with replaced sums would pass that alone. Bump
+  # both with NAV_VERSION (they are in the release's SHA256SUMS).
+  NAV_LINUX_SHA256: c2a257b19a4353f82b1f3a70d0c05c417feba4ddf234ca171e4cf0a3dc43b040
+  NAV_WIN64_SHA256: e41e99b70cbebab36c1efa27baf5adb93e7299cad6ea697eb5723093183bf331
   # Firmware the SITL module comes from: keep equal to VAYU_FW_VERSION in ci.yml.
   VAYU_FW_VERSION: v0.5.0
   # SHA-256 of that release's SDK tarball (see the qt-build action): a release
@@ -174,6 +180,9 @@ jobs:
           grep -q 'NAVIGATOR_HAS_SITL' navigator/build-rel/compile_commands.json \
             || { echo "SITL is off -- the SDK was not picked up"; exit 1; }
       - name: Fetch nav (pinned, checksum verified)
+        env:
+          NAV_SHA256: ${{ env.NAV_LINUX_SHA256 }}
+          NAV_REQUIRE_PIN: '1'
         run: tools/release/fetch-nav.sh linux "$NAV_VERSION" "$RUNNER_TEMP/nav"
       - name: Build the AppImage
         env:
@@ -257,6 +266,9 @@ jobs:
       - name: Bundle Navigator.exe with its Qt and runtime DLLs
         run: bash tools/windows/deploy-navigator-msys.sh "$PWD/build-win"
       - name: Fetch nav (pinned, checksum verified)
+        env:
+          NAV_SHA256: ${{ env.NAV_WIN64_SHA256 }}
+          NAV_REQUIRE_PIN: '1'
         run: tools/release/fetch-nav.sh windows "$NAV_VERSION" "$PWD/nav-win"
       - name: Licences and third-party notices
         env:
