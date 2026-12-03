@@ -57,8 +57,9 @@ env:
   # The build needs a tag that carries nav-<ver>-Linux.deb, nav-<ver>-win64.zip
   # and SHA256SUMS (nav PR #11 and later; v1.4.0 is the first). A tag from
   # before that layout makes the fetch step FAIL with an explanation: that is
-  # intended, an unverifiable binary is not bundled.
-  NAV_VERSION: '1.4.0'
+  # intended, an unverifiable binary is not bundled. fetch-nav.sh checks each
+  # asset against the release's own SHA256SUMS.
+  NAV_VERSION: '1.5.0'
   # Firmware the SITL module comes from: keep equal to VAYU_FW_VERSION in ci.yml.
   VAYU_FW_VERSION: v0.5.0
   # SHA-256 of that release's SDK tarball (see the qt-build action): a release
