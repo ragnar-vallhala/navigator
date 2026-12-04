@@ -59,13 +59,13 @@ env:
   # before that layout makes the fetch step FAIL with an explanation: that is
   # intended, an unverifiable binary is not bundled. fetch-nav.sh checks each
   # asset against the release's own SHA256SUMS.
-  NAV_VERSION: '1.5.0'
+  NAV_VERSION: '1.6.0'
   # SHA-256 of that release's two assets, pinned like VAYU_SDK_SHA256 below:
   # fetch-nav.sh also checks them against the release's own SHA256SUMS, but a
   # replaced asset together with replaced sums would pass that alone. Bump
   # both with NAV_VERSION (they are in the release's SHA256SUMS).
-  NAV_LINUX_SHA256: c2a257b19a4353f82b1f3a70d0c05c417feba4ddf234ca171e4cf0a3dc43b040
-  NAV_WIN64_SHA256: e41e99b70cbebab36c1efa27baf5adb93e7299cad6ea697eb5723093183bf331
+  NAV_LINUX_SHA256: 514e8087e6241d971f804cdb00b8a39cc94df7bc5f8efb15d6213c391ab1debf
+  NAV_WIN64_SHA256: 183f248040e8714995410c97346e0aaa9c56d665d994ba4068511ed1397e0924
   # Firmware the SITL module comes from: keep equal to VAYU_FW_VERSION in ci.yml.
   VAYU_FW_VERSION: v0.5.0
   # SHA-256 of that release's SDK tarball (see the qt-build action): a release

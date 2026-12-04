@@ -468,7 +468,7 @@ private:
   class QTimer *m_retryTimer = nullptr;
   QElapsedTimer m_retryClock;
   void persistWorld(const vsim::WorldConfig &w);
-  vsim::WorldConfig restoreWorld();
+  vsim::WorldConfig restoreWorld(bool freshInstall = false);
   void persistWind(const vsim::WindConfig &w);
   vsim::WindConfig restoreWind();
   void persistBaro(const vsim::BaroErrConfig &b);
