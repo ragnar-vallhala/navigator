@@ -523,27 +523,31 @@ target_link_libraries(tst_vegetation_assets PRIVATE navigator_vegetation)
 # the offscreen platform ctest uses, which crashes QOpenGLWidget/QOpenGLWindow.
 if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
   find_package(Qt6 REQUIRED COMPONENTS OpenGL OpenGLWidgets)
-  navigator_test(tst_sim_gl_context
-      tst_sim_gl_context.cpp
-      ${SRC}/vsim/SimRendererWidget.cpp ${SRC}/vsim/SimRendererWidget.h
-      ${SRC}/vsim/FarTerrain.cpp ${SRC}/vsim/FarTerrain.h
-      ${SRC}/vsim/TerrainMaterial.cpp ${SRC}/vsim/TerrainTextures.h
-      ${CMAKE_SOURCE_DIR}/resources/resources.qrc
-      ${SRC}/vsim/procgen/Noise.cpp ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp
-      ${SRC}/vsim/procgen/GroundCover.cpp
-      ${SRC}/ui/widgets/SimHudWidget.cpp ${SRC}/ui/widgets/SimHudWidget.h
-      ${SRC}/core/Units.cpp
-      ${SRC}/vsim/DroneModel.cpp)
-  target_include_directories(tst_sim_gl_context PRIVATE ${SRC}/vsim ${SRC}/ui/widgets ${VAYU_SITL_SDK})
-  target_link_libraries(tst_sim_gl_context PRIVATE Qt6::OpenGL Qt6::OpenGLWidgets)
-  if(NAVIGATOR_SIM_GRASS) # same renderer configuration as the app
-    target_sources(tst_sim_gl_context PRIVATE ${SRC}/vsim/GpuGrass.cpp)
-    target_compile_definitions(tst_sim_gl_context PRIVATE VAYU_SIM_GRASS=1)
-  endif()
-  target_sources(tst_sim_gl_context PRIVATE ${SRC}/vsim/VegetationRenderer.cpp ${SRC}/vsim/WaterRenderer.cpp ${SRC}/vsim/WaterRipples.cpp
-      ${SRC}/vsim/procgen/Vegetation.cpp ${SRC}/vsim/procgen/Noise.cpp
-      ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp ${SRC}/vsim/procgen/GroundCover.cpp)
-  target_link_libraries(tst_sim_gl_context PRIVATE navigator_vegetation)
+  # tst_sim_postfx: tone map / bloom / dither of the same renderer (PostFx.h).
+  foreach(_t tst_sim_gl_context tst_sim_postfx)
+    navigator_test(${_t}
+        ${_t}.cpp
+        ${SRC}/vsim/SimRendererWidget.cpp ${SRC}/vsim/SimRendererWidget.h
+        ${SRC}/vsim/PostFx.cpp ${SRC}/vsim/PostFx.h
+        ${SRC}/vsim/FarTerrain.cpp ${SRC}/vsim/FarTerrain.h
+        ${SRC}/vsim/TerrainMaterial.cpp ${SRC}/vsim/TerrainTextures.h
+        ${CMAKE_SOURCE_DIR}/resources/resources.qrc
+        ${SRC}/vsim/procgen/Noise.cpp ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp
+        ${SRC}/vsim/procgen/GroundCover.cpp
+        ${SRC}/ui/widgets/SimHudWidget.cpp ${SRC}/ui/widgets/SimHudWidget.h
+        ${SRC}/core/Units.cpp
+        ${SRC}/vsim/DroneModel.cpp)
+    target_include_directories(${_t} PRIVATE ${SRC}/vsim ${SRC}/ui/widgets ${VAYU_SITL_SDK})
+    target_link_libraries(${_t} PRIVATE Qt6::OpenGL Qt6::OpenGLWidgets)
+    if(NAVIGATOR_SIM_GRASS) # same renderer configuration as the app
+      target_sources(${_t} PRIVATE ${SRC}/vsim/GpuGrass.cpp)
+      target_compile_definitions(${_t} PRIVATE VAYU_SIM_GRASS=1)
+    endif()
+    target_sources(${_t} PRIVATE ${SRC}/vsim/VegetationRenderer.cpp ${SRC}/vsim/WaterRenderer.cpp ${SRC}/vsim/WaterRipples.cpp
+        ${SRC}/vsim/procgen/Vegetation.cpp ${SRC}/vsim/procgen/Noise.cpp
+        ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp ${SRC}/vsim/procgen/GroundCover.cpp)
+    target_link_libraries(${_t} PRIVATE navigator_vegetation)
+  endforeach()
 
   # Colliders match the rendered size (no GL context needed).
   navigator_test(tst_vegetation_scale
@@ -561,6 +565,7 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
       tst_vegetation_render.cpp
       ${SRC}/vsim/FarTerrain.cpp ${SRC}/vsim/FarTerrain.h
       ${SRC}/vsim/SimRendererWidget.cpp ${SRC}/vsim/SimRendererWidget.h
+      ${SRC}/vsim/PostFx.cpp ${SRC}/vsim/PostFx.h
       ${SRC}/vsim/VegetationRenderer.cpp ${SRC}/vsim/WaterRenderer.cpp ${SRC}/vsim/WaterRipples.cpp
       ${SRC}/vsim/TerrainMaterial.cpp ${SRC}/vsim/TerrainTextures.h
       ${CMAKE_SOURCE_DIR}/resources/resources.qrc

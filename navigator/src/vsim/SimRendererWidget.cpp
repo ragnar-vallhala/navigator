@@ -754,6 +754,7 @@ int SimRendererWidget::liveGlObjects() const {
   n += (prog_ ? 1 : 0) + (progLit_ ? 1 : 0) + (progLitEdge_ ? 1 : 0) + (progDepth_ ? 1 : 0) +
        (progSky_ ? 1 : 0);
   n += (shadowFbo_ ? 1 : 0) + (shadowTex_ ? 1 : 0);
+  n += postFx_ ? postFx_->liveObjects() : 0;
   n += terrainTex_.loaded() ? 6 : 0;
   if (veg_)
     n += veg_->liveObjects();
@@ -876,6 +877,10 @@ void SimRendererWidget::releaseGLResources(bool readBack) {
   if (water_)
     water_->releaseGL(); // bodies stay, GL objects rebuild on demand
   forEachMesh([](Mesh &m) { m.release(); });
+  if (postFx_)
+    postFx_->release();
+  postFx_.reset();
+  sceneFbo_ = 0;
   skyVao_.destroy();
   prog_.reset();
   progLit_.reset();
@@ -1141,6 +1146,15 @@ void SimRendererWidget::initResources() {
   }
   glLive_ = true;
   ++glInitCount_;
+  sceneFbo_ = 0;
+  postFx_.reset();
+  { // programs only; the targets are made on the first frame that uses them
+    auto pf = std::make_unique<PostFx>();
+    if (pf->init(context()))
+      postFx_ = std::move(pf);
+    else
+      qWarning("[SimRenderer] post-fx unavailable -> drawing straight to the window.");
+  }
   glClearColor(0.08f, 0.09f, 0.11f, 1.0f);
   glEnable(GL_DEPTH_TEST);
   glEnable(GL_LINE_SMOOTH);
@@ -1387,6 +1401,9 @@ void SimRendererWidget::paintGL() {
     while (glGetError() != GL_NO_ERROR) {
     } // not ours: whatever the framework left
   updateProjection();
+  // 3D scene -> offscreen float target (resolved onto the window below).
+  sceneFbo_ = (postFxOn_ && postFx_) ? postFx_->beginScene(fbW_, fbH_) : 0;
+  atmo_.hdrSun = sceneFbo_ != 0 && postFx_->floatTarget(); // an 8-bit target would clip it
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
   if (meshDirty_)
     uploadDroneMesh();
@@ -1649,10 +1666,21 @@ void SimRendererWidget::paintGL() {
     // Body +X / north arrow: shown in both Vehicle and World modes.
     drawNorthIndicator(view);
   } // end if (!hideBody)
+  if (sceneFbo_) {
+    // Tone map + bloom + dither onto the window's own framebuffer, then the
+    // overlays draw on that, as before.
+    postFx_->resolve(context()->defaultFramebufferObject(), fbW_, fbH_);
+    sceneFbo_ = 0;
+    resetGlState();
+  }
   paintHud();
   if (glErrorCheck_)
     while (glGetError() != GL_NO_ERROR)
       ++glErrors_;
+}
+
+unsigned int SimRendererWidget::sceneTarget() const {
+  return sceneFbo_ ? sceneFbo_ : context()->defaultFramebufferObject();
 }
 
 void SimRendererWidget::drawMesh(const Mesh &m, const QMatrix4x4 &mvp,
@@ -1736,7 +1764,7 @@ void SimRendererWidget::buildShadowMap() {
   shadowReady_ =
       glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
   glBindTexture(GL_TEXTURE_2D, 0);
-  glBindFramebuffer(GL_FRAMEBUFFER, context()->defaultFramebufferObject());
+  glBindFramebuffer(GL_FRAMEBUFFER, sceneTarget());
   shadowRebuild_ = false;
   if (!shadowReady_)
     qInfo("[SimRenderer] shadow FBO incomplete -> shadows disabled.");
@@ -1948,7 +1976,7 @@ void SimRendererWidget::renderShadowPass(bool showWorld, bool showChunks,
 #endif
   glDisable(GL_SCISSOR_TEST);
 
-  glBindFramebuffer(GL_FRAMEBUFFER, context()->defaultFramebufferObject());
+  glBindFramebuffer(GL_FRAMEBUFFER, sceneTarget());
   glViewport(0, 0, fbW_, fbH_);
   shadowOn_ = true;
 }
@@ -2484,6 +2512,11 @@ void SimRendererWidget::updateFarTerrain(bool showChunks) {
                                   hasWorldMesh_ ? horizonZ_ : 0.0f);
   if (!showChunks || !farTerrain_.active())
     return;
+  // A frame-comparing test freezes the animation to make consecutive frames
+  // identical; the ring is built on a worker thread and lands one frame later or
+  // three, depending on how fast the frames are, so such a test holds it back.
+  if (animFrozenForTest_)
+    return;
   FarTerrain::Window w;
   w.chunkM = procgen::kStreamChunkM;
   w.minCx = w.minCy = INT_MAX;
@@ -2578,7 +2611,7 @@ void SimRendererWidget::drawVegetation(const QMatrix4x4 &view) {
   f.fogHeight = atmo_.fogHeightM;
   f.shadowTex = shadowTex_;
   f.shadowOn = shadowOn_;
-  f.defaultFbo = int(context()->defaultFramebufferObject());
+  f.defaultFbo = int(sceneTarget());
   f.viewportW = fbW_;
   f.viewportH = fbH_;
   veg_->draw(f);
@@ -2653,7 +2686,7 @@ void SimRendererWidget::drawWater(const QMatrix4x4 &view) {
   f.time = floraTime_;
   f.ripples = ripples_.get();
   f.ssr = waterSsr_;
-  f.sceneFbo = context()->defaultFramebufferObject();
+  f.sceneFbo = sceneTarget();
   f.viewW = fbW_;
   f.viewH = fbH_;
   f.sunIntensity = litSunInt_;

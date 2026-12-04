@@ -286,6 +286,7 @@ set(GCS_SITL_SOURCES
     src/vsim/SimPaths.cpp
     src/vsim/FlightEventLog.cpp
     src/vsim/SimRendererWidget.cpp
+    src/vsim/PostFx.cpp
     src/vsim/FarTerrain.cpp
     src/vsim/TerrainMaterial.cpp
     src/vsim/MeshLoader.cpp
@@ -340,6 +341,7 @@ set(GCS_SITL_HEADERS
     src/vsim/AirframePresets.h
     src/vsim/SimWorker.h
     src/vsim/SimRendererWidget.h
+    src/vsim/PostFx.h
     src/vsim/MeshLoader.h
     src/vsim/WorldMeshBuilder.h
     src/vsim/ProceduralWorld.h

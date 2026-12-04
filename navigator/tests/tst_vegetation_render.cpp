@@ -604,6 +604,12 @@ private slots:
   void initTestCase() {
     qputenv("NAV_VEGETATION", "1");
     qunsetenv("NAV_VEGETATION_TREES"); // the default: trees on
+    // These tests count leaf-edge pixels. llvmpipe's MSAA window does not resolve
+    // alpha-to-coverage edges (hard, dithered leaves), while the post-process scene
+    // target does (soft edges, ~40 percent more covered pixels), so the bounds, set
+    // on llvmpipe's hard edges, would measure the anti-aliasing. Keep the scene
+    // target single-sampled here; tst_sim_postfx covers the MSAA path.
+    qputenv("NAV_POSTFX_MSAA", "0");
     QStandardPaths::setTestModeEnabled(true); // no stored sim/vegetationTrees
     if (QGuiApplication::platformName() == "offscreen")
       QSKIP("the GL view needs a real platform: set QT_QPA_PLATFORM=xcb, DISPLAY "

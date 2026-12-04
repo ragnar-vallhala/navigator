@@ -816,6 +816,10 @@ private slots:
     QVERIFY(rig.r->waterRenderer()->ssrActive());
     QVERIFY(rig.r->waterRenderer()->sceneCaptures() >= 1);
     QVERIFY(!rig.r->waterRenderer()->ssrBroken());
+    // The capture's colour is float exactly when the post-fx scene target is: a blit out
+    // of a multisampled float source into RGBA8 is a GL error on strict drivers.
+    QCOMPARE(rig.r->waterRenderer()->sceneCaptureIsFloat(),
+             rig.r->postFxEnabled() && rig.r->postFx()->floatTarget());
     QCOMPARE(rig.r->glErrorCount(), 0);
     const qint64 withSsr = bandDiff(off2, on);
     QVERIFY2(withSsr > 1000, qPrintable(QString("ssr diff=%1").arg(withSsr)));
