@@ -50,8 +50,8 @@ using namespace vsim;
 
 namespace {
 
-constexpr int kPx = 288;           // the frame is kPx x kPx pixels
-constexpr float kViewM = 36.0f;    // ... covering kViewM x kViewM m of ground
+constexpr int kPx = 288;        // the frame is kPx x kPx pixels
+constexpr float kViewM = 36.0f; // ... covering kViewM x kViewM m of ground
 constexpr int kTile = kShadowSizeHigh; // texels per cascade side
 constexpr float kDeg = 0.01745329252f;
 // Worst allowed wander of the edge's shadow amount, in texels (RMS of the
@@ -62,9 +62,9 @@ constexpr float kDeg = 0.01745329252f;
 constexpr double kMaxWander = 0.25;
 
 struct Edge {
-  double wander = 0.0;  // RMS of the shadow amount along the edge [texels]
-  double dark = 0.0;    // mean visibility well behind the edge
-  double lit = 0.0;     // mean visibility well in front of it
+  double wander = 0.0; // RMS of the shadow amount along the edge [texels]
+  double dark = 0.0;   // mean visibility well behind the edge
+  double lit = 0.0;    // mean visibility well in front of it
 };
 
 // Ground z = 0 (NED, up is -z) lit from sun elevation `el`, azimuth 20 deg.
@@ -79,8 +79,8 @@ bool renderEdge(QOpenGLContext &ctx, float el, float edgeDeg, Edge *out) {
   QMatrix4x4 c2w; // camera 400 m up (NED -z) looking down (+z)
   c2w.translate(0, 0, -400.0f);
   c2w.rotate(180.0f, 1, 0, 0); // view -Z -> world +Z
-  const ShadowCascadeSet set = fitShadowCascades(
-      sun, c2w, 60.0f, 1.0f, kMaxCascades, kTile);
+  const ShadowCascadeSet set =
+      fitShadowCascades(sun, c2w, 60.0f, 1.0f, kMaxCascades, kTile);
   const int ci = 2;
   const QMatrix4x4 inv = set.vp[ci].inverted();
   const int atlasW = set.atlasW(), atlasH = set.atlasH();
@@ -233,8 +233,14 @@ bool renderEdge(QOpenGLContext &ctx, float el, float edgeDeg, Edge *out) {
       }
       if (std::fabs(t) < half) {
         // sign of d tells the caster side: behind the line is d > 0 or < 0
-        if (d > 14.0f * texelPx) { darkSum += double(vis); darkN += 1; }
-        if (d < -14.0f * texelPx) { litSum += double(vis); litN += 1; }
+        if (d > 14.0f * texelPx) {
+          darkSum += double(vis);
+          darkN += 1;
+        }
+        if (d < -14.0f * texelPx) {
+          litSum += double(vis);
+          litN += 1;
+        }
       }
     }
   // Detrended: a straight line through the staircase is the ideal edge.
