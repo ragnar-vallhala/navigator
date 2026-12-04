@@ -16,9 +16,10 @@
  */
 // tst_worldeditor.cpp — World tab preset wiring, driven through the real
 // widget handlers (offscreen). Guards the bug where applying a preset left the
-// biome widgets stale, so the next pull() (knob edit + Generate, or a seed edit)
-// wrote the previous biome back over the preset. Also: procedural worlds are
-// endless, so there is no finite meadow/size/resolution to pick.
+// widgets stale, so a later edit wrote the previous biome back over the preset.
+// Also: procedural worlds are endless, so there is no finite meadow/size to
+// pick; terrain edits apply live (after a short pause, flushed here), a preset
+// pick asks before replacing hand-placed obstacles, and one step can be undone.
 #include <QtTest/QtTest>
 
 #include "ui/widgets/WorldEditorWidget.h"
@@ -36,27 +37,21 @@
 class TstWorldEditor : public QObject {
   Q_OBJECT
 private:
+  using Choice = WorldEditorWidget::ObstacleChoice;
+  static void answer(WorldEditorWidget &we, Choice c, int *asked = nullptr) {
+    we.setObstacleAsker([c, asked](int) {
+      if (asked)
+        ++*asked;
+      return c;
+    });
+  }
   static void pick(WorldEditorWidget &we, const char *id) {
+    answer(we, Choice::Replace); // never block on the dialog
     const int i = we.procPreset_->findData(QString::fromLatin1(id));
     QVERIFY(i > 0);
     we.procPreset_->setCurrentIndex(i); // the user's combo path
   }
-  static void clickGenerate(WorldEditorWidget &we) {
-    for (QPushButton *b : we.findChildren<QPushButton *>())
-      if (b->text() == QLatin1String("Generate")) {
-        b->click();
-        return;
-      }
-    QFAIL("Generate button not found");
-  }
-  static int presetBiomeEntries(const WorldEditorWidget &we) {
-    int n = 0;
-    for (int i = 0; i < we.procBiome_->count(); ++i)
-      if (we.procBiome_->itemData(i).toString() != QLatin1String("endless") &&
-          !we.procBiome_->itemData(i).toString().isEmpty())
-        ++n;
-    return n;
-  }
+  static void flush(WorldEditorWidget &we) { we.flushPendingApply(); }
 
   QTemporaryDir dataDir_; // private user-preset store (XDG_DATA_HOME)
 
@@ -133,36 +128,73 @@ private slots:
     const auto &c = we.config();
     QCOMPARE(c.proceduralBiome, QString("desert"));
     QCOMPARE(c.worldPreset, QString("desert"));
-    // Every widget pull() reads shows the preset, not the previous biome.
-    QCOMPARE(we.procBiome_->currentData().toString(), QString("desert"));
+    // Every widget shows the preset, not the previous world.
+    QCOMPARE(we.procBiome_->currentData().toString(), QString("endless"));
     QCOMPARE(float(we.procKnobSpins_[0]->value()), c.field.heightM);
     QCOMPARE(we.procPreset_->currentData().toString(), QString("desert"));
-    // Switching presets drops the previous "(preset)" biome entry.
-    QCOMPARE(presetBiomeEntries(we), 1);
     pick(we, "alpine");
-    QCOMPARE(presetBiomeEntries(we), 1);
-    QCOMPARE(we.procBiome_->currentData().toString(), QString("alpine"));
+    QCOMPARE(we.config().proceduralBiome, QString("alpine"));
+    QCOMPARE(we.procPreset_->currentData().toString(), QString("alpine"));
+    QCOMPARE(float(we.procKnobSpins_[0]->value()), we.config().field.heightM);
   }
 
-  void knobEditThenGenerateKeepsPreset() {
+  // Editing a knob keeps the preset (marked modified, with Reset) instead of
+  // silently turning into Custom, and survives the live apply.
+  void knobEditKeepsPresetAndMarksItModified() {
     WorldEditorWidget we;
     pick(we, "desert");
     const auto preset = we.config(); // copy of the applied preset
+    QVERIFY(!we.resetBtn_->isEnabled());
     we.procKnobSpins_[0]->setValue(20.0); // user edits Peak height
-    QCOMPARE(we.config().worldPreset, QString()); // now Custom
-    QCOMPARE(we.procPreset_->currentIndex(), 0);
-    clickGenerate(we);
+    QCOMPARE(we.config().worldPreset, QString("desert")); // still the preset
+    QVERIFY(we.procPreset_->currentText().contains("(modified)"));
+    QVERIFY(we.resetBtn_->isEnabled());
+    flush(we);
     const auto &c = we.config();
     QCOMPARE(c.proceduralBiome, QString("desert"));
     QCOMPARE(c.proceduralSizeM, preset.proceduralSizeM);
     QCOMPARE(c.field.shape, preset.field.shape);
     QCOMPARE(c.field.palette, preset.field.palette);
     QCOMPARE(c.field.featureM, preset.field.featureM);
-    QCOMPARE(c.field.heightM, 20.0f); // the edit survived Generate
+    QCOMPARE(c.field.heightM, 20.0f); // the edit survived the apply
     QCOMPARE(c.obstacles.size(), preset.obstacles.size());
+    QVERIFY(we.procPreset_->currentText().contains("(modified)"));
   }
 
-  void seedEditThenGenerateRerollsSamePreset() {
+  void resetPutsTheKnobsBackAndKeepsObstacles() {
+    WorldEditorWidget we;
+    pick(we, "forest");
+    const auto preset = we.config();
+    we.procKnobSpins_[0]->setValue(preset.field.heightM + 15.0);
+    we.onAddObstacle(vsim::Obstacle::Box);
+    QCOMPARE(we.config().obstacles.size(), preset.obstacles.size() + 1);
+    QVERIFY(we.resetBtn_->isEnabled());
+    we.resetBtn_->click();
+    QCOMPARE(we.config().field.heightM, preset.field.heightM);
+    QCOMPARE(float(we.procKnobSpins_[0]->value()), preset.field.heightM);
+    QCOMPARE(we.config().obstacles.size(), preset.obstacles.size() + 1); // kept
+    QVERIFY(!we.procPreset_->currentText().contains("(modified)"));
+    QVERIFY(!we.resetBtn_->isEnabled());
+  }
+
+  // The live apply: a knob or seed edit reaches the world on its own after the
+  // pause, without any button.
+  void editsApplyLiveAfterThePause() {
+    WorldEditorWidget we;
+    pick(we, "hills");
+    QSignalSpy mesh(&we, &WorldEditorWidget::worldMeshChanged);
+    we.procKnobSpins_[0]->setValue(33.0);
+    QCOMPARE(mesh.count(), 0); // not on every step
+    QTRY_VERIFY_WITH_TIMEOUT(mesh.count() == 1, 2000);
+    QCOMPARE(we.config().field.heightM, 33.0f);
+    we.procKnobSpins_[0]->setValue(34.0);
+    we.procKnobSpins_[0]->setValue(35.0); // a burst is one apply
+    QTRY_VERIFY_WITH_TIMEOUT(mesh.count() == 2, 2000);
+    QTest::qWait(500);
+    QCOMPARE(mesh.count(), 2);
+  }
+
+  void seedEditRerollsSamePreset() {
     WorldEditorWidget we;
     pick(we, "alpine");
     const auto preset = we.config();
@@ -170,7 +202,7 @@ private slots:
     // Merely editing the seed must not clobber the biome.
     QCOMPARE(we.config().proceduralBiome, QString("alpine"));
     QCOMPARE(we.config().proceduralSizeM, preset.proceduralSizeM);
-    clickGenerate(we);
+    flush(we);
     const auto &c = we.config();
     QCOMPARE(c.proceduralSeed, quint32(77));
     QCOMPARE(c.worldPreset, QString("alpine"));
@@ -178,6 +210,97 @@ private slots:
     QCOMPARE(c.proceduralSizeM, preset.proceduralSizeM);
     QCOMPARE(c.field.heightM, preset.field.heightM);
     QCOMPARE(c.field.seed, quint32(77));
+  }
+
+  void newSeedButtonPicksAnotherSeedAndRebuilds() {
+    WorldEditorWidget we;
+    pick(we, "hills");
+    const quint32 before = we.config().proceduralSeed;
+    we.diceBtn_->click();
+    flush(we);
+    QVERIFY(we.config().proceduralSeed != before);
+    QCOMPARE(we.config().field.seed, we.config().proceduralSeed);
+    QCOMPARE(we.config().worldPreset, QString("hills"));
+  }
+
+  // Picking a preset over obstacles the user placed asks first.
+  void presetPickAsksBeforeReplacingHandPlacedObstacles() {
+    WorldEditorWidget we;
+    vsim::WorldConfig w; // a custom world with two placed obstacles
+    vsim::Obstacle o;
+    w.obstacles.push_back(o);
+    w.obstacles.push_back(o);
+    we.setConfig(w);
+    const int i = we.procPreset_->findData(QStringLiteral("hills"));
+    QVERIFY(i > 0);
+
+    int asked = 0;
+    answer(we, Choice::Cancel, &asked);
+    we.procPreset_->setCurrentIndex(i);
+    QCOMPARE(asked, 1);
+    QCOMPARE(we.config().worldPreset, QString()); // nothing changed
+    QCOMPARE(we.config().obstacles.size(), 2);
+    QCOMPARE(we.procPreset_->currentIndex(), 0);  // the combo went back
+
+    answer(we, Choice::Keep, &asked);
+    we.procPreset_->setCurrentIndex(i);
+    QCOMPARE(asked, 2);
+    QCOMPARE(we.config().worldPreset, QString("hills"));
+    QCOMPARE(we.config().obstacles.size(), 2); // terrain from the preset, mine kept
+
+    // Mine again, and replace this time.
+    we.setConfig(w);
+    answer(we, Choice::Replace, &asked);
+    we.procPreset_->setCurrentIndex(i);
+    QCOMPARE(asked, 3);
+    QCOMPARE(we.config().worldPreset, QString("hills"));
+    QVERIFY(we.config().obstacles.size() != 2 ||
+            we.config().obstacles.isEmpty()); // hills places none of its own
+  }
+
+  // A preset's own obstacles are not "theirs": no question until they edit.
+  void noQuestionForThePresetsOwnObstaclesUntilTheyAreEdited() {
+    WorldEditorWidget we;
+    int asked = 0;
+    answer(we, Choice::Replace, &asked);
+    const int forest = we.procPreset_->findData(QStringLiteral("forest"));
+    const int hills = we.procPreset_->findData(QStringLiteral("hills"));
+    we.procPreset_->setCurrentIndex(forest);
+    we.procPreset_->setCurrentIndex(hills);
+    we.procPreset_->setCurrentIndex(forest);
+    QCOMPARE(asked, 0);
+    we.onAddObstacle(vsim::Obstacle::Box); // now they have edited the list
+    we.procPreset_->setCurrentIndex(hills);
+    QCOMPARE(asked, 1);
+  }
+
+  void undoGoesBackOneStepAfterAPresetPick() {
+    WorldEditorWidget we;
+    pick(we, "alpine");
+    QVERIFY(we.undoBtn_->isEnabled());
+    const auto alpine = we.config();
+    pick(we, "desert");
+    QCOMPARE(we.config().worldPreset, QString("desert"));
+    we.undoBtn_->click();
+    QCOMPARE(we.config().worldPreset, QString("alpine"));
+    QCOMPARE(we.config().field.heightM, alpine.field.heightM);
+    QCOMPARE(we.procPreset_->currentData().toString(), QString("alpine"));
+    QVERIFY(!we.undoBtn_->isEnabled()); // one step only
+  }
+
+  // The world source is an explicit choice: a generated world, or a mesh file.
+  void worldSourceIsAnExplicitChoice() {
+    WorldEditorWidget we;
+    pick(we, "desert");
+    QCOMPARE(we.procBiome_->currentData().toString(), QString("endless"));
+    QSignalSpy mesh(&we, &WorldEditorWidget::worldMeshChanged);
+    we.procBiome_->setCurrentIndex(we.procBiome_->findData(QString()));
+    QCOMPARE(we.config().proceduralBiome, QString()); // a mesh world
+    QCOMPARE(mesh.count(), 1);
+    // Back to generated: a world, not the leftover preset biome.
+    we.procBiome_->setCurrentIndex(we.procBiome_->findData(QStringLiteral("endless")));
+    QVERIFY(vsim::isStreamedBiome(we.config().proceduralBiome));
+    QCOMPARE(mesh.count(), 2);
   }
 
   // The relief height survives a save and a restart (.vworld and the restart path
@@ -403,8 +526,8 @@ private slots:
     vsim::WorldConfig w;
     QVERIFY(vsim::applyWorldPreset(w, "forest", 5));
     we.setConfig(w);
-    QCOMPARE(we.procBiome_->currentData().toString(), QString("forest"));
-    clickGenerate(we); // unchanged id/seed: keeps everything
+    QCOMPARE(we.procBiome_->currentData().toString(), QString("endless"));
+    flush(we); // unchanged id/seed: keeps everything
     QCOMPARE(we.config().proceduralBiome, QString("forest"));
     QCOMPARE(we.config().obstacles.size(), w.obstacles.size());
   }

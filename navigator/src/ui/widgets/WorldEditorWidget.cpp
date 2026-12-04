@@ -42,7 +42,9 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QRandomGenerator>
 #include <QSpinBox>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace {
@@ -256,50 +258,23 @@ void WorldEditorWidget::buildUi() {
   root->setContentsMargins(0, 0, 0, 0);
   root->setSpacing(6);
 
-  // -- Environment --
-  {
-    auto *sec =
-        new CollapsibleSection(tr("Environment"), this, /*expanded=*/false);
-    auto *body = new QWidget();
-    auto *form = new QFormLayout(body);
-    gravity_ = spin(0.0, 30.0, 2, 0.1, cfg_.gravity, QStringLiteral(" m/s²"));
-    groundZ_ = spin(-50.0, 50.0, 2, 0.1, cfg_.ground_z, QStringLiteral(" m"));
-    rest_ = spin(0.0, 1.0, 2, 0.05, cfg_.restitution);
-    form->addRow(tr("Gravity:"), gravity_);
-    form->addRow(tr("Ground Z (NED):"), groundZ_);
-    form->addRow(tr("Restitution:"), rest_);
-    sec->setContentWidget(body);
-    root->addWidget(sec);
-  }
+  // Terrain, Looks, Sky & weather, Objects (with the world source), then the
+  // simulator-side models and physics, collapsed: most people only touch the
+  // first four.
+  applyTimer_ = new QTimer(this);
+  applyTimer_->setSingleShot(true);
+  applyTimer_->setInterval(300);
+  connect(applyTimer_, &QTimer::timeout, this,
+          &WorldEditorWidget::flushPendingApply);
 
-  // -- Aerodynamics --
-  {
-    auto *sec =
-        new CollapsibleSection(tr("Aerodynamics"), this, /*expanded=*/false);
-    auto *body = new QWidget();
-    auto *form = new QFormLayout(body);
-    linDrag_ =
-        spin(0.0, 5.0, 3, 0.01, cfg_.linear_drag, QStringLiteral(" N·s/m"));
-    angDrag_ =
-        spin(0.0, 1.0, 4, 0.001, cfg_.angular_drag, QStringLiteral(" N·m·s"));
-    rightGain_ = spin(0.0, 200.0, 1, 1.0, cfg_.ground_right_gain);
-    rightGain_->setToolTip(tr("How hard a tipped airframe topples to level on "
-                              "the ground (0 = stays as it lands)."));
-    rightDamp_ = spin(0.0, 50.0, 1, 0.5, cfg_.ground_right_damp);
-    rightDamp_->setToolTip(tr("Damping of the righting rotation (higher = "
-                              "settles flatter, less overshoot)."));
-    form->addRow(tr("Linear drag:"), linDrag_);
-    form->addRow(tr("Angular drag:"), angDrag_);
-    form->addRow(tr("Ground righting gain:"), rightGain_);
-    form->addRow(tr("Ground righting damp:"), rightDamp_);
-    sec->setContentWidget(body);
-    root->addWidget(sec);
-  }
-
-  // -- Wind & turbulence (its own staged Apply, mockup World tab) --
+  buildTerrainSection(root);
+  buildLooksSection(root);
   buildWindSection(root);
+  buildWorldMeshSection(root);
+  buildObstacleSection(root);
   buildBaroSection(root);
   buildGpsSection(root);
+  buildPhysicsSection(root);
 
   // -- Apply / Save / Load --
   {
@@ -326,42 +301,46 @@ void WorldEditorWidget::buildUi() {
     root->addWidget(fileStatus_);
   }
 
-  // -- Procedural world --
-  buildProceduralSection(root);
-  buildProceduralTuningSection(root);
-
-  // -- World mesh --
-  buildWorldMeshSection(root);
-
-  // -- Obstacles --
-  buildObstacleSection(root);
-
   root->addStretch();
 }
 
-void WorldEditorWidget::buildProceduralSection(QVBoxLayout *root) {
-  auto *sec =
-      new CollapsibleSection(tr("Procedural world"), this, /*expanded=*/false);
+void WorldEditorWidget::buildPhysicsSection(QVBoxLayout *root) {
+  auto *sec = new CollapsibleSection(tr("Physics"), this, /*expanded=*/false);
+  auto *body = new QWidget();
+  auto *form = new QFormLayout(body);
+  gravity_ = spin(0.0, 30.0, 2, 0.1, cfg_.gravity, QStringLiteral(" m/s²"));
+  groundZ_ = spin(-50.0, 50.0, 2, 0.1, cfg_.ground_z, QStringLiteral(" m"));
+  rest_ = spin(0.0, 1.0, 2, 0.05, cfg_.restitution);
+  linDrag_ =
+      spin(0.0, 5.0, 3, 0.01, cfg_.linear_drag, QStringLiteral(" N·s/m"));
+  angDrag_ =
+      spin(0.0, 1.0, 4, 0.001, cfg_.angular_drag, QStringLiteral(" N·m·s"));
+  rightGain_ = spin(0.0, 200.0, 1, 1.0, cfg_.ground_right_gain);
+  rightGain_->setToolTip(tr("How hard a tipped airframe topples to level on "
+                            "the ground (0 = stays as it lands)."));
+  rightDamp_ = spin(0.0, 50.0, 1, 0.5, cfg_.ground_right_damp);
+  rightDamp_->setToolTip(tr("Damping of the righting rotation (higher = "
+                            "settles flatter, less overshoot)."));
+  form->addRow(tr("Gravity:"), gravity_);
+  form->addRow(tr("Ground Z (NED):"), groundZ_);
+  form->addRow(tr("Restitution:"), rest_);
+  form->addRow(tr("Linear drag:"), linDrag_);
+  form->addRow(tr("Angular drag:"), angDrag_);
+  form->addRow(tr("Ground righting gain:"), rightGain_);
+  form->addRow(tr("Ground righting damp:"), rightDamp_);
+  sec->setContentWidget(body);
+  root->addWidget(sec);
+}
+
+void WorldEditorWidget::setObstacleAsker(
+    std::function<ObstacleChoice(int)> ask) {
+  askObstacles_ = std::move(ask);
+}
+
+void WorldEditorWidget::buildTerrainSection(QVBoxLayout *root) {
+  auto *sec = new CollapsibleSection(tr("Terrain"), this, /*expanded=*/true);
   auto *body = new QWidget();
   auto *col = new QVBoxLayout(body);
-
-  auto *hint = new QLabel(
-      tr("Generate the world from a biome instead of importing a mesh. "
-         "Takes precedence over the world mesh below; same seed → same world."),
-      body);
-  hint->setWordWrap(true);
-  hint->setStyleSheet(
-      QString("color:%1; font-size:11px;").arg(Theme::hex(Theme::kTextMuted)));
-  col->addWidget(hint);
-
-  auto *form = new QFormLayout();
-  procBiome_ = new QComboBox(body);
-  procBiome_->addItem(tr("None (use world mesh)"), QString());
-  procBiome_->addItem(tr("Procedural (endless)"), QStringLiteral("endless"));
-  // Preset-only biomes (hills/alpine/...) are not listed: picking one here
-  // would stream with the default terrain. They come from the World preset
-  // combo. Every procedural world streams endlessly; only an imported mesh is
-  // finite.
 
   procPreset_ = new QComboBox(body);
   procPreset_->addItem(tr("Custom"), QString());
@@ -369,24 +348,46 @@ void WorldEditorWidget::buildProceduralSection(QVBoxLayout *root) {
     procPreset_->addItem(p.second, p.first);
   builtinPresetCount_ = procPreset_->count();
   procPreset_->setToolTip(
-      tr("One-click procedural worlds, all generated from the Seed below "
-         "(same seed -> same world). Replaces the terrain settings and the "
-         "obstacle list; racing/yard/forest add gates, boxes or trees that "
-         "the simulator collides with."));
+      tr("One-click worlds, all generated from the Seed below (same seed -> "
+         "same world). Racing, yard and forest also place gates, boxes or "
+         "trees that the simulator collides with. If you have placed "
+         "obstacles yourself you are asked before they are replaced."));
+  resetBtn_ = new ui::GhostButton(tr("Reset"), body);
+  resetBtn_->setToolTip(tr("Put the terrain knobs back to the preset's own "
+                           "values (your obstacles are kept)."));
+  resetBtn_->setEnabled(false);
 
   procSeed_ = new QSpinBox(body);
   procSeed_->setRange(0, 2147483647);
   procSeed_->setValue(static_cast<int>(cfg_.proceduralSeed));
-  procSeed_->setToolTip(tr("Random seed — change it for a different world."));
+  procSeed_->setToolTip(tr("Random seed: the same seed gives the same world."));
+  diceBtn_ = new ui::GhostButton(tr("New seed"), body);
+  diceBtn_->setToolTip(tr("Pick a random seed and rebuild the world."));
+  undoBtn_ = new ui::GhostButton(tr("Undo"), body);
+  undoBtn_->setToolTip(tr("Go back one step after a preset or seed change."));
+  undoBtn_->setEnabled(false);
 
-  form->addRow(tr("World preset:"), procPreset_);
+  auto *form = new QFormLayout();
   {
-    // Under the combo, in a wrapping-free row of two short buttons.
+    auto *row = new QHBoxLayout();
+    row->addWidget(procPreset_, 1);
+    row->addWidget(resetBtn_);
+    form->addRow(tr("World:"), row);
+  }
+  {
+    auto *row = new QHBoxLayout();
+    row->addWidget(procSeed_, 1);
+    row->addWidget(diceBtn_);
+    row->addWidget(undoBtn_);
+    form->addRow(tr("Seed:"), row);
+  }
+  {
+    // Saved worlds: listed in the preset picker after the built-ins.
     auto *prow = new QHBoxLayout();
     savePresetBtn_ = new ui::GhostButton(tr("Save as preset…"), body);
     savePresetBtn_->setToolTip(
         tr("Save the current world under a name; it is then listed in the "
-           "World preset combo after the built-ins."));
+           "World picker after the built-ins."));
     delPresetBtn_ = new ui::GhostButton(tr("Delete preset"), body);
     delPresetBtn_->setToolTip(
         tr("Delete the selected user preset (built-in presets cannot be "
@@ -403,36 +404,10 @@ void WorldEditorWidget::buildProceduralSection(QVBoxLayout *root) {
             this, [this] { updatePresetButtons(); });
     refreshUserPresets(QString());
   }
-  form->addRow(tr("Biome:"), procBiome_);
-  form->addRow(tr("Seed:"), procSeed_);
   col->addLayout(form);
 
-  // Pull the four widgets into cfg_ (no regen — that's the button's job).
-  auto pull = [this] {
-    if (procSyncing_)
-      return;
-    cfg_.proceduralBiome = procBiome_->currentData().toString();
-    cfg_.proceduralSeed = static_cast<quint32>(procSeed_->value());
-  };
-
-  // Changing the biome regenerates immediately (it switches the whole world
-  // on/off); the numeric knobs apply on the explicit Generate button so
-  // dragging a spinner doesn't rebuild the mesh + BVH on every step.
-  connect(procBiome_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-          [this, pull] {
-            if (procSyncing_)
-              return;
-            pull();
-            cfg_.worldPreset.clear(); // a manual biome pick is a custom world
-            if (procPreset_) {
-              procSyncing_ = true;
-              procPreset_->setCurrentIndex(0);
-              procSyncing_ = false;
-            }
-            emit worldMeshChanged();
-          });
-  connect(procPreset_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-          [this, pull](int) {
+  connect(procPreset_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+          this, [this](int) {
             if (procSyncing_)
               return;
             const QString id = procPreset_->currentData().toString();
@@ -447,6 +422,7 @@ void WorldEditorWidget::buildProceduralSection(QVBoxLayout *root) {
                 refreshUserPresets(QString()); // vanished or corrupt
                 return;
               }
+              rememberForUndo();
               loadWorldObject(obj); // same path as Load...
               procSyncing_ = true;  // setConfig showed Custom; show the preset
               const int i = procPreset_->findData(id);
@@ -461,52 +437,225 @@ void WorldEditorWidget::buildProceduralSection(QVBoxLayout *root) {
             }
             if (id.isEmpty()) {
               cfg_.worldPreset.clear();
+              modified_ = false;
+              refreshModifiedMark();
               return;
             }
-            pull(); // pick up the seed field
-            if (!vsim::applyWorldPreset(cfg_, id, cfg_.proceduralSeed))
-              return;
-            cfg_.worldPreset = id;
-            syncConfigToUi();
-            emit obstaclesChanged();
-            emit worldMeshChanged();
+            if (!pickPreset(id))
+              syncProcToUi(); // cancelled or unknown: show what is applied
           });
   connect(procSeed_, QOverload<int>::of(&QSpinBox::valueChanged), this,
-          [pull] { pull(); });
+          [this](int v) {
+            if (procSyncing_)
+              return;
+            cfg_.proceduralSeed = static_cast<quint32>(v);
+            scheduleApply();
+          });
+  connect(diceBtn_, &QPushButton::clicked, this, [this] {
+    procSeed_->setValue(
+        static_cast<int>(QRandomGenerator::global()->bounded(1u, 2147483647u)));
+  });
+  connect(resetBtn_, &QPushButton::clicked, this,
+          &WorldEditorWidget::resetToPreset);
+  connect(undoBtn_, &QPushButton::clicked, this,
+          &WorldEditorWidget::undoLastChange);
 
-  {
-    auto *row = new QHBoxLayout();
-    auto *gen = new ui::GhostButton(tr("Generate"), body);
-    gen->setToolTip(
-        tr("(Re)generate the world from the current biome params. With a "
-           "world preset selected, a changed seed or preset re-rolls its "
-           "terrain and obstacles; otherwise your terrain knobs and obstacle "
-           "edits are kept."));
-    connect(gen, &QPushButton::clicked, this, [this, pull] {
-      pull();
-      if (vsim::procgen::presetNeedsReapply(
-              lastPreset_.toStdString(), lastPresetSeed_,
-              cfg_.worldPreset.toStdString(), cfg_.proceduralSeed) &&
-          vsim::applyWorldPreset(cfg_, cfg_.worldPreset, cfg_.proceduralSeed)) {
-        syncConfigToUi();
-        emit obstaclesChanged();
-      }
-      if (cfg_.proceduralBiome.isEmpty())
-        return;
-      emit worldMeshChanged();
-    });
-    row->addWidget(gen);
-    row->addStretch();
-    col->addLayout(row);
-  }
+  // The four terrain knobs, collapsed: only what the chosen world uses matters.
+  auto *adj = new CollapsibleSection(tr("Adjust terrain"), body,
+                                     /*expanded=*/false);
+  auto *adjBody = new QWidget();
+  auto *f = new QFormLayout(adjBody);
+  addKnob(f, tr("Peak height:"), 0.5, 250, 0, 5, &cfg_.field.heightM, tr(" m"));
+  addKnob(f, tr("Feature size:"), 40, 800, 0, 10, &cfg_.field.featureM,
+          tr(" m"));
+  addKnob(f, tr("Mountains:"), 0, 1, 2, 0.05, &cfg_.field.mountainMix, {});
+  addKnob(f, tr("Max slope (rise/run):"), 0.2, 8.0, 2, 0.1, &cfg_.field.maxSlope,
+          {});
+  adj->setContentWidget(adjBody);
+  col->addWidget(adj);
+
+  auto *note = new QLabel(
+      tr("Edits apply live. Picking a world asks before it replaces "
+         "obstacles you placed."),
+      body);
+  note->setWordWrap(true);
+  note->setStyleSheet(
+      QString("color:%1; font-size:11px;").arg(Theme::hex(Theme::kTextMuted)));
+  col->addWidget(note);
 
   sec->setContentWidget(body);
   root->addWidget(sec);
 }
 
+QDoubleSpinBox *WorldEditorWidget::addKnob(QFormLayout *form,
+                                           const QString &label, double lo,
+                                           double hi, int dec, double step,
+                                           float *ref, const QString &suffix) {
+  QDoubleSpinBox *s = spin(lo, hi, dec, step, *ref, suffix);
+  form->addRow(label, s);
+  connect(s, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+          [this, ref](double v) {
+            if (procSyncing_)
+              return;
+            *ref = static_cast<float>(v);
+            // A hand-tuned preset stays that preset, marked as modified.
+            modified_ = !cfg_.worldPreset.isEmpty();
+            refreshModifiedMark();
+            scheduleApply();
+          });
+  procKnobSyncers_.push_back([s, ref] { s->setValue(*ref); });
+  procKnobSpins_.push_back(s);
+  return s;
+}
+
+void WorldEditorWidget::scheduleApply() {
+  if (applyTimer_)
+    applyTimer_->start();
+}
+
+// What the old Generate button did, run after the pause: a changed preset or
+// seed re-rolls the preset; otherwise the knob edits and obstacles are kept.
+void WorldEditorWidget::flushPendingApply() {
+  if (applyTimer_)
+    applyTimer_->stop();
+  if (procSeed_)
+    cfg_.proceduralSeed = static_cast<quint32>(procSeed_->value());
+  if (vsim::procgen::presetNeedsReapply(
+          lastPreset_.toStdString(), lastPresetSeed_,
+          cfg_.worldPreset.toStdString(), cfg_.proceduralSeed)) {
+    rememberForUndo();
+    // Same preset, new seed: re-roll terrain and the preset's own obstacles,
+    // but not obstacles the user placed.
+    const QVector<vsim::Obstacle> mine = cfg_.obstacles;
+    const bool keepMine = obstaclesEdited_;
+    if (vsim::applyWorldPreset(cfg_, cfg_.worldPreset, cfg_.proceduralSeed)) {
+      if (keepMine)
+        cfg_.obstacles = mine;
+      modified_ = false;
+      syncConfigToUi();
+      emit obstaclesChanged();
+    }
+  } else {
+    lastPreset_ = cfg_.worldPreset; // knob edits only: nothing to re-roll
+    lastPresetSeed_ = cfg_.proceduralSeed;
+  }
+  refreshModifiedMark();
+  if (cfg_.proceduralBiome.isEmpty())
+    return; // a mesh world: terrain knobs do not apply
+  emit worldMeshChanged();
+}
+
+void WorldEditorWidget::rememberForUndo() {
+  undoCfg_ = cfg_;
+  haveUndo_ = true;
+  if (undoBtn_)
+    undoBtn_->setEnabled(true);
+}
+
+void WorldEditorWidget::undoLastChange() {
+  if (!haveUndo_)
+    return;
+  const vsim::WorldConfig back = undoCfg_;
+  haveUndo_ = false;
+  if (undoBtn_)
+    undoBtn_->setEnabled(false);
+  if (applyTimer_)
+    applyTimer_->stop();
+  setConfig(back);
+  emit obstaclesChanged();
+  emit worldMeshChanged();
+}
+
+bool WorldEditorWidget::pickPreset(const QString &id) {
+  if (applyTimer_)
+    applyTimer_->stop();
+  // Obstacles the user placed or edited are theirs: ask. A preset's own
+  // obstacles (nothing hand-edited since) are replaced without asking.
+  const bool theirs =
+      !cfg_.obstacles.isEmpty() && (cfg_.worldPreset.isEmpty() || obstaclesEdited_);
+  ObstacleChoice choice = ObstacleChoice::Replace;
+  if (theirs) {
+    const int n = static_cast<int>(cfg_.obstacles.size());
+    if (askObstacles_) {
+      choice = askObstacles_(n);
+    } else {
+      QMessageBox box(this);
+      box.setIcon(QMessageBox::Question);
+      box.setWindowTitle(tr("Replace obstacles?"));
+      box.setText(tr("You have %n obstacle(s) placed. The new world brings "
+                     "its own.",
+                     nullptr, n));
+      QPushButton *rep = box.addButton(tr("Replace them"), QMessageBox::AcceptRole);
+      QPushButton *keep = box.addButton(tr("Keep mine"), QMessageBox::ActionRole);
+      box.addButton(QMessageBox::Cancel);
+      box.exec();
+      choice = box.clickedButton() == rep    ? ObstacleChoice::Replace
+               : box.clickedButton() == keep ? ObstacleChoice::Keep
+                                             : ObstacleChoice::Cancel;
+    }
+  }
+  if (choice == ObstacleChoice::Cancel)
+    return false;
+  const vsim::WorldConfig before = cfg_;
+  const QVector<vsim::Obstacle> mine = cfg_.obstacles;
+  if (procSeed_)
+    cfg_.proceduralSeed = static_cast<quint32>(procSeed_->value());
+  if (!vsim::applyWorldPreset(cfg_, id, cfg_.proceduralSeed)) {
+    cfg_ = before;
+    return false;
+  }
+  undoCfg_ = before;
+  haveUndo_ = true;
+  if (undoBtn_)
+    undoBtn_->setEnabled(true);
+  cfg_.worldPreset = id;
+  modified_ = false;
+  obstaclesEdited_ = false;
+  if (choice == ObstacleChoice::Keep) {
+    cfg_.obstacles = mine;
+    obstaclesEdited_ = !mine.isEmpty();
+  }
+  syncConfigToUi();
+  emit obstaclesChanged();
+  emit worldMeshChanged();
+  return true;
+}
+
+void WorldEditorWidget::resetToPreset() {
+  if (cfg_.worldPreset.isEmpty() || !modified_)
+    return;
+  if (applyTimer_)
+    applyTimer_->stop();
+  rememberForUndo();
+  const QVector<vsim::Obstacle> mine = cfg_.obstacles; // terrain only
+  if (!vsim::applyWorldPreset(cfg_, cfg_.worldPreset, cfg_.proceduralSeed))
+    return;
+  cfg_.obstacles = mine;
+  modified_ = false;
+  syncConfigToUi();
+  emit worldMeshChanged();
+}
+
+// "<World> (modified)" on the picked world once a knob differs, plus Reset.
+void WorldEditorWidget::refreshModifiedMark() {
+  if (resetBtn_)
+    resetBtn_->setEnabled(modified_ && !cfg_.worldPreset.isEmpty());
+  if (!procPreset_)
+    return;
+  const QSignalBlocker b(procPreset_);
+  const auto list = vsim::worldPresetList();
+  for (int i = 1; i < builtinPresetCount_ && i - 1 < list.size(); ++i)
+    procPreset_->setItemText(i, list[i - 1].second); // clear stale marks
+  if (modified_) {
+    const int i = procPreset_->findData(cfg_.worldPreset);
+    if (i > 0 && i < builtinPresetCount_)
+      procPreset_->setItemText(i, tr("%1 (modified)").arg(procPreset_->itemText(i)));
+  }
+}
+
 void WorldEditorWidget::buildWindSection(QVBoxLayout *root) {
   auto *sec =
-      new CollapsibleSection(tr("Wind & Turbulence"), this, /*expanded=*/false);
+      new CollapsibleSection(tr("Sky & weather"), this, /*expanded=*/false);
   auto *body = new QWidget();
   auto *col = new QVBoxLayout(body);
 
@@ -957,44 +1106,18 @@ void WorldEditorWidget::setWindReadout(float speedMs, float dirDeg) {
       tr("wind: %1 m/s @ %2°").arg(speedMs, 0, 'f', 1).arg(dirDeg, 0, 'f', 0));
 }
 
-void WorldEditorWidget::buildProceduralTuningSection(QVBoxLayout *root) {
-  auto *sec =
-      new CollapsibleSection(tr("Procedural tuning"), this, /*expanded=*/false);
+void WorldEditorWidget::buildLooksSection(QVBoxLayout *root) {
+  auto *sec = new CollapsibleSection(tr("Looks"), this, /*expanded=*/false);
   auto *body = new QWidget();
   auto *col = new QVBoxLayout(body);
 
-  auto *hint =
-      new QLabel(tr("Live knobs for the Endless biome — edit, then press "
-                    "Generate above to "
-                    "apply. (Seed is in the section above.)"),
-                 body);
+  auto *hint = new QLabel(
+      tr("How the ground is drawn. Nothing here changes the physics."), body);
   hint->setWordWrap(true);
   hint->setStyleSheet(
       QString("color:%1; font-size:11px;").arg(Theme::hex(Theme::kTextMuted)));
   col->addWidget(hint);
 
-  // A spinbox bound to a float in cfg_. Writes on edit (Generate applies the
-  // result) and registers a syncer so setConfig can refresh it from cfg_.
-  auto knob = [this](QFormLayout *form, const QString &label, double lo,
-                     double hi, int dec, double step, float *ref,
-                     const QString &suffix) {
-    QDoubleSpinBox *s = spin(lo, hi, dec, step, *ref, suffix);
-    form->addRow(label, s);
-    connect(s, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
-            [this, ref](double v) {
-              if (procSyncing_)
-                return;
-              *ref = static_cast<float>(v);
-              cfg_.worldPreset.clear(); // hand-tuned: no longer the preset
-              if (procPreset_) {
-                procSyncing_ = true;
-                procPreset_->setCurrentIndex(0);
-                procSyncing_ = false;
-              }
-            });
-    procKnobSyncers_.push_back([s, ref] { s->setValue(*ref); });
-    procKnobSpins_.push_back(s);
-  };
   auto group = [&](const QString &title) {
     auto *l = new QLabel(title, body);
     l->setStyleSheet(QString("color:%1; font-weight:bold; font-size:11px;")
@@ -1002,58 +1125,50 @@ void WorldEditorWidget::buildProceduralTuningSection(QVBoxLayout *root) {
     col->addWidget(l);
   };
 
-  group(tr("Terrain"));
+  group(tr("Surface colour: elevation fraction (0=valley, 1=peak)"));
   {
     auto *f = new QFormLayout();
-    knob(f, tr("Peak height:"), 0.5, 250, 0, 5, &cfg_.field.heightM, tr(" m"));
-    knob(f, tr("Feature size:"), 40, 800, 0, 10, &cfg_.field.featureM,
-         tr(" m"));
-    knob(f, tr("Mountain amount:"), 0, 1, 2, 0.05, &cfg_.field.mountainMix, {});
-    knob(f, tr("Max slope (rise/run):"), 0.2, 8.0, 2, 0.1, &cfg_.field.maxSlope,
-         {});
-    col->addLayout(f);
-  }
-  group(tr("Surface colour — elevation fraction (0=valley, 1=peak)"));
-  {
-    auto *f = new QFormLayout();
-    knob(f, tr("Brown above:"), 0, 2, 2, 0.02, &cfg_.field.colBrownT, {});
-    knob(f, tr("Rock above:"), 0, 2, 2, 0.02, &cfg_.field.colRockT, {});
-    knob(f, tr("Snow above:"), 0, 2, 2, 0.02, &cfg_.field.colSnowT, {});
-    knob(f, tr("Slope→rock:"), 0, 1, 2, 0.02, &cfg_.field.colSlopeT, {});
+    addKnob(f, tr("Brown above:"), 0, 2, 2, 0.02, &cfg_.field.colBrownT, {});
+    addKnob(f, tr("Rock above:"), 0, 2, 2, 0.02, &cfg_.field.colRockT, {});
+    addKnob(f, tr("Snow above:"), 0, 2, 2, 0.02, &cfg_.field.colSnowT, {});
+    addKnob(f, tr("Slope→rock:"), 0, 1, 2, 0.02, &cfg_.field.colSlopeT, {});
     col->addLayout(f);
   }
 #ifdef VAYU_SIM_GRASS
-  group(tr("Grass — flatness 1=flat, 0=vertical"));
+  group(tr("Grass: flatness 1=flat, 0=vertical"));
   {
     auto *f = new QFormLayout();
-    knob(f, tr("Spacing (density):"), 0.15, 4.0, 2, 0.05, &cfg_.flora.spacing,
-         tr(" m"));
-    knob(f, tr("Blades per cell:"), 1, 12, 0, 1, &cfg_.flora.bladesPerCell, {});
-    knob(f, tr("Height limit:"), 0, 1, 2, 0.02, &cfg_.flora.grassMaxFrac, {});
-    knob(f, tr("Slope start:"), 0, 1, 2, 0.02, &cfg_.flora.slopeLo, {});
-    knob(f, tr("Slope full:"), 0, 1, 2, 0.02, &cfg_.flora.slopeHi, {});
-    knob(f, tr("Flower fraction:"), 0, 0.4, 2, 0.01, &cfg_.flora.flowerFrac,
-         {});
-    knob(f, tr("Blade height mean:"), 0.05, 1.5, 2, 0.02,
-         &cfg_.flora.heightMean, tr(" m"));
-    knob(f, tr("Blade height σ:"), 0.0, 0.5, 2, 0.01, &cfg_.flora.heightStdDev,
-         tr(" m"));
+    addKnob(f, tr("Spacing (density):"), 0.15, 4.0, 2, 0.05, &cfg_.flora.spacing,
+            tr(" m"));
+    addKnob(f, tr("Blades per cell:"), 1, 12, 0, 1, &cfg_.flora.bladesPerCell,
+            {});
+    addKnob(f, tr("Height limit:"), 0, 1, 2, 0.02, &cfg_.flora.grassMaxFrac, {});
+    addKnob(f, tr("Slope start:"), 0, 1, 2, 0.02, &cfg_.flora.slopeLo, {});
+    addKnob(f, tr("Slope full:"), 0, 1, 2, 0.02, &cfg_.flora.slopeHi, {});
+    addKnob(f, tr("Flower fraction:"), 0, 0.4, 2, 0.01, &cfg_.flora.flowerFrac,
+            {});
+    addKnob(f, tr("Blade height mean:"), 0.05, 1.5, 2, 0.02,
+            &cfg_.flora.heightMean, tr(" m"));
+    addKnob(f, tr("Blade height σ:"), 0.0, 0.5, 2, 0.01,
+            &cfg_.flora.heightStdDev, tr(" m"));
     col->addLayout(f);
   }
   group(tr("Grass shading & lighting"));
   {
     auto *f = new QFormLayout();
-    knob(f, tr("Sun intensity:"), 0, 3, 2, 0.05, &cfg_.look.sunIntensity, {});
-    knob(f, tr("Ambient strength:"), 0, 3, 2, 0.05, &cfg_.look.ambientStrength,
-         {});
-    knob(f, tr("Grass brightness:"), 0, 3, 2, 0.05, &cfg_.look.brightness, {});
-    knob(f, tr("Tip warmth:"), 0, 2, 2, 0.05, &cfg_.look.tipWarmth, {});
-    knob(f, tr("Backlight (SSS):"), 0, 3, 2, 0.05, &cfg_.look.backlight, {});
-    knob(f, tr("Sheen:"), 0, 3, 2, 0.05, &cfg_.look.sheen, {});
-    knob(f, tr("Vein strength:"), 0, 3, 2, 0.05, &cfg_.look.veinStrength, {});
-    knob(f, tr("Root darkness:"), 0, 0.6, 2, 0.02, &cfg_.look.rootDarkness, {});
-    knob(f, tr("Face-camera fraction:"), 0, 1, 2, 0.05,
-         &cfg_.look.faceCameraFrac, {});
+    addKnob(f, tr("Sun intensity:"), 0, 3, 2, 0.05, &cfg_.look.sunIntensity, {});
+    addKnob(f, tr("Ambient strength:"), 0, 3, 2, 0.05,
+            &cfg_.look.ambientStrength, {});
+    addKnob(f, tr("Grass brightness:"), 0, 3, 2, 0.05, &cfg_.look.brightness,
+            {});
+    addKnob(f, tr("Tip warmth:"), 0, 2, 2, 0.05, &cfg_.look.tipWarmth, {});
+    addKnob(f, tr("Backlight (SSS):"), 0, 3, 2, 0.05, &cfg_.look.backlight, {});
+    addKnob(f, tr("Sheen:"), 0, 3, 2, 0.05, &cfg_.look.sheen, {});
+    addKnob(f, tr("Vein strength:"), 0, 3, 2, 0.05, &cfg_.look.veinStrength, {});
+    addKnob(f, tr("Root darkness:"), 0, 0.6, 2, 0.02, &cfg_.look.rootDarkness,
+            {});
+    addKnob(f, tr("Face-camera fraction:"), 0, 1, 2, 0.05,
+            &cfg_.look.faceCameraFrac, {});
     col->addLayout(f);
   }
 #endif // VAYU_SIM_GRASS
@@ -1064,9 +1179,42 @@ void WorldEditorWidget::buildProceduralTuningSection(QVBoxLayout *root) {
 
 void WorldEditorWidget::buildWorldMeshSection(QVBoxLayout *root) {
   auto *sec =
-      new CollapsibleSection(tr("World mesh"), this, /*expanded=*/false);
+      new CollapsibleSection(tr("World source"), this, /*expanded=*/false);
   auto *body = new QWidget();
   auto *col = new QVBoxLayout(body);
+
+  // Generated (a procedural world, streamed endlessly) or a mesh file: an
+  // explicit choice, where the old Biome "None" meant a mesh by accident.
+  procBiome_ = new QComboBox(body);
+  procBiome_->addItem(tr("Generated world"), QStringLiteral("endless"));
+  procBiome_->addItem(tr("Use a mesh file…"), QString());
+  procBiome_->setToolTip(
+      tr("Generated: the Terrain settings above build the world. Mesh file: "
+         "fly in a world you import (.glb/.gltf/.obj/.stl/.blend); the terrain "
+         "settings do not apply."));
+  {
+    auto *f = new QFormLayout();
+    f->addRow(tr("World source:"), procBiome_);
+    col->addLayout(f);
+  }
+  connect(procBiome_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+          [this](int) {
+            if (procSyncing_)
+              return;
+            if (applyTimer_)
+              applyTimer_->stop();
+            const QString want = procBiome_->currentData().toString();
+            if (want.isEmpty()) {
+              rememberForUndo();
+              cfg_.proceduralBiome.clear();
+            } else if (!vsim::isStreamedBiome(cfg_.proceduralBiome)) {
+              rememberForUndo();
+              cfg_.proceduralBiome = want; // back to a generated world
+            } else {
+              return; // already generated (a preset's own biome stays)
+            }
+            emit worldMeshChanged();
+          });
 
   worldMeshLabel_ = new QLabel(tr("(none)"), body);
   worldMeshLabel_->setWordWrap(true);
@@ -1302,7 +1450,7 @@ void WorldEditorWidget::onDeletePreset() {
 }
 
 void WorldEditorWidget::buildObstacleSection(QVBoxLayout *root) {
-  auto *sec = new CollapsibleSection(tr("Obstacles"), this, /*expanded=*/false);
+  auto *sec = new CollapsibleSection(tr("Objects"), this, /*expanded=*/false);
   auto *body = new QWidget();
   auto *col = new QVBoxLayout(body);
 
@@ -1387,6 +1535,7 @@ void WorldEditorWidget::onAddObstacle(int type) {
   if (type == vsim::Obstacle::Cylinder)
     o.size = {0.4f, 0.4f, 1.0f};
   cfg_.obstacles.push_back(o);
+  obstaclesEdited_ = true;
   refreshObstacleList();
   if (obsList_)
     obsList_->setCurrentRow(cfg_.obstacles.size() - 1);
@@ -1398,6 +1547,7 @@ void WorldEditorWidget::onRemoveObstacle() {
   if (r < 0 || r >= cfg_.obstacles.size())
     return;
   cfg_.obstacles.remove(r);
+  obstaclesEdited_ = true;
   refreshObstacleList();
   emit obstaclesChanged();
 }
@@ -1415,6 +1565,7 @@ void WorldEditorWidget::setObstacleFromGizmo(int index, QVector3D pos,
   o.pos = pos;
   o.size = size;
   o.rotate = rotate;
+  obstaclesEdited_ = true;
   if (obsList_ && obsList_->currentRow() != index)
     obsList_->setCurrentRow(index);
   syncFormFromSelection();
@@ -1447,6 +1598,7 @@ void WorldEditorWidget::onObstacleFieldChanged() {
   o.rotate =
       QVector3D(obsRot_[0]->value(), obsRot_[1]->value(), obsRot_[2]->value());
   o.restitution = static_cast<float>(obsRest_->value());
+  obstaclesEdited_ = true;
   refreshObstacleList();
   if (obsList_)
     obsList_->setCurrentRow(r); // refresh keeps selection
@@ -1513,18 +1665,11 @@ void WorldEditorWidget::syncConfigToUi() {
 void WorldEditorWidget::syncProcToUi() {
   procSyncing_ = true;
   if (procBiome_) {
-    // Drop the read-only "<biome> (preset)" entry of a previous preset.
-    for (int i = procBiome_->count() - 1; i >= 0; --i)
-      if (vsim::isFieldArenaBiome(procBiome_->itemData(i).toString()) &&
-          procBiome_->itemData(i).toString() != cfg_.proceduralBiome)
-        procBiome_->removeItem(i);
-    int idx = procBiome_->findData(cfg_.proceduralBiome);
-    if (idx < 0 && vsim::isFieldArenaBiome(cfg_.proceduralBiome)) {
-      // Preset-only biome: show it (read-only entry) rather than "None".
-      procBiome_->addItem(tr("%1 (preset)").arg(cfg_.proceduralBiome),
-                          cfg_.proceduralBiome);
-      idx = procBiome_->count() - 1;
-    }
+    // Any procedural biome (a preset's, "endless", legacy "meadow") is a
+    // generated world; only an empty biome is a mesh file.
+    const bool generated = vsim::isStreamedBiome(cfg_.proceduralBiome);
+    const int idx = procBiome_->findData(generated ? QStringLiteral("endless")
+                                                   : QString());
     procBiome_->setCurrentIndex(idx >= 0 ? idx : 0);
   }
   if (procPreset_) {
@@ -1536,6 +1681,7 @@ void WorldEditorWidget::syncProcToUi() {
   for (auto &f : procKnobSyncers_)
     f(); // refresh the tuning knobs from cfg_
   procSyncing_ = false;
+  refreshModifiedMark();
 }
 
 void WorldEditorWidget::syncUiToConfig() {
@@ -1555,6 +1701,11 @@ void WorldEditorWidget::onApply() {
 
 void WorldEditorWidget::setConfig(const vsim::WorldConfig &c) {
   cfg_ = c;
+  modified_ = false;
+  // A loaded world's obstacles may have been edited by hand before it was
+  // saved, and that is not recorded: treat them as the user's, so a preset
+  // pick asks before replacing them.
+  obstaclesEdited_ = !cfg_.obstacles.isEmpty();
   syncConfigToUi();
   refreshObstacleList();
   syncFormFromSelection();
