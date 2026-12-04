@@ -1677,8 +1677,9 @@ void SimRendererWidget::paintGL() {
   }
   paintHud();
   if (glErrorCheck_) {
+    // Errors the SSR capture saw, raised before it.
     if (water_)
-      glErrors_ += water_->takePriorErrors(); // seen by the SSR capture, raised earlier
+      glErrors_ += water_->takePriorErrors();
     while (glGetError() != GL_NO_ERROR)
       ++glErrors_;
   }
