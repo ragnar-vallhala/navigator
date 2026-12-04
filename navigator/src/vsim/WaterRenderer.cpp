@@ -405,6 +405,11 @@ void WaterRenderer::bindRipples(const WaterRipples *r) {
 bool WaterRenderer::captureScene(unsigned srcFbo, int w, int h) {
   if (ssrBroken_ || w <= 0 || h <= 0)
     return false;
+  // An error raised before the capture is not the capture's: take it off the
+  // queue (it would otherwise be read back below as the capture's own, and the
+  // frame's error count would never see it) and hand it to takePriorErrors().
+  while (glGetError() != GL_NO_ERROR)
+    ++priorErrors_;
   glBindFramebuffer(GL_READ_FRAMEBUFFER, srcFbo);
   // The blit cannot convert formats when the source is multisampled, so the capture's
   // colour has to be float exactly when the source's is (the post-fx scene target).

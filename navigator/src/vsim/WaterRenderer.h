@@ -45,6 +45,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 class QOpenGLShaderProgram;
@@ -133,6 +134,9 @@ public:
   int sceneCaptures() const { return sceneCaptures_; }
   bool ssrActive() const { return ssrActive_; }
   bool ssrBroken() const { return ssrBroken_; }
+  // GL errors found on the queue when a scene capture began (raised by earlier
+  // draws, not by the capture); returns them and resets the count.
+  int takePriorErrors() { return std::exchange(priorErrors_, 0); }
 
 private:
   void uploadMesh();
@@ -155,6 +159,7 @@ private:
   bool sceneFloat_ = false; // the capture colour is RGBA16F (the source's is float)
   int sceneCaptures_ = 0;
   bool ssrActive_ = false, ssrBroken_ = false;
+  int priorErrors_ = 0;
 };
 
 } // namespace vsim

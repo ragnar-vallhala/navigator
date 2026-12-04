@@ -211,12 +211,16 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
           set -euo pipefail
-          t=navigator/build-tidy/tests/tst_sim_gl_context
-          test -x "$t" || { echo "$t was not built"; exit 1; }
-          xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX" "$t" 2>&1 \
-            | tee gl-context.log
-          grep -qE '^Totals: [1-9][0-9]* passed, 0 failed, 0 skipped' gl-context.log \
-            || { echo "::error::tst_sim_gl_context did not pass cleanly (skipped or no passes)"; exit 1; }
+          # The post-fx and far-ring renders are GL tests of the same kind: they
+          # skip under ctest's offscreen platform, so they run here as well.
+          for name in tst_sim_gl_context tst_sim_postfx tst_far_ring_sky; do
+            t=navigator/build-tidy/tests/$name
+            test -x "$t" || { echo "$t was not built"; exit 1; }
+            xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX" "$t" 2>&1 \
+              | tee "$name.log"
+            grep -qE '^Totals: [1-9][0-9]* passed, 0 failed, 0 skipped' "$name.log" \
+              || { echo "::error::$name did not pass cleanly (skipped or no passes)"; exit 1; }
+          done
       - name: tst_world_change_floor (xcb on Xvfb, software GL, real engine)
         # The test skips under the offscreen platform ctest forces (it owns GL
         # views) and its Running cases also skip without the engine module, so

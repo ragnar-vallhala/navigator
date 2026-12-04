@@ -1488,7 +1488,9 @@ void SimRendererWidget::paintGL() {
       if (kv.second->vertex_count)
         drawLit(*kv.second, view, QMatrix4x4(), QVector3D(1.0f, 1.0f, 1.0f),
                 true);
-  if (showChunks && farMesh_.vertex_count) { // coarse ring beyond the window
+  // Coarse ring beyond the window, only where the eye is on its fine part.
+  if (showChunks && farMesh_.vertex_count && farRingDrawnForTest_ &&
+      farTerrain_.coversEye(camEye_.x(), camEye_.y())) {
     drawingFarRing_ = true;
     drawLit(farMesh_, view, QMatrix4x4(), QVector3D(1.0f, 1.0f, 1.0f), true);
     drawingFarRing_ = false;
@@ -1674,9 +1676,12 @@ void SimRendererWidget::paintGL() {
     resetGlState();
   }
   paintHud();
-  if (glErrorCheck_)
+  if (glErrorCheck_) {
+    if (water_)
+      glErrors_ += water_->takePriorErrors(); // seen by the SSR capture, raised earlier
     while (glGetError() != GL_NO_ERROR)
       ++glErrors_;
+  }
 }
 
 unsigned int SimRendererWidget::sceneTarget() const {
