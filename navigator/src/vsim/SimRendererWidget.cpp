@@ -2512,6 +2512,11 @@ void SimRendererWidget::updateFarTerrain(bool showChunks) {
                                   hasWorldMesh_ ? horizonZ_ : 0.0f);
   if (!showChunks || !farTerrain_.active())
     return;
+  // A frame-comparing test freezes the animation to make consecutive frames
+  // identical; the ring is built on a worker thread and lands one frame later or
+  // three, depending on how fast the frames are, so such a test holds it back.
+  if (animFrozenForTest_)
+    return;
   FarTerrain::Window w;
   w.chunkM = procgen::kStreamChunkM;
   w.minCx = w.minCy = INT_MAX;

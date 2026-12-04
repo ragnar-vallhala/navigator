@@ -35,8 +35,18 @@
 // before the 8-bit quantisation, which hides banding of smooth gradients.
 //
 // Without float render targets (GLES without EXT_color_buffer_float) the target
-// is RGBA8: no bloom and no dither (the input is already quantised), the same
-// image as without post-fx. NAV_POSTFX=0 turns the whole stage off.
+// is RGBA8: no bloom, no dither (the input is already quantised) and no tone
+// curve (u_tone = 0), the same image as without post-fx. NAV_POSTFX=0 turns the
+// whole stage off.
+//
+// Memory: with post-fx on, the scene lives in the target (RGBA16F, 8 bytes per
+// pixel, times the sample count when the window is MSAA, plus its own MSAA
+// depth/stencil) and the widget framebuffer is only written by the final pass and
+// the HUD. The window's own MSAA buffers are therefore extra: at 4x and 1080p
+// about 4 x 4 B colour + 4 x 4 B depth/stencil = ~66 MB more VRAM. They are kept
+// (the safe choice) because the surface format is fixed before the context
+// exists and the HUD / native overlays still draw anti-aliased onto it; dropping
+// them means requesting samples = 0 in main.cpp when NAV_POSTFX=0 is not set.
 #pragma once
 
 #include <QOpenGLExtraFunctions>
@@ -112,6 +122,8 @@ private:
   int samples_ = 0;
   QSize size_;
   int levels_ = 0;
+  QSize failedSize_;   // a size whose allocation failed (not retried until the size changes)
+  int loggedKind_ = -1; // last logged (format, samples, levels), so a resize does not re-log
   unsigned mipTex_[kMaxBloomLevels] = {};
   unsigned mipFbo_[kMaxBloomLevels] = {};
   QSize mipSize_[kMaxBloomLevels];

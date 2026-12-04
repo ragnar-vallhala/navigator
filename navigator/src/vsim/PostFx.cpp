@@ -114,6 +114,7 @@ uniform sampler2D u_bloom;
 uniform float u_exposure;
 uniform float u_bloomStrength;  // 0: no bloom (the texture is not read)
 uniform float u_ditherAmp;      // 0: off, else 1 / 255
+uniform float u_tone;           // 0: no tone curve (8-bit target: already display-referred)
 const float kKnee = 0.98;
 
 // Identity up to the knee; above it the max channel rolls off towards 1 with
@@ -144,7 +145,9 @@ float tpdf(ivec2 p) {
 }
 
 void main() {
-  vec3 c = tonemap(texture(u_scene, v_uv).rgb * u_exposure);
+  vec3 c = texture(u_scene, v_uv).rgb * u_exposure;
+  if (u_tone > 0.5)
+    c = tonemap(c);
   if (u_bloomStrength > 0.0)
     c += texture(u_bloom, v_uv).rgb * u_bloomStrength;
   c += tpdf(ivec2(gl_FragCoord.xy)) * u_ditherAmp;
@@ -238,6 +241,8 @@ void PostFx::release() {
       glDeleteVertexArrays(1, &vao_);
   }
   vao_ = 0;
+  failedSize_ = QSize();
+  loggedKind_ = -1;
   delete progPre_;
   delete progDown_;
   delete progUp_;
@@ -363,8 +368,13 @@ bool PostFx::buildTargets(int w, int h) {
     }
     glBindTexture(GL_TEXTURE_2D, GLuint(prevTex));
   }
-  qInfo("[PostFx] %dx%d %s target, %dx MSAA, %d bloom level(s)", w, h,
-        float_ ? "RGBA16F" : "RGBA8", samples_, levels_);
+  // Said once per kind of allocation, not per size: a resize drag rebuilds every frame.
+  const int kind = (float_ ? 1000 : 0) + samples_ * 10 + levels_;
+  if (kind != loggedKind_) {
+    loggedKind_ = kind;
+    qInfo("[PostFx] %dx%d %s target, %dx MSAA, %d bloom level(s)", w, h,
+          float_ ? "RGBA16F" : "RGBA8", samples_, levels_);
+  }
   return true;
 }
 
@@ -372,10 +382,15 @@ unsigned PostFx::beginScene(int w, int h) {
   if (!ready_ || w <= 0 || h <= 0)
     return 0;
   if (!fbo_ || size_ != QSize(w, h)) {
+    if (failedSize_ == QSize(w, h))
+      return 0; // this size did not allocate: do not retry (and re-warn) every frame
     if (!buildTargets(w, h)) {
       freeTargets();
+      failedSize_ = QSize(w, h);
+      qWarning("[PostFx] no scene target at %dx%d: drawing without post-fx at this size", w, h);
       return 0;
     }
+    failedSize_ = QSize();
   }
   glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo());
   glViewport(0, 0, w, h);
@@ -452,6 +467,8 @@ void PostFx::resolve(unsigned dstFbo, int w, int h) {
   progResolve_->setUniformValue("u_exposure", exposure);
   progResolve_->setUniformValue("u_bloomStrength", bloom ? bloomStrength : 0.0f);
   // An 8-bit scene is already quantised: noise on it would only add grain.
+  // An 8-bit target gets no tone curve either: it is the image without post-fx.
+  progResolve_->setUniformValue("u_tone", float_ ? 1.0f : 0.0f);
   progResolve_->setUniformValue("u_ditherAmp", (dither && float_) ? 1.0f / 255.0f : 0.0f);
   drawTriangle();
   progResolve_->release();
