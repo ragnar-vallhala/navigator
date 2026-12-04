@@ -57,8 +57,8 @@ constexpr float kDeg = 0.01745329252f;
 // Worst allowed wander of the edge's shadow amount, in texels (RMS of the
 // residual to a straight line over the positions along the edge). Measured
 // (llvmpipe): the old 2x2 filter 0.41-0.51 for the edge at 8 deg to the texel
-// rows and below 0.08 for the others, the 12-tap rotated disc 0.13 at most (the
-// rest is its noise).
+// rows (0.17 at a sun of 8 deg) and below 0.08 for the others, the 4x4 grid
+// 0.13 at most at 12 deg and 0.17 at 8 deg. The bound sits between the two.
 constexpr double kMaxWander = 0.25;
 
 struct Edge {

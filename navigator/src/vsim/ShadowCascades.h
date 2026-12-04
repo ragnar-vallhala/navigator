@@ -175,19 +175,21 @@ struct CascadeUniforms {
 inline constexpr float kFarBiasMul = 2.0f;
 inline constexpr float kFarBiasSunLo = 0.57f; // sin(35 deg) ~ 0.574
 inline constexpr float kFarBiasSunHi = 0.72f; // sin(46 deg) ~ 0.719
-// Far cascade filter: a 12-tap Poisson disc of this radius in texels, rotated
-// per pixel. A shadow edge that runs at a small angle to the texel grid is a
-// staircase with long steps (7 texels at 8 deg), and only a filter about that
-// wide hides the steps; the noise of the rotation replaces the bands. The
-// facet-normal offset (texels x sin of the angle to the light) stays as it is:
-// at a 12 deg sun each texel of it moves the shadow edge ~9 texels along the
-// ground, so a bigger one only drags the edge off its caster.
-inline constexpr float kFarFilterRadius = 3.0f;
-// The wide filter belongs to a low sun: a bigger sun height ramps its radius
+// Far cascade filter: a regular 4x4 grid of compare taps, one texel apart
+// (each tap is itself a bilinear 2x2 compare, so the footprint is about 4
+// texels across). A shadow edge that runs at a small angle to the texel grid
+// is a staircase with long steps (7 texels at 8 deg), and only a filter about
+// that wide hides the steps. The grid is the same for every pixel, so it adds
+// no noise (a per-pixel rotated disc was tried: it left a cross-hatch grain
+// over far more of the frame than the stairs it removed). The facet-normal
+// offset (texels x sin of the angle to the light) stays as it is: at a 12 deg
+// sun each texel of it moves the shadow edge ~9 texels along the ground, so a
+// bigger one only drags the edge off its caster.
+inline constexpr float kFarFilterStep = 1.0f; // texels between taps
+// The wide filter belongs to a low sun: a bigger sun height ramps its weight
 // down to nothing (the 2x2 taps of the nearer cascades), on sin(elevation).
 // Wider taps cross more mesh creases on the steep sun-facing slopes of a high
-// sun, and the few texels of false shadow there turn from blocks into a visible
-// dither hatch (measured on the alpine world at 30 deg).
+// sun, and the few texels of false shadow there grow from small blocks into big pale patches (measured on the alpine world at 30 deg).
 inline constexpr float kFarFilterSunLo = 0.26f; // sin(15 deg) ~ 0.259
 inline constexpr float kFarFilterSunHi = 0.42f; // sin(25 deg) ~ 0.423
 // Same formula as the shader's mix(1, kFarBiasMul, smoothstep(lo, hi, sinElev)).
@@ -199,8 +201,8 @@ inline float farCascadeBiasFactor(float sinElev) {
 // Shader side. Needs u_campos (the eye) in the including program. The atlas is
 // a depth texture with hardware compare + linear filtering, so every tap is
 // already a bilinear 2x2 PCF; four taps give a smooth ~3 texel penumbra whose
-// width follows the cascade's texel size. The far cascade (High only) takes 12
-// taps on a rotated disc instead, see kFarFilterRadius.
+// width follows the cascade's texel size. The far cascade (High only) takes a
+// 4x4 grid of them at a low sun instead, see kFarFilterStep.
 //
 //   csmVisibility(wpos, ng, L, usePlane)
 //     wpos   world position of the fragment
@@ -227,23 +229,10 @@ const float kCsmBiasThin = 14.0;    // flat bias for thin geometry (no plane ter
 const float kCsmFarBiasMul = @FARMUL@;
 const float kCsmFarSunLo = @FARLO@;
 const float kCsmFarSunHi = @FARHI@;
-// Far cascade filter: disc radius in texels.
-const float kCsmFarRadius = @FARRAD@;
+// Far cascade filter: spacing of its 4x4 taps in texels.
+const float kCsmGridStep = @GSTEP@;
 const float kCsmFarWideLo = @WIDELO@;
 const float kCsmFarWideHi = @WIDEHI@;
-
-// Rotated Poisson disc (12 taps, unit radius) of the far cascade's filter.
-const vec2 kCsmPoisson[12] = vec2[12](
-    vec2(-0.326212, -0.405805), vec2(-0.840144, -0.073580),
-    vec2(-0.695914, 0.457137), vec2(-0.203345, 0.620716),
-    vec2(0.962340, -0.194983), vec2(0.473434, -0.480026),
-    vec2(0.519456, 0.767022), vec2(0.185461, -0.893124),
-    vec2(0.507431, 0.064425), vec2(0.896420, 0.412458),
-    vec2(-0.321940, -0.932615), vec2(-0.791559, -0.597705));
-// Interleaved gradient noise (Jimenez): 0..1, evenly spread over screen pixels.
-float csmNoise(vec2 px) {
-  return fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715))));
-}
 
 float csmTap(int ci, vec3 wpos, vec3 ng, vec3 L, vec3 dWx, vec3 dWy,
              bool usePlane) {
@@ -251,7 +240,7 @@ float csmTap(int ci, vec3 wpos, vec3 ng, vec3 L, vec3 dWx, vec3 dWy,
   float range = u_csminfo[ci].y;
   float ndg = clamp(dot(ng, L), 0.0, 1.0);
   float sinG = sqrt(max(1.0 - ndg * ndg, 0.0));
-  // The far cascade (0.4-0.8 m per texel, High only) filters wide and noisy at
+  // The far cascade (0.4-0.8 m per texel, High only) filters wide at
   // a low sun: its edges would otherwise stair-step along the texel grid.
   float wideK = (usePlane && ci >= 2)
                     ? 1.0 - smoothstep(kCsmFarWideLo, kCsmFarWideHi, -L.z)
@@ -284,17 +273,15 @@ float csmTap(int ci, vec3 wpos, vec3 ng, vec3 L, vec3 dWx, vec3 dWy,
   vec2 uv0 = u_csmtile[ci].xy + p.xy * u_csmtile[ci].zw;
   float sw = 0.0, sn = 0.0;
   if (wideK > 0.0) {
-    // 12 bilinear compares on a disc of kCsmFarRadius texels, the disc turned
-    // per pixel: the stair steps become fine noise instead of bands.
-    float a = 6.2831853 * csmNoise(gl_FragCoord.xy);
-    vec2 rot = vec2(cos(a), sin(a));
-    for (int i = 0; i < 12; ++i) {
-      vec2 o = kCsmPoisson[i] * kCsmFarRadius;
-      o = vec2(o.x * rot.x - o.y * rot.y, o.x * rot.y + o.y * rot.x);
-      sw += texture(u_shadowtex,
-                    vec3(uv0 + o * u_csmtexel, p.z - bias + dot(dz, o)));
-    }
-    sw *= 1.0 / 12.0;
+    // 4x4 compare taps, one grid step apart and centred on the lookup. Fixed
+    // for every pixel: no noise.
+    for (int ix = 0; ix < 4; ++ix)
+      for (int iy = 0; iy < 4; ++iy) {
+        vec2 o = (vec2(float(ix), float(iy)) - 1.5) * kCsmGridStep;
+        sw += texture(u_shadowtex,
+                      vec3(uv0 + o * u_csmtexel, p.z - bias + dot(dz, o)));
+      }
+    sw *= 1.0 / 16.0;
   }
   if (wideK < 1.0) {
     // 2x2 taps half a texel off-centre; each is a bilinear compare, so
@@ -342,7 +329,7 @@ inline QByteArray cascadeShadowSource() {
   s.replace("@FARMUL@", QByteArray::number(double(kFarBiasMul), 'f', 3));
   s.replace("@FARLO@", QByteArray::number(double(kFarBiasSunLo), 'f', 3));
   s.replace("@FARHI@", QByteArray::number(double(kFarBiasSunHi), 'f', 3));
-  s.replace("@FARRAD@", QByteArray::number(double(kFarFilterRadius), 'f', 3));
+  s.replace("@GSTEP@", QByteArray::number(double(kFarFilterStep), 'f', 3));
   s.replace("@WIDELO@", QByteArray::number(double(kFarFilterSunLo), 'f', 3));
   s.replace("@WIDEHI@", QByteArray::number(double(kFarFilterSunHi), 'f', 3));
   return s;
