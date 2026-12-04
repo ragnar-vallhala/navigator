@@ -34,6 +34,12 @@
 # navigator tree is NOT clean under it today (see the PR that added this
 # paragraph for the count), so --check exits 1 until a tree-wide format lands.
 #
+# --changed BASE checks only the lines changed since BASE (a commit-ish; the
+# merge base with it is used), through `git clang-format`: exit 0 when those
+# lines are formatted, 1 with a diff when not, 2 when clang-format cannot run.
+# This is what a PR gate can ask for while the tree as a whole is not clean:
+# files get clean as they are touched. Same scope, same config check.
+#
 # Scope can be narrowed with trailing pathspecs:
 #   run_clang_format.sh --check firmware sim
 # so one component can be gated on its own. With none it takes the whole index,
@@ -46,7 +52,14 @@ cd "$ROOT"
 FMT="${CLANG_FORMAT:-clang-format}"
 
 CHECK=0
-if [ "${1:-}" = "--check" ]; then CHECK=1; shift; fi
+CHANGED=""
+case "${1:-}" in
+  --check) CHECK=1; shift ;;
+  --changed)
+    CHANGED="${2:-}"
+    [ -n "$CHANGED" ] || { echo "run_clang_format.sh: --changed needs a base commit" >&2; exit 2; }
+    shift 2 ;;
+esac
 
 # Trailing args are pathspecs; none means the whole index.
 mapfile -t files < <(git ls-files ':!:extern/' ':!:firmware/docs/' "$@" \
@@ -66,6 +79,40 @@ fi
 if ! cfg_err="$("$FMT" --dump-config 2>&1 >/dev/null)"; then
   echo "run_clang_format.sh: $FMT cannot use .clang-format:" >&2
   echo "$cfg_err" >&2
+  exit 2
+fi
+
+if [ -n "$CHANGED" ]; then
+  # The merge base, so a PR is judged on what it changed and not on what main
+  # gained since it branched.
+  base="$(git merge-base "$CHANGED" HEAD)" \
+    || { echo "run_clang_format.sh: no merge base with $CHANGED" >&2; exit 2; }
+  # git-clang-format matching the formatter: clang-format-18 -> git-clang-format-18.
+  # Apt ships only the versioned one beside clang-format-18 (the unversioned
+  # `git clang-format` needs the metapackage), so asking git for the plain name
+  # fails on a CI runner that has just the one package.
+  fmt_name="${FMT##*/}"
+  gcf="git-clang-format${fmt_name#clang-format}"
+  command -v "$gcf" >/dev/null 2>&1 || gcf="git-clang-format"
+  command -v "$gcf" >/dev/null 2>&1 \
+    || { echo "run_clang_format.sh: no $gcf on PATH (it comes with the clang-format package)" >&2; exit 2; }
+  rc=0
+  out="$("$gcf" --binary "$FMT" --extensions c,h,cpp,hpp,cc --diff \
+           "$base" -- ':!:extern/' ':!:firmware/docs/' "$@" 2>&1)" || rc=$?
+  # The diff in the output is the verdict, not the exit code: older
+  # git-clang-format releases exit 0 for --diff even when there is a diff, and
+  # trusting that would pass an unformatted change. Output first; then 0 is
+  # clean; anything else is a failure to run.
+  if grep -q '^diff --git' <<<"$out"; then
+    echo "changed lines not formatted -- run: $gcf --binary $FMT ${base:0:9}" >&2
+    echo "$out" >&2
+    exit 1
+  elif [ "$rc" -eq 0 ]; then
+    echo "clang-format: changed lines since ${base:0:9} are clean"
+    exit 0
+  fi
+  echo "run_clang_format.sh: $gcf failed (exit $rc), so nothing was checked:" >&2
+  echo "$out" | head -n 10 >&2
   exit 2
 fi
 
