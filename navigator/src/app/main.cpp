@@ -23,6 +23,7 @@
 #include "../vsim/SimWorker.h"
 #endif
 #include <QApplication>
+#include <QSettings>
 #include <QSurfaceFormat>
 
 int main(int argc, char *argv[]) {
@@ -40,6 +41,9 @@ int main(int argc, char *argv[]) {
   app.setApplicationName("Vayu GCS");
   app.setApplicationVersion("1.0.0");
   app.setOrganizationName("Vayu");
+  // A true first launch: no settings of any kind yet. Read here, before any
+  // window exists and writes one; the Simulator page opens on a preset then.
+  app.setProperty("vayu.freshInstall", QSettings().allKeys().isEmpty());
 
   // Use Qt's own file dialogs, never the platform/portal native ones: the native
   // GTK/xdg-desktop-portal chooser hangs the event loop on this setup (every

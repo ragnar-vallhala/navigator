@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 #include "SimulatorWidget.h"
+#include <QCoreApplication>
 #include <QThread>
 #include <array>
 #include <cmath>
@@ -382,9 +383,12 @@ void SimulatorWidget::buildUi() {
   // Restore persisted configs (geometry setConfig also loads the mesh +
   // recomputes, firing previewUpdated -> applyGeometryToRenderer).
   // (Read before setConfig: its previewUpdated persists the geometry.)
-  // A true first launch: no settings of any kind yet (read before anything
-  // below persists). Only then does the world open on a preset.
-  const bool freshInstall = QSettings().allKeys().isEmpty();
+  // A true first launch: no settings of any kind yet, as main() found them
+  // before any window wrote one. Only then does the world open on a preset.
+  // (False wherever main() did not run, such as the tests.)
+  const bool freshInstall =
+      QCoreApplication::instance() &&
+      QCoreApplication::instance()->property("vayu.freshInstall").toBool();
   const bool hadSavedGeometry =
       QSettings().contains(QString("%1/mass").arg(kGeomGroup));
   m_geomEditor->setConfig(restoreGeometry());
