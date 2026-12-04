@@ -524,7 +524,7 @@ target_link_libraries(tst_vegetation_assets PRIVATE navigator_vegetation)
 if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
   find_package(Qt6 REQUIRED COMPONENTS OpenGL OpenGLWidgets)
   # tst_sim_postfx: tone map / bloom / dither of the same renderer (PostFx.h).
-  foreach(_t tst_sim_gl_context tst_sim_postfx)
+  foreach(_t tst_sim_gl_context tst_sim_postfx tst_far_ring_sky)
     navigator_test(${_t}
         ${_t}.cpp
         ${SRC}/vsim/SimRendererWidget.cpp ${SRC}/vsim/SimRendererWidget.h

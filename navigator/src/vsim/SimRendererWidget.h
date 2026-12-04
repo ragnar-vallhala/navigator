@@ -429,6 +429,11 @@ public:
   // Test hook: stop the wind / wave / cloud clock so two frames of the same
   // scene are identical and a feature toggle can be compared pixel for pixel.
   void freezeAnimationForTest(bool on) { animFrozenForTest_ = on; }
+  // Test hooks for the far terrain ring: how many vertices have landed on the GPU,
+  // and a switch that skips drawing it (the geometry stays), so a frame with the
+  // ring can be compared with the same frame without it.
+  int farRingVertexCountForTest() const { return farMesh_.vertex_count; }
+  void setFarRingDrawnForTest(bool on) { farRingDrawnForTest_ = on; }
   // Where the eye is now (NED): the free-roam camera, the onboard / belly
   // camera on the airframe, else the third-person orbit eye (kept above the
   // ground, see orbitEye()).
@@ -791,6 +796,7 @@ private:
   // the grass wind — kept general so it survives with grass compiled out.
   float floraTime_ = 0.0f;
   bool animFrozenForTest_ = false;
+  bool farRingDrawnForTest_ = true;
   QMatrix4x4 lastVegVp_; // proj * view of the last vegetation pass (tests)
 
 #ifdef VAYU_SIM_GRASS
