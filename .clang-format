@@ -23,7 +23,7 @@
 # The exclusions moved into that script so CI and a developer cannot drift
 # apart on scope; its header carries the reasons (firmware/docs holds source
 # snapshots that are evidence, .clang-format-ignore is silently ignored by the
-# pip wheel). CI runs `--check` as a gate, pinned to clang-format-18.
+# pip wheel). Reference version: clang-format-18.
 
 BasedOnStyle: LLVM
 ColumnLimit: 80
@@ -32,4 +32,7 @@ ColumnLimit: 80
 # alphabetically; and the comments are hand-broken prose that re-wrapping
 # leaves starting mid-sentence.
 SortIncludes: Never
-ReflowComments: Never
+# A boolean on purpose: the pinned clang-format-18 rejects the newer
+# `ReflowComments: Never` ("invalid boolean"), and newer releases still accept
+# `false` as the same thing. `Never` would make 18 refuse the whole file.
+ReflowComments: false
