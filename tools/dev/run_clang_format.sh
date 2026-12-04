@@ -87,18 +87,27 @@ if [ -n "$CHANGED" ]; then
   # gained since it branched.
   base="$(git merge-base "$CHANGED" HEAD)" \
     || { echo "run_clang_format.sh: no merge base with $CHANGED" >&2; exit 2; }
+  # git-clang-format matching the formatter: clang-format-18 -> git-clang-format-18.
+  # Apt ships only the versioned one beside clang-format-18 (the unversioned
+  # `git clang-format` needs the metapackage), so asking git for the plain name
+  # fails on a CI runner that has just the one package.
+  fmt_name="${FMT##*/}"
+  gcf="git-clang-format${fmt_name#clang-format}"
+  command -v "$gcf" >/dev/null 2>&1 || gcf="git-clang-format"
+  command -v "$gcf" >/dev/null 2>&1 \
+    || { echo "run_clang_format.sh: no $gcf on PATH (it comes with the clang-format package)" >&2; exit 2; }
   rc=0
-  out="$(git clang-format --binary "$FMT" --extensions c,h,cpp,hpp,cc --diff \
+  out="$("$gcf" --binary "$FMT" --extensions c,h,cpp,hpp,cc --diff \
            "$base" -- ':!:extern/' ':!:firmware/docs/' "$@" 2>&1)" || rc=$?
   if [ "$rc" -eq 0 ]; then
     echo "clang-format: changed lines since ${base:0:9} are clean"
     exit 0
   elif grep -q '^diff --git' <<<"$out"; then
-    echo "changed lines not formatted -- run: git clang-format --binary $FMT ${base:0:9}" >&2
+    echo "changed lines not formatted -- run: $gcf --binary $FMT ${base:0:9}" >&2
     echo "$out" >&2
     exit 1
   fi
-  echo "run_clang_format.sh: git clang-format failed (exit $rc), so nothing was checked:" >&2
+  echo "run_clang_format.sh: $gcf failed (exit $rc), so nothing was checked:" >&2
   echo "$out" | head -n 10 >&2
   exit 2
 fi
