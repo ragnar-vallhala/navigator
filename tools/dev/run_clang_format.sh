@@ -99,13 +99,17 @@ if [ -n "$CHANGED" ]; then
   rc=0
   out="$("$gcf" --binary "$FMT" --extensions c,h,cpp,hpp,cc --diff \
            "$base" -- ':!:extern/' ':!:firmware/docs/' "$@" 2>&1)" || rc=$?
-  if [ "$rc" -eq 0 ]; then
-    echo "clang-format: changed lines since ${base:0:9} are clean"
-    exit 0
-  elif grep -q '^diff --git' <<<"$out"; then
+  # The diff in the output is the verdict, not the exit code: older
+  # git-clang-format releases exit 0 for --diff even when there is a diff, and
+  # trusting that would pass an unformatted change. Output first; then 0 is
+  # clean; anything else is a failure to run.
+  if grep -q '^diff --git' <<<"$out"; then
     echo "changed lines not formatted -- run: $gcf --binary $FMT ${base:0:9}" >&2
     echo "$out" >&2
     exit 1
+  elif [ "$rc" -eq 0 ]; then
+    echo "clang-format: changed lines since ${base:0:9} are clean"
+    exit 0
   fi
   echo "run_clang_format.sh: $gcf failed (exit $rc), so nothing was checked:" >&2
   echo "$out" | head -n 10 >&2
