@@ -143,7 +143,14 @@ private:
   // Ask about obstacles, then apply preset `id` at the current seed. Records one
   // undo step. False if cancelled or unknown.
   bool pickPreset(const QString &id);
-  void rememberForUndo();
+  // Undo works on what the world last APPLIED, not on cfg_ (which already holds
+  // an edit that is still waiting for its pause).
+  void recordUndo();       // the last applied state becomes the undo step
+  void markApplied();      // cfg_ is now what the world shows
+  void noteObstacleEdit(); // placed/changed by hand: marks it, one undo step
+  void recomputeEditMarks(); // "edited" and "modified" from the config itself
+  bool obstaclesAreTheirs() const;
+  ObstacleChoice askAboutObstacles();
   void undoLastChange();
   void resetToPreset();
   void refreshModifiedMark(); // "<preset> (modified)" + Reset
@@ -244,7 +251,9 @@ private:
   bool modified_ = false;      // a knob differs from the picked preset
   bool obstaclesEdited_ = false; // the user placed or changed an obstacle
   bool haveUndo_ = false;
+  bool pending_ = false; // an edit is waiting for its pause
   vsim::WorldConfig undoCfg_;
+  vsim::WorldConfig applied_; // the config the world last applied
   std::function<ObstacleChoice(int)> askObstacles_;
   QPushButton *savePresetBtn_ = nullptr;
   QPushButton *delPresetBtn_ = nullptr;

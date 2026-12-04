@@ -422,8 +422,29 @@ void WorldEditorWidget::buildTerrainSection(QVBoxLayout *root) {
                 refreshUserPresets(QString()); // vanished or corrupt
                 return;
               }
-              rememberForUndo();
+              if (pending_)
+                flushPendingApply(); // a pending edit is applied, never dropped
+              ObstacleChoice choice = ObstacleChoice::Replace;
+              if (obstaclesAreTheirs())
+                choice = askAboutObstacles();
+              if (choice == ObstacleChoice::Cancel) {
+                syncProcToUi(); // show what is applied
+                return;
+              }
+              const QVector<vsim::Obstacle> mine = cfg_.obstacles;
+              const vsim::WorldConfig prev = applied_;
               loadWorldObject(obj); // same path as Load...
+              if (choice == ObstacleChoice::Keep) {
+                cfg_.obstacles = mine;
+                obstaclesEdited_ = !mine.isEmpty();
+                refreshObstacleList();
+                emit obstaclesChanged();
+                markApplied();
+              }
+              undoCfg_ = prev;
+              haveUndo_ = true;
+              if (undoBtn_)
+                undoBtn_->setEnabled(true);
               procSyncing_ = true;  // setConfig showed Custom; show the preset
               const int i = procPreset_->findData(id);
               procPreset_->setCurrentIndex(i < 0 ? 0 : i);
@@ -509,6 +530,9 @@ QDoubleSpinBox *WorldEditorWidget::addKnob(QFormLayout *form,
 }
 
 void WorldEditorWidget::scheduleApply() {
+  pending_ = true;
+  if (undoBtn_)
+    undoBtn_->setEnabled(true);
   if (applyTimer_)
     applyTimer_->start();
 }
@@ -520,12 +544,15 @@ void WorldEditorWidget::flushPendingApply() {
     applyTimer_->stop();
   if (procSeed_)
     cfg_.proceduralSeed = static_cast<quint32>(procSeed_->value());
+  if (pending_) { // every edit is one undo step, from the last applied state
+    pending_ = false;
+    recordUndo();
+  }
   if (vsim::procgen::presetNeedsReapply(
           lastPreset_.toStdString(), lastPresetSeed_,
           cfg_.worldPreset.toStdString(), cfg_.proceduralSeed)) {
-    rememberForUndo();
-    // Same preset, new seed: re-roll terrain and the preset's own obstacles,
-    // but not obstacles the user placed.
+    // Same preset, new seed: re-roll the terrain and the preset's own
+    // obstacles; if any obstacle was edited by hand the whole list is kept.
     const QVector<vsim::Obstacle> mine = cfg_.obstacles;
     const bool keepMine = obstaclesEdited_;
     if (vsim::applyWorldPreset(cfg_, cfg_.worldPreset, cfg_.proceduralSeed)) {
@@ -540,19 +567,69 @@ void WorldEditorWidget::flushPendingApply() {
     lastPresetSeed_ = cfg_.proceduralSeed;
   }
   refreshModifiedMark();
+  markApplied();
   if (cfg_.proceduralBiome.isEmpty())
     return; // a mesh world: terrain knobs do not apply
   emit worldMeshChanged();
 }
 
-void WorldEditorWidget::rememberForUndo() {
-  undoCfg_ = cfg_;
+void WorldEditorWidget::recordUndo() {
+  undoCfg_ = applied_;
   haveUndo_ = true;
   if (undoBtn_)
     undoBtn_->setEnabled(true);
 }
 
+void WorldEditorWidget::markApplied() { applied_ = cfg_; }
+
+void WorldEditorWidget::noteObstacleEdit() {
+  obstaclesEdited_ = true;
+  recordUndo();
+  // Only the obstacles are applied by this edit; a knob edit still waiting for
+  // its pause is not.
+  applied_.obstacles = cfg_.obstacles;
+}
+
+static bool sameObstacles(const QVector<vsim::Obstacle> &a,
+                          const QVector<vsim::Obstacle> &b) {
+  if (a.size() != b.size())
+    return false;
+  for (int i = 0; i < a.size(); ++i)
+    if (a[i].type != b[i].type || a[i].pos != b[i].pos ||
+        a[i].size != b[i].size || a[i].rotate != b[i].rotate ||
+        a[i].restitution != b[i].restitution || a[i].style != b[i].style)
+      return false;
+  return true;
+}
+
+// Whether the obstacles were hand-edited and a knob differs from the preset is
+// read from the config itself, so it survives Load, Undo and a restart.
+void WorldEditorWidget::recomputeEditMarks() {
+  modified_ = false;
+  obstaclesEdited_ = !cfg_.obstacles.isEmpty();
+  const QString id = cfg_.worldPreset;
+  if (id.isEmpty() || id.startsWith(kUserPrefix))
+    return;
+  vsim::WorldConfig ref;
+  if (!vsim::applyWorldPreset(ref, id, cfg_.proceduralSeed))
+    return;
+  obstaclesEdited_ = !sameObstacles(cfg_.obstacles, ref.obstacles);
+  modified_ = cfg_.field.heightM != ref.field.heightM ||
+              cfg_.field.featureM != ref.field.featureM ||
+              cfg_.field.mountainMix != ref.field.mountainMix ||
+              cfg_.field.maxSlope != ref.field.maxSlope;
+}
+
 void WorldEditorWidget::undoLastChange() {
+  if (pending_) { // an edit still waiting for its pause: take that back
+    const vsim::WorldConfig back = applied_;
+    if (applyTimer_)
+      applyTimer_->stop();
+    setConfig(back); // also clears pending_
+    if (undoBtn_)
+      undoBtn_->setEnabled(haveUndo_);
+    return;
+  }
   if (!haveUndo_)
     return;
   const vsim::WorldConfig back = undoCfg_;
@@ -561,39 +638,44 @@ void WorldEditorWidget::undoLastChange() {
     undoBtn_->setEnabled(false);
   if (applyTimer_)
     applyTimer_->stop();
+  pending_ = false;
   setConfig(back);
   emit obstaclesChanged();
   emit worldMeshChanged();
 }
 
+bool WorldEditorWidget::obstaclesAreTheirs() const {
+  // Obstacles the user placed or edited are theirs. A preset's own obstacles
+  // (nothing hand-edited since) are replaced without asking.
+  return !cfg_.obstacles.isEmpty() &&
+         (cfg_.worldPreset.isEmpty() || obstaclesEdited_);
+}
+
+WorldEditorWidget::ObstacleChoice WorldEditorWidget::askAboutObstacles() {
+  const int n = static_cast<int>(cfg_.obstacles.size());
+  if (askObstacles_)
+    return askObstacles_(n);
+  QMessageBox box(this);
+  box.setIcon(QMessageBox::Question);
+  box.setWindowTitle(tr("Replace obstacles?"));
+  box.setText(tr("You have %n obstacle(s) placed. The new world brings "
+                 "its own.",
+                 nullptr, n));
+  QPushButton *rep = box.addButton(tr("Replace them"), QMessageBox::AcceptRole);
+  QPushButton *keep = box.addButton(tr("Keep mine"), QMessageBox::ActionRole);
+  box.addButton(QMessageBox::Cancel);
+  box.exec();
+  return box.clickedButton() == rep    ? ObstacleChoice::Replace
+         : box.clickedButton() == keep ? ObstacleChoice::Keep
+                                       : ObstacleChoice::Cancel;
+}
+
 bool WorldEditorWidget::pickPreset(const QString &id) {
-  if (applyTimer_)
-    applyTimer_->stop();
-  // Obstacles the user placed or edited are theirs: ask. A preset's own
-  // obstacles (nothing hand-edited since) are replaced without asking.
-  const bool theirs =
-      !cfg_.obstacles.isEmpty() && (cfg_.worldPreset.isEmpty() || obstaclesEdited_);
-  ObstacleChoice choice = ObstacleChoice::Replace;
-  if (theirs) {
-    const int n = static_cast<int>(cfg_.obstacles.size());
-    if (askObstacles_) {
-      choice = askObstacles_(n);
-    } else {
-      QMessageBox box(this);
-      box.setIcon(QMessageBox::Question);
-      box.setWindowTitle(tr("Replace obstacles?"));
-      box.setText(tr("You have %n obstacle(s) placed. The new world brings "
-                     "its own.",
-                     nullptr, n));
-      QPushButton *rep = box.addButton(tr("Replace them"), QMessageBox::AcceptRole);
-      QPushButton *keep = box.addButton(tr("Keep mine"), QMessageBox::ActionRole);
-      box.addButton(QMessageBox::Cancel);
-      box.exec();
-      choice = box.clickedButton() == rep    ? ObstacleChoice::Replace
-               : box.clickedButton() == keep ? ObstacleChoice::Keep
-                                             : ObstacleChoice::Cancel;
-    }
-  }
+  // A pending seed or knob edit is applied first, so Cancel never drops it.
+  if (pending_)
+    flushPendingApply();
+  const ObstacleChoice choice =
+      obstaclesAreTheirs() ? askAboutObstacles() : ObstacleChoice::Replace;
   if (choice == ObstacleChoice::Cancel)
     return false;
   const vsim::WorldConfig before = cfg_;
@@ -604,10 +686,7 @@ bool WorldEditorWidget::pickPreset(const QString &id) {
     cfg_ = before;
     return false;
   }
-  undoCfg_ = before;
-  haveUndo_ = true;
-  if (undoBtn_)
-    undoBtn_->setEnabled(true);
+  recordUndo();
   cfg_.worldPreset = id;
   modified_ = false;
   obstaclesEdited_ = false;
@@ -616,23 +695,25 @@ bool WorldEditorWidget::pickPreset(const QString &id) {
     obstaclesEdited_ = !mine.isEmpty();
   }
   syncConfigToUi();
+  markApplied();
   emit obstaclesChanged();
   emit worldMeshChanged();
   return true;
 }
 
 void WorldEditorWidget::resetToPreset() {
+  if (pending_)
+    flushPendingApply();
   if (cfg_.worldPreset.isEmpty() || !modified_)
     return;
-  if (applyTimer_)
-    applyTimer_->stop();
-  rememberForUndo();
+  recordUndo();
   const QVector<vsim::Obstacle> mine = cfg_.obstacles; // terrain only
   if (!vsim::applyWorldPreset(cfg_, cfg_.worldPreset, cfg_.proceduralSeed))
     return;
   cfg_.obstacles = mine;
   modified_ = false;
   syncConfigToUi();
+  markApplied();
   emit worldMeshChanged();
 }
 
@@ -1201,18 +1282,19 @@ void WorldEditorWidget::buildWorldMeshSection(QVBoxLayout *root) {
           [this](int) {
             if (procSyncing_)
               return;
-            if (applyTimer_)
-              applyTimer_->stop();
+            if (pending_)
+              flushPendingApply();
             const QString want = procBiome_->currentData().toString();
             if (want.isEmpty()) {
-              rememberForUndo();
+              recordUndo();
               cfg_.proceduralBiome.clear();
             } else if (!vsim::isStreamedBiome(cfg_.proceduralBiome)) {
-              rememberForUndo();
+              recordUndo();
               cfg_.proceduralBiome = want; // back to a generated world
             } else {
               return; // already generated (a preset's own biome stays)
             }
+            markApplied();
             emit worldMeshChanged();
           });
 
@@ -1535,7 +1617,7 @@ void WorldEditorWidget::onAddObstacle(int type) {
   if (type == vsim::Obstacle::Cylinder)
     o.size = {0.4f, 0.4f, 1.0f};
   cfg_.obstacles.push_back(o);
-  obstaclesEdited_ = true;
+  noteObstacleEdit();
   refreshObstacleList();
   if (obsList_)
     obsList_->setCurrentRow(cfg_.obstacles.size() - 1);
@@ -1547,7 +1629,7 @@ void WorldEditorWidget::onRemoveObstacle() {
   if (r < 0 || r >= cfg_.obstacles.size())
     return;
   cfg_.obstacles.remove(r);
-  obstaclesEdited_ = true;
+  noteObstacleEdit();
   refreshObstacleList();
   emit obstaclesChanged();
 }
@@ -1565,7 +1647,7 @@ void WorldEditorWidget::setObstacleFromGizmo(int index, QVector3D pos,
   o.pos = pos;
   o.size = size;
   o.rotate = rotate;
-  obstaclesEdited_ = true;
+  noteObstacleEdit();
   if (obsList_ && obsList_->currentRow() != index)
     obsList_->setCurrentRow(index);
   syncFormFromSelection();
@@ -1598,7 +1680,7 @@ void WorldEditorWidget::onObstacleFieldChanged() {
   o.rotate =
       QVector3D(obsRot_[0]->value(), obsRot_[1]->value(), obsRot_[2]->value());
   o.restitution = static_cast<float>(obsRest_->value());
-  obstaclesEdited_ = true;
+  noteObstacleEdit();
   refreshObstacleList();
   if (obsList_)
     obsList_->setCurrentRow(r); // refresh keeps selection
@@ -1701,12 +1783,10 @@ void WorldEditorWidget::onApply() {
 
 void WorldEditorWidget::setConfig(const vsim::WorldConfig &c) {
   cfg_ = c;
-  modified_ = false;
-  // A loaded world's obstacles may have been edited by hand before it was
-  // saved, and that is not recorded: treat them as the user's, so a preset
-  // pick asks before replacing them.
-  obstaclesEdited_ = !cfg_.obstacles.isEmpty();
+  pending_ = false;
+  recomputeEditMarks();
   syncConfigToUi();
+  markApplied();
   refreshObstacleList();
   syncFormFromSelection();
   worldMeshSyncing_ = true;

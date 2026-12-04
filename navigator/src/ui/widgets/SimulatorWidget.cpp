@@ -2971,6 +2971,10 @@ vsim::WorldConfig SimulatorWidget::restoreWorld() {
   s.beginGroup(kWorldGroup);
   if (!s.contains("gravity")) {
     s.endGroup();
+    // Nothing saved yet: open on a real world, so the Terrain controls in the
+    // World tab act on something instead of an empty "Custom".
+    if (vsim::applyWorldPreset(w, "hills", w.proceduralSeed))
+      w.worldPreset = QStringLiteral("hills");
     return w;
   }
   w.gravity = s.value("gravity", w.gravity).toFloat();
