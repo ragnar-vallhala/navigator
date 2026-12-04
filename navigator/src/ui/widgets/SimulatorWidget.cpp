@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 #include "SimulatorWidget.h"
+#include <QCoreApplication>
 #include <QThread>
 #include <array>
 #include <cmath>
@@ -382,6 +383,12 @@ void SimulatorWidget::buildUi() {
   // Restore persisted configs (geometry setConfig also loads the mesh +
   // recomputes, firing previewUpdated -> applyGeometryToRenderer).
   // (Read before setConfig: its previewUpdated persists the geometry.)
+  // A true first launch: no settings of any kind yet, as main() found them
+  // before any window wrote one. Only then does the world open on a preset.
+  // (False wherever main() did not run, such as the tests.)
+  const bool freshInstall =
+      QCoreApplication::instance() &&
+      QCoreApplication::instance()->property("vayu.freshInstall").toBool();
   const bool hadSavedGeometry =
       QSettings().contains(QString("%1/mass").arg(kGeomGroup));
   m_geomEditor->setConfig(restoreGeometry());
@@ -395,7 +402,9 @@ void SimulatorWidget::buildUi() {
     m_geomEditor->setPresetId(m_presetId);
     applyGeometryToRenderer(); // model class follows the restored preset
   }
-  m_worldEditor->setConfig(restoreWorld());
+  m_worldEditor->setConfig(restoreWorld(freshInstall));
+  if (freshInstall) // saved now, so the next launch restores this same world
+    persistWorld(m_worldEditor->config());
   m_worldEditor->setWindConfig(restoreWind());
   m_worldEditor->setBaroConfig(restoreBaro());
   m_worldEditor->setGpsConfig(restoreGps());
@@ -2965,12 +2974,17 @@ void SimulatorWidget::persistWorld(const vsim::WorldConfig &w) {
   s.endGroup();
 }
 
-vsim::WorldConfig SimulatorWidget::restoreWorld() {
+vsim::WorldConfig SimulatorWidget::restoreWorld(bool freshInstall) {
   vsim::WorldConfig w; // defaults if nothing saved
   QSettings s;
   s.beginGroup(kWorldGroup);
   if (!s.contains("gravity")) {
     s.endGroup();
+    // A true first launch: open on a real world, so the Terrain controls in the
+    // World tab act on something instead of an empty "Custom". An existing
+    // install that never touched the World tab keeps its flat ground.
+    if (freshInstall && vsim::applyWorldPreset(w, "hills", w.proceduralSeed))
+      w.worldPreset = QStringLiteral("hills");
     return w;
   }
   w.gravity = s.value("gravity", w.gravity).toFloat();
