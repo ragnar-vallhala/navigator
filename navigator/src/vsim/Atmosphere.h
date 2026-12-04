@@ -47,13 +47,18 @@ struct Atmosphere {
   Rgb sunColor{1.04f, 0.93f, 0.74f}; // warm golden key at the default elevation
   float sunIntensity = 1.0f;         // scales the light colour
   float sunDiscRadiusRad = 0.028f;   // visible disc (real sun is 0.0047; exaggerated)
-  // ---- Sky (display-referred, no tonemap) ----
+  // ---- Sky (display-referred, except the sun disc and its halo, which are HDR) ----
   Rgb skyZenith{0.28f, 0.35f, 0.38f};
   Rgb skyHorizon{0.52f, 0.57f, 0.58f};
   Rgb skyGround{0.34f, 0.38f, 0.38f}; // below-horizon haze, not black
   Rgb glowColor{0.30f, 0.30f, 0.26f}; // sun-side aerosol glow (wide lobe)
   float mieStrength = 1.0f;           // narrow forward-scatter lobe around the sun
   float cloudCover = 1.0f;            // 0 clear .. 1 the original dense overcast
+  // true: the sun disc and its tight halo are HDR radiance (above 1.0), for a
+  // frame that goes through the post-fx stage (PostFx.h), which rolls them off
+  // and blooms them. false: the original display-referred values (clipped at 1),
+  // for a frame drawn straight to the window.
+  bool hdrSun = true;
   // ---- Ambient (hemispheric) ----
   Rgb ambientSky{0.22f, 0.25f, 0.26f};
   Rgb ambientGround{0.07f, 0.09f, 0.09f};
@@ -146,6 +151,7 @@ struct Atmosphere {
     f("u_sunradius", sunDiscRadiusRad);
     f("u_mie", mieStrength);
     f("u_cloudcover", cloudCover);
+    f("u_hdrsun", hdrSun ? 1.0f : 0.0f);
   }
 };
 
@@ -177,6 +183,7 @@ uniform vec3 u_ambgnd;
 uniform float u_sunradius; // disc angular radius [rad]
 uniform float u_mie;       // forward-scatter lobe strength
 uniform float u_cloudcover;
+uniform float u_hdrsun;    // 1: HDR sun disc + tight halo (post-fx), 0: display-referred
 vec3 skyColor(vec3 dir) {
   vec3 d = normalize(dir);
   float up = -d.z;          // NED up is -Z
@@ -191,10 +198,13 @@ vec3 skyColor(vec3 dir) {
   // Wide glow (original look), a narrow Mie lobe hugging the sun, and the warm
   // Rayleigh-style low-sun band that hugs the horizon.
   col += u_glowcol * pow(s, 5.0) * aboveHorizon;
-  col += u_glowcol * (0.9 * u_mie) * pow(s, 40.0) * aboveHorizon;
+  col += u_glowcol * ((u_hdrsun > 0.5 ? 0.45 : 0.9) * u_mie) * pow(s, 40.0) * aboveHorizon;
   // Tight bloom around the disc lives here (not in sunDisc) so the fog carries
   // it: a low sun's glow at the horizon must match the far terrain's haze.
-  col += vec3(0.55) * pow(s, 220.0) * aboveHorizon;
+  // HDR: a narrow, bright (above 1.0) halo that falls back under 1.0 within a
+  // couple of disc radii, so the post-fx roll-off + bloom give a gradient
+  // instead of a wide clipped plateau.
+  col += (u_hdrsun > 0.5 ? vec3(1.2) * pow(s, 800.0) : vec3(0.55) * pow(s, 220.0)) * aboveHorizon;
   col += u_twilight * pow(s, 2.0) * exp(-max(up, 0.0) * 5.0) * aboveHorizon;
   return col;
 }
@@ -206,11 +216,18 @@ vec3 sunDisc(vec3 dir) {
   vec3 d = normalize(dir);
   float c = dot(d, normalize(u_sundir));
   float r = u_sunradius;
-  float cr = cos(r), ci = cos(r * 0.55);
-  float core = smoothstep(cr, ci, c);                   // soft-edged disc
+  bool hdr = u_hdrsun > 0.5;
+  // Soft-edged disc; the HDR disc has a wider ramp (its radiance crosses 1.0 a
+  // little outside r, so the visible edge is the gradient below that).
+  float cr = cos(r * (hdr ? 1.5 : 1.0)), ci = cos(r * (hdr ? 0.3 : 0.55));
+  float core = smoothstep(cr, ci, c);
   float vis = smoothstep(-0.02, 0.02, -d.z);            // hidden below the horizon
-  vec3 hot = mix(u_suncol, vec3(1.0), 0.45);
-  return hot * (core * 3.0) * vis;
+  // HDR radiance (well above 1.0): the post-fx stage (PostFx.h) rolls it off
+  // towards white and blooms it, so the disc keeps a soft edge and a glow
+  // instead of a clipped flat white blob. Mostly white: at a low sun the
+  // atmosphere tint belongs to the sky around the disc, not to the disc itself.
+  vec3 hot = mix(u_suncol, vec3(1.0), hdr ? 0.75 : 0.45);
+  return hot * (core * (hdr ? 6.0 : 3.0)) * vis;
 }
 vec3 ambientLight(vec3 n) {
   float hemi = clamp(0.5 + 0.5 * (-n.z), 0.0, 1.0);     // 0 down .. 1 up
