@@ -149,6 +149,12 @@ private:
   void markApplied();      // cfg_ is now what the world shows
   void noteObstacleEdit(); // placed/changed by hand: marks it, one undo step
   void recomputeEditMarks(); // "edited" and "modified" from the config itself
+  // The picked preset as applyWorldPreset makes it (cached per id and seed):
+  // what "modified" and "edited obstacles" are measured against. Null for
+  // Custom and saved worlds.
+  const vsim::WorldConfig *presetRef();
+  bool terrainKnobsModified();
+  void updateKnobVisibility(); // Mountains does nothing on a dune world
   bool obstaclesAreTheirs() const;
   ObstacleChoice askAboutObstacles();
   void undoLastChange();
@@ -252,6 +258,11 @@ private:
   bool obstaclesEdited_ = false; // the user placed or changed an obstacle
   bool haveUndo_ = false;
   bool pending_ = false; // an edit is waiting for its pause
+  vsim::WorldConfig presetRef_;
+  QString presetRefId_;
+  quint32 presetRefSeed_ = 0;
+  bool presetRefOk_ = false;
+  QDoubleSpinBox *mountainsSpin_ = nullptr;
   vsim::WorldConfig undoCfg_;
   vsim::WorldConfig applied_; // the config the world last applied
   std::function<ObstacleChoice(int)> askObstacles_;

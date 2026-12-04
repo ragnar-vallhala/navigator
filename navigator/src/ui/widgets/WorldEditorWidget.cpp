@@ -489,7 +489,8 @@ void WorldEditorWidget::buildTerrainSection(QVBoxLayout *root) {
   addKnob(f, tr("Peak height:"), 0.5, 250, 0, 5, &cfg_.field.heightM, tr(" m"));
   addKnob(f, tr("Feature size:"), 40, 800, 0, 10, &cfg_.field.featureM,
           tr(" m"));
-  addKnob(f, tr("Mountains:"), 0, 1, 2, 0.05, &cfg_.field.mountainMix, {});
+  mountainsSpin_ =
+      addKnob(f, tr("Mountains:"), 0, 1, 2, 0.05, &cfg_.field.mountainMix, {});
   addKnob(f, tr("Max slope (rise/run):"), 0.2, 8.0, 2, 0.1, &cfg_.field.maxSlope,
           {});
   adj->setContentWidget(adjBody);
@@ -519,8 +520,9 @@ QDoubleSpinBox *WorldEditorWidget::addKnob(QFormLayout *form,
             if (procSyncing_)
               return;
             *ref = static_cast<float>(v);
-            // A hand-tuned preset stays that preset, marked as modified.
-            modified_ = !cfg_.worldPreset.isEmpty();
+            // A hand-tuned preset stays that preset, marked as modified when a
+            // terrain knob really differs (the same test as after a reload).
+            modified_ = terrainKnobsModified();
             refreshModifiedMark();
             scheduleApply();
           });
@@ -590,6 +592,20 @@ void WorldEditorWidget::noteObstacleEdit() {
   applied_.obstacles = cfg_.obstacles;
 }
 
+// Undo covers the terrain and the obstacles only: physics, world-mesh and the
+// other sections have their own Apply and are never rolled back from here.
+static void restoreTerrain(vsim::WorldConfig &dst, const vsim::WorldConfig &src) {
+  dst.proceduralBiome = src.proceduralBiome;
+  dst.proceduralSeed = src.proceduralSeed;
+  dst.proceduralSizeM = src.proceduralSizeM;
+  dst.proceduralResolution = src.proceduralResolution;
+  dst.worldPreset = src.worldPreset;
+  dst.field = src.field;
+  dst.flora = src.flora;
+  dst.look = src.look;
+  dst.obstacles = src.obstacles;
+}
+
 static bool sameObstacles(const QVector<vsim::Obstacle> &a,
                           const QVector<vsim::Obstacle> &b) {
   if (a.size() != b.size())
@@ -604,25 +620,52 @@ static bool sameObstacles(const QVector<vsim::Obstacle> &a,
 
 // Whether the obstacles were hand-edited and a knob differs from the preset is
 // read from the config itself, so it survives Load, Undo and a restart.
-void WorldEditorWidget::recomputeEditMarks() {
-  modified_ = false;
-  obstaclesEdited_ = !cfg_.obstacles.isEmpty();
+const vsim::WorldConfig *WorldEditorWidget::presetRef() {
   const QString id = cfg_.worldPreset;
   if (id.isEmpty() || id.startsWith(kUserPrefix))
+    return nullptr;
+  if (id != presetRefId_ || cfg_.proceduralSeed != presetRefSeed_) {
+    presetRef_ = vsim::WorldConfig();
+    presetRefOk_ = vsim::applyWorldPreset(presetRef_, id, cfg_.proceduralSeed);
+    presetRefId_ = id;
+    presetRefSeed_ = cfg_.proceduralSeed;
+  }
+  return presetRefOk_ ? &presetRef_ : nullptr;
+}
+
+// Only the four terrain knobs count: Looks edits never mark a world modified.
+bool WorldEditorWidget::terrainKnobsModified() {
+  const vsim::WorldConfig *ref = presetRef();
+  return ref && (cfg_.field.heightM != ref->field.heightM ||
+                 cfg_.field.featureM != ref->field.featureM ||
+                 cfg_.field.mountainMix != ref->field.mountainMix ||
+                 cfg_.field.maxSlope != ref->field.maxSlope);
+}
+
+void WorldEditorWidget::recomputeEditMarks() {
+  const vsim::WorldConfig *ref = presetRef();
+  obstaclesEdited_ =
+      ref ? !sameObstacles(cfg_.obstacles, ref->obstacles)
+          : !cfg_.obstacles.isEmpty();
+  modified_ = terrainKnobsModified();
+}
+
+// A dune world (Desert) never reads Mountains; every other world reads all four.
+void WorldEditorWidget::updateKnobVisibility() {
+  if (!mountainsSpin_)
     return;
-  vsim::WorldConfig ref;
-  if (!vsim::applyWorldPreset(ref, id, cfg_.proceduralSeed))
-    return;
-  obstaclesEdited_ = !sameObstacles(cfg_.obstacles, ref.obstacles);
-  modified_ = cfg_.field.heightM != ref.field.heightM ||
-              cfg_.field.featureM != ref.field.featureM ||
-              cfg_.field.mountainMix != ref.field.mountainMix ||
-              cfg_.field.maxSlope != ref.field.maxSlope;
+  const bool show = cfg_.field.shape != 1;
+  mountainsSpin_->setVisible(show);
+  if (auto *form = qobject_cast<QFormLayout *>(
+          mountainsSpin_->parentWidget()->layout()))
+    if (QWidget *l = form->labelForField(mountainsSpin_))
+      l->setVisible(show);
 }
 
 void WorldEditorWidget::undoLastChange() {
   if (pending_) { // an edit still waiting for its pause: take that back
-    const vsim::WorldConfig back = applied_;
+    vsim::WorldConfig back = cfg_;
+    restoreTerrain(back, applied_);
     if (applyTimer_)
       applyTimer_->stop();
     setConfig(back); // also clears pending_
@@ -632,7 +675,8 @@ void WorldEditorWidget::undoLastChange() {
   }
   if (!haveUndo_)
     return;
-  const vsim::WorldConfig back = undoCfg_;
+  vsim::WorldConfig back = cfg_;
+  restoreTerrain(back, undoCfg_);
   haveUndo_ = false;
   if (undoBtn_)
     undoBtn_->setEnabled(false);
@@ -1762,6 +1806,7 @@ void WorldEditorWidget::syncProcToUi() {
     procSeed_->setValue(static_cast<int>(cfg_.proceduralSeed));
   for (auto &f : procKnobSyncers_)
     f(); // refresh the tuning knobs from cfg_
+  updateKnobVisibility();
   procSyncing_ = false;
   refreshModifiedMark();
 }

@@ -312,8 +312,6 @@ private slots:
   void everyEditIsAnUndoStep() {
     WorldEditorWidget we;
     pick(we, "hills");
-    pick(we, "hills"); // same world again: nothing new to undo below
-    we.undoBtn_->setEnabled(false);
     // A knob edit.
     const float h = we.config().field.heightM;
     we.procKnobSpins_[0]->setValue(h + 10.0);
@@ -414,6 +412,15 @@ private slots:
     QCOMPARE(asked, 2);
     QCOMPARE(we.config().proceduralBiome, f.proceduralBiome); // its terrain
     QCOMPARE(we.config().obstacles.size(), 3);                // my obstacles
+    // Replace brings the saved world's own obstacles; Undo is one step back.
+    we.setConfig(w);
+    answer(we, Choice::Replace, &asked);
+    we.procPreset_->setCurrentIndex(i);
+    QCOMPARE(asked, 3);
+    QCOMPARE(we.config().obstacles.size(), f.obstacles.size());
+    we.undoBtn_->click();
+    QCOMPARE(we.config().obstacles.size(), 3);
+    QCOMPARE(we.config().proceduralBiome, w.proceduralBiome);
     QVERIFY(we.deleteUserPreset("Ask Forest"));
   }
 
@@ -435,6 +442,65 @@ private slots:
     QCOMPARE(we.config().field.heightM, 33.0f); // the edit is still there
     QVERIFY(mesh.count() >= 1);                 // and was applied
     QCOMPARE(float(we.procKnobSpins_[0]->value()), 33.0f);
+  }
+
+  // Undo is for the terrain and the obstacles only: a Physics Apply or a world
+  // mesh change in between is not rolled back, and not written back as old.
+  void undoLeavesPhysicsAndMeshAlone() {
+    WorldEditorWidget we;
+    pick(we, "hills");
+    we.gravity_->setValue(5.0);
+    we.onApply(); // the Physics Apply
+    QCOMPARE(we.config().gravity, 5.0f);
+    we.cfg_.worldMeshPath = QStringLiteral("city.glb"); // a mesh import
+    const quint32 seed = we.config().proceduralSeed;
+    we.diceBtn_->click();
+    flush(we);
+    we.undoBtn_->click();
+    QCOMPARE(we.config().proceduralSeed, seed); // the terrain went back
+    QCOMPARE(we.config().gravity, 5.0f);        // physics did not
+    QCOMPARE(we.gravity_->value(), 5.0);
+    QCOMPARE(we.config().worldMeshPath, QString("city.glb"));
+  }
+
+  // Mountains does nothing on a dune world, so it is hidden there only.
+  void mountainsIsHiddenOnlyOnADuneWorld() {
+    WorldEditorWidget we;
+    pick(we, "desert");
+    QCOMPARE(we.config().field.shape, 1);
+    QVERIFY(we.mountainsSpin_->isHidden());
+    pick(we, "alpine");
+    QVERIFY(!we.mountainsSpin_->isHidden());
+    pick(we, "flat");
+    QVERIFY(!we.mountainsSpin_->isHidden());
+    // A restored world gets the same: nothing to remember from the last one.
+    vsim::WorldConfig w;
+    QVERIFY(vsim::applyWorldPreset(w, "desert", 3));
+    we.setConfig(w);
+    QVERIFY(we.mountainsSpin_->isHidden());
+  }
+
+  // "(modified)" is the same test live and after a reload: only the four terrain
+  // knobs count, and turning one back to the preset's value clears it.
+  void modifiedMeansTheSameLiveAndAfterAReload() {
+    WorldEditorWidget we;
+    pick(we, "hills");
+    const double h = we.procKnobSpins_[0]->value();
+    we.procKnobSpins_[0]->setValue(h + 10.0);
+    QVERIFY(we.procPreset_->currentText().contains("(modified)"));
+    we.procKnobSpins_[0]->setValue(h); // back to the preset's value
+    QVERIFY(!we.procPreset_->currentText().contains("(modified)"));
+    QVERIFY(!we.resetBtn_->isEnabled());
+    // A Looks knob (not one of the four terrain knobs) is not a modification.
+    if (we.procKnobSpins_.size() > 4) {
+      QDoubleSpinBox *look = we.procKnobSpins_[4];
+      look->setValue(look->value() == look->maximum() ? look->minimum()
+                                                      : look->maximum());
+      QVERIFY(!we.procPreset_->currentText().contains("(modified)"));
+      WorldEditorWidget later;
+      later.setConfig(we.config());
+      QVERIFY(!later.procPreset_->currentText().contains("(modified)"));
+    }
   }
 
   // The world source is an explicit choice: a generated world, or a mesh file.
