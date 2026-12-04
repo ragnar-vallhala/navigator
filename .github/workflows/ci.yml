@@ -75,6 +75,30 @@ jobs:
           fetch-depth: 0
       - run: tools/dev/lint_commits.sh "origin/${{ github.base_ref }}..HEAD"
 
+  # The lines a pull request changes must be clang-format clean (18, the
+  # reference version). Only the changed lines: the tree as a whole is not
+  # clean under 18 and is not reformatted wholesale, which would bury history
+  # in blame and collide with every open branch, so files get clean as they
+  # are touched. Same scope and config check as running the script by hand:
+  # tools/dev/run_clang_format.sh --changed BASE. A clang-format that cannot
+  # run fails this job; it never counts as clean.
+  format:
+    name: clang-format (changed lines)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Install clang-format-18
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-format-18
+          clang-format-18 --version
+      - env:
+          CLANG_FORMAT: clang-format-18
+        run: tools/dev/run_clang_format.sh --changed "origin/${{ github.base_ref }}"
+
   # The Qt6 build and the ctest cases. clang-tidy and the xcb/Xvfb GL tests
   # are their own jobs below and run in parallel with this one. Each of the
   # three builds navigator/build-tidy on its own runner through the qt-build
@@ -652,7 +676,8 @@ jobs:
   # The one check branch protection requires. Every job in `needs` must have
   # ended acceptably; a cancelled, failed or timed-out job fails it, and so
   # does a skip nobody intended. "Skipped" is accepted in exactly two places:
-  #   - commit-lint, which only runs on pull requests (skipped on a push);
+  #   - commit-lint and format, which only run on pull requests (skipped on a
+  #     push);
   #   - the five build jobs, only when `changes` succeeded AND reported
   #     code=false (a docs-only change). With code=true they must all be
   #     `success`: a build job that is skipped then, because something it
@@ -663,13 +688,14 @@ jobs:
     name: CI required
     runs-on: ubuntu-latest
     if: always()
-    needs: [changes, commit-lint, navigator, gl, tidy, workspace, windows]
+    needs: [changes, commit-lint, format, navigator, gl, tidy, workspace, windows]
     steps:
       - env:
           EVENT: ${{ github.event_name }}
           CODE: ${{ needs.changes.outputs.code }}
           R_CHANGES: ${{ needs.changes.result }}
           R_LINT: ${{ needs.commit-lint.result }}
+          R_FORMAT: ${{ needs.format.result }}
           R_NAVIGATOR: ${{ needs.navigator.result }}
           R_GL: ${{ needs.gl.result }}
           R_TIDY: ${{ needs.tidy.result }}
@@ -689,6 +715,7 @@ jobs:
           # skipped is intended off pull requests only
           if [ "$EVENT" = pull_request ]; then lint_skip=no; else lint_skip=yes; fi
           check commit-lint "$R_LINT" "$lint_skip"
+          check format "$R_FORMAT" "$lint_skip"
           # skipped is intended only for a docs-only change
           if [ "$R_CHANGES" = success ] && [ "$CODE" = false ]; then
             build_skip=yes
