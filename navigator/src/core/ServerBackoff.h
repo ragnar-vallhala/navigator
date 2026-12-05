@@ -59,6 +59,12 @@ public:
   }
   // A tile of `host` arrived: the server is fine.
   void success(const std::string &host) { m_hosts.erase(host); }
+  // `host` failed enough times in a row to wait and no tile of it has arrived
+  // since: it counts as down until one does (a wait that has ended still counts).
+  bool troubled(const std::string &host) const {
+    const auto it = m_hosts.find(host);
+    return it != m_hosts.end() && it->second.count >= kFreeFailures;
+  }
   // The time before which nothing is asked of `host` (0 = no wait).
   long long waitUntilMs(const std::string &host) const {
     const auto it = m_hosts.find(host);

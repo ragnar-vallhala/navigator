@@ -47,6 +47,10 @@
 
 #include "../../core/ServerBackoff.h"
 
+namespace maplayers {
+struct Layer;
+}
+
 class QAction;
 
 class QNetworkAccessManager;
@@ -119,6 +123,14 @@ private:
   // The base layer whose tile z/x/y is drawn for `layer` (a hybrid layer's
   // own archive inside India, its outside layer elsewhere).
   int sourceLayer(int layer, int z, int x, int y) const;
+  // A hybrid layer's own archive host keeps failing: its tiles are drawn from
+  // the outside layer until a request to it gets an answer again.
+  bool archiveDown(int layer) const;
+  // An archive read is on its way or waiting in the queue.
+  bool archiveReadPending() const;
+  // The archive of a hybrid layer for tile zoom `z`: NAVIGATOR_MAP_ARCHIVE_URL
+  // (a test or mirror base, one archive for every hybrid layer) or its own.
+  static QString archiveUrlFor(const maplayers::Layer &l, int z);
   // The text without the Esri key (error texts can hold the request URL).
   QString scrub(const QString &text) const;
   // The tile server (host) a layer's tiles come from.
