@@ -90,6 +90,10 @@ QString loadEsriKey() {
 }
 } // namespace
 
+std::string MapWidget::hostOf(int layer) const {
+  return QUrl(layerUrl(layer)).host().toStdString();
+}
+
 QString MapWidget::scrub(const QString &text) const {
   return QString::fromStdString(
       esrikey::redact(text.toStdString(), m_esriKey.toStdString()));
@@ -490,6 +494,7 @@ void MapWidget::clearDownloadedMaps() {
   ensureArchiveCache();
   m_archiveCache->clear(); // on the cache's thread, in order with the rest
   m_failed.clear();
+  m_servers.clear();
   m_noArchive.clear();
   update();
 }
@@ -534,9 +539,12 @@ void MapWidget::request(int layer, int z, int x, int y, double dist) {
   m_wanted.insert(k);
   if (m_tiles.contains(k) || m_inFlight.contains(k))
     return;
+  const qint64 now = QDateTime::currentMSecsSinceEpoch();
   const auto f = m_failed.constFind(k);
-  if (f != m_failed.constEnd() &&
-      QDateTime::currentMSecsSinceEpoch() < f->untilMs)
+  if (f != m_failed.constEnd() && now < f->untilMs)
+    return;
+  // The whole server is waiting after a run of failures.
+  if (m_servers.waiting(hostOf(layer), now))
     return;
   m_inFlight.insert(k);
   m_queue.append({layer, z, x, y, dist});
@@ -554,6 +562,15 @@ void MapWidget::pump() {
       ++i; // this kind is full; a later tile of the other kind may start
       if (m_active >= kMaxConnections && m_activeArchive >= kMaxArchiveReads)
         break;
+      continue;
+    }
+    // The tile's server went into a wait after it was queued: not now, the
+    // next paint asks again once the wait is over.
+    if (m_servers.waiting(hostOf(m_queue[i].layer),
+                          QDateTime::currentMSecsSinceEpoch())) {
+      const Tile &w = m_queue[i];
+      m_inFlight.remove(keyOf(w.layer, w.z, w.x, w.y));
+      m_queue.removeAt(i);
       continue;
     }
     const Tile t = m_queue.takeAt(i);
@@ -597,6 +614,11 @@ void MapWidget::noteFailure(quint64 key, bool permanent) {
     armRetry();
 }
 
+void MapWidget::noteServerFailure(int layer) {
+  m_servers.failure(hostOf(layer), QDateTime::currentMSecsSinceEpoch());
+  armRetry();
+}
+
 void MapWidget::armRetry() {
   // Wake at the soonest moment a tile that may be retried can be asked for
   // again. A tile already due waits for a paint to ask: it may not be in view.
@@ -605,6 +627,10 @@ void MapWidget::armRetry() {
   for (auto it = m_failed.cbegin(); it != m_failed.cend(); ++it)
     if (it->retry && it->untilMs > now && (next == 0 || it->untilMs < next))
       next = it->untilMs;
+  // A server's wait ends: ask again then, even when no tile's own wait does.
+  const qint64 hostNext = m_servers.nextWaitEndMs(now);
+  if (hostNext != 0 && (next == 0 || hostNext < next))
+    next = hostNext;
   if (next == 0)
     return;
   const int ms = int(next - now) + 20;
@@ -660,6 +686,7 @@ void MapWidget::onArchiveTile(int layer, int z, int x, int y,
     const int cost = std::max(1, img.width() * img.height() / (256 * 256));
     m_tiles.insert(k, new QPixmap(QPixmap::fromImage(img)), cost);
     m_failed.remove(k);
+    m_servers.success(hostOf(layer));
     if (overlay) {
       m_overlayError.clear();
     } else {
@@ -684,6 +711,7 @@ void MapWidget::onArchiveMissing(int layer, int z, int x, int y) {
   const quint64 k = keyOf(layer, z, x, y);
   m_inFlight.remove(k);
   // Not an error: the archive simply has no tile here (e.g. beyond its zoom).
+  m_servers.success(hostOf(layer)); // the server answered
   // A hybrid layer draws this tile from its outside layer from now on.
   if (maplayers::baseLayers()[size_t(layer)].coverMaxZoom > 0 &&
       !maplayers::isOverlay(layer)) {
@@ -708,6 +736,7 @@ void MapWidget::onArchiveFailed(int layer, int z, int x, int y,
     m_lastError = scrub(why);
   }
   noteFailure(k, /*permanent=*/false); // a dropped connection, a busy server
+  noteServerFailure(layer);
   pump();
   update();
 }
@@ -740,6 +769,7 @@ void MapWidget::onReply(QNetworkReply *r) {
   if (ok) {
     m_tiles.insert(k, new QPixmap(QPixmap::fromImage(img)));
     m_failed.remove(k);
+    m_servers.success(hostOf(int((k >> 48) & 0xff)));
     m_failures = 0;
     m_lastError.clear();
   } else {
@@ -754,6 +784,10 @@ void MapWidget::onReply(QNetworkReply *r) {
                            err == QNetworkReply::ContentAccessDenied ||
                            err == QNetworkReply::AuthenticationRequiredError;
     noteFailure(k, permanent);
+    // A dropped connection or a busy server (not "no such tile", not an image):
+    // the server may be in trouble as a whole.
+    if (!permanent)
+      noteServerFailure(int((k >> 48) & 0xff));
   }
   pump();
   update();
