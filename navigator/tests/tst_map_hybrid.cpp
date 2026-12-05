@@ -24,7 +24,9 @@
 #include "MapLayers.h"
 #include "ui/widgets/MapWidget.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
+#include <QImage>
 #include <QHash>
 #include <QHostAddress>
 #include <QStandardPaths>
@@ -76,7 +78,19 @@ private:
         line.size() > 1 ? QString::fromLatin1(line[1]) : QString();
     m_paths.append(path);
     ++m_hits[path];
-    if (m_status == 200) {
+    if (m_status == 201) { // a 512 px solid red PNG (Esri's static tiles)
+      QImage img(512, 512, QImage::Format_RGB32);
+      img.fill(QColor(200, 30, 30));
+      QByteArray png;
+      QBuffer buf(&png);
+      buf.open(QIODevice::WriteOnly);
+      img.save(&buf, "PNG");
+      s->write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n"
+               "Content-Length: " +
+               QByteArray::number(png.size()) +
+               "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" +
+               png);
+    } else if (m_status == 200) {
       const QByteArray body =
           R"({"error":{"code":498,"message":"Invalid token."}})";
       s->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
@@ -171,6 +185,32 @@ private slots:
                  w.tileError().contains("Server Error"),
              qPrintable(w.tileError()));
     QVERIFY2(!w.tileError().contains(kKey), qPrintable(w.tileError()));
+  }
+
+  // Esri's street tiles are 512 px: one fills the 256 px slot of the grid.
+  void aBigTileFillsItsSlot() {
+    OneAnswerServer srv(201);
+    QVERIFY(srv.listen());
+    qputenv("NAVIGATOR_ESRI_API_KEY", kKey);
+    qputenv("NAVIGATOR_ESRI_TILE_URL", srv.urlTemplate().toUtf8());
+    MapWidget w;
+    w.setBaseLayer(maplayers::findBase("street-india"));
+    w.resize(420, 320);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        [&] {
+          const QImage img = w.grab().toImage();
+          qint64 red = 0;
+          for (int y = 60; y < img.height() - 60; ++y)
+            for (int x = 0; x < img.width(); ++x) {
+              const QColor c = img.pixelColor(x, y);
+              if (c.red() > 180 && c.green() < 60 && c.blue() < 60)
+                ++red;
+            }
+          return red > qint64(img.width()) * (img.height() - 120) * 9 / 10;
+        }(),
+        15000);
   }
 
   // A key that cannot be one (white space inside) is no key: the keyed

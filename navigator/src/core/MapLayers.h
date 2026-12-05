@@ -123,17 +123,23 @@ inline const std::array<Layer, 6> &baseLayers() {
        "https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/"
        "MapServer/tile/{z}/{y}/{x}?token={key}",
        0, "", "", false},
-      // Esri World Street Map, drawn by the Street layer outside India when
-      // there is a key (it needs one). Not in the menu.
+      // Esri's street map from the static basemap tiles service, drawn by the
+      // Street layer outside India when there is a key (it needs one; the
+      // World_Street_Map service does not answer on the keyed host). Its tiles
+      // are 512 px on the usual z/x/y grid, drawn into the 256 px slot. `url`
+      // is the keyless World_Street_Map, unused (no key: OpenStreetMap is
+      // drawn). Not in the menu. The credit is Esri's own wording plus the
+      // data providers (unchecked against the service's attribution endpoint,
+      // which needs the key).
       {"esri-street", "Street (Esri)",
        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/"
        "MapServer/tile/{z}/{y}/{x}",
-       "Sources: Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCan, Esri "
-       "Japan, METI, Esri China (Hong Kong), Esri Korea, Esri (Thailand), "
-       "NGCC, (c) OpenStreetMap contributors, and the GIS User Community",
+       "Powered by Esri | Esri, TomTom, Garmin, FAO, NOAA, USGS, (c) "
+       "OpenStreetMap contributors, and the GIS User Community",
        19, false, "", "", 0, 0,
-       "https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Street_Map/"
-       "MapServer/tile/{z}/{y}/{x}?token={key}",
+       "https://static-map-tiles-api.arcgis.com/arcgis/rest/services/"
+       "static-basemap-tiles-service/v1/arcgis/streets/static/tile/{z}/{y}/{x}"
+       "?token={key}",
        0, "", "", false},
   }};
   return k;
