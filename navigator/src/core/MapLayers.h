@@ -128,14 +128,13 @@ inline const std::array<Layer, 6> &baseLayers() {
       // World_Street_Map service does not answer on the keyed host). Its tiles
       // are 512 px on the usual z/x/y grid, drawn into the 256 px slot. `url`
       // is the keyless World_Street_Map, unused (no key: OpenStreetMap is
-      // drawn). Not in the menu. The credit is Esri's own wording plus the
-      // data providers (unchecked against the service's attribution endpoint,
-      // which needs the key).
+      // drawn). Not in the menu. The credit is "Powered by Esri" and the service's
+      // own copyrightText (its info, f=json).
       {"esri-street", "Street (Esri)",
        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/"
        "MapServer/tile/{z}/{y}/{x}",
-       "Powered by Esri | Esri, TomTom, Garmin, FAO, NOAA, USGS, (c) "
-       "OpenStreetMap contributors, and the GIS User Community",
+       "Powered by Esri | Sources: Esri, TomTom, Garmin, FAO, NOAA, USGS, "
+       "© OpenStreetMap contributors, and the GIS User Community",
        19, false, "", "", 0, 0,
        "https://static-map-tiles-api.arcgis.com/arcgis/rest/services/"
        "static-basemap-tiles-service/v1/arcgis/streets/static/tile/{z}/{y}/{x}"
