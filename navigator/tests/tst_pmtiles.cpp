@@ -188,6 +188,46 @@ private slots:
     QCOMPARE(h->maxZoom, 13);
   }
 
+  void theHeaderBoundsAreRead() {
+    auto b = headerBytes();
+    const auto put32 = [&b](int at, int32_t v) {
+      for (int i = 0; i < 4; ++i)
+        b[at + i] = char((uint32_t(v) >> (8 * i)) & 0xFF);
+    };
+    // The header read from `b`, which must be valid.
+    const auto read = [&b]() {
+      const auto h = parseHeader(b);
+      return h ? *h : Header{};
+    };
+    QVERIFY(parseHeader(b).has_value());
+    // No bounds in the header: nothing is claimed.
+    QVERIFY(!read().hasBounds);
+    put32(102, 683000000); // 68.3 E
+    put32(106, 68000000);  // 6.8 N
+    put32(110, 974000000); // 97.4 E
+    put32(114, 354000000); // 35.4 N
+    Header h = read();
+    QVERIFY(h.hasBounds);
+    QCOMPARE(h.minLon, 68.3);
+    QCOMPARE(h.minLat, 6.8);
+    QCOMPARE(h.maxLon, 97.4);
+    QCOMPARE(h.maxLat, 35.4);
+    // West of Greenwich and south of the equator are negative numbers.
+    put32(102, -1000000000); // -100 E
+    put32(106, -250000000);  // -25 N
+    h = read();
+    QVERIFY(h.hasBounds);
+    QCOMPARE(h.minLon, -100.0);
+    QCOMPARE(h.minLat, -25.0);
+    // Out of range or upside down: not believed (the header still reads).
+    put32(114, 950000000); // 95 N
+    QVERIFY(parseHeader(b).has_value());
+    QVERIFY(!read().hasBounds);
+    put32(114, 354000000);
+    put32(110, -1100000000); // east of west is false
+    QVERIFY(!read().hasBounds);
+  }
+
   void aBadHeaderIsRefused() {
     QVERIFY(!parseHeader(QByteArray()));
     QVERIFY(!parseHeader(headerBytes().left(126))); // short
