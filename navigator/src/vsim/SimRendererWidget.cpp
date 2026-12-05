@@ -412,12 +412,12 @@ float shadowMapFactor(vec3 wpos, vec3 nrm, vec3 lightDir) {
   if (u_dronebody > 0.5 && u_dronemap > 0.5) return 1.0;
   vec3 n = normalize(nrm);
   vec3 L = normalize(lightDir);
-  // The interpolated normal is smooth but the mesh is faceted: on a steep face
-  // they differ enough that a smooth-normal offset can push the lookup INTO the
-  // facet. Offset along the true facet normal (screen derivatives) instead.
+  // The interpolated normal is smooth but the mesh is faceted: the facet normal
+  // (screen derivatives) is used below for the high-sun fade; csmVisibility()
+  // derives it itself to offset its lookup and takes the smooth one.
   vec3 ng = normalize(cross(dFdx(wpos), dFdy(wpos)));
   if (dot(ng, n) < 0.0) ng = -ng;
-  float s = csmVisibility(wpos, ng, L, true);
+  float s = csmVisibility(wpos, n, L, true);
   float ndg = dot(ng, L);   // facet N.L
   float ndl = dot(n, L);    // smooth N.L
   // A surface turned away from the sun is self-shadowed by definition; whether

@@ -192,6 +192,25 @@ inline constexpr float kFarFilterStep = 1.0f; // texels between taps
 // sun, and the few texels of false shadow there grow from small blocks into big pale patches (measured on the alpine world at 30 deg).
 inline constexpr float kFarFilterSunLo = 0.26f; // sin(15 deg) ~ 0.259
 inline constexpr float kFarFilterSunHi = 0.42f; // sin(25 deg) ~ 0.423
+// Faceted terrain. The mesh is coarse (about 2 m cells), so on a steep slope
+// its triangles are not the smooth surface: some turn away from the sun while
+// the slope as a whole faces it. Such a facet is shadowed by the ones in front
+// of it in the map, and the lit slope gets blocks of false shadow tens of
+// metres across (the stored depth is 2-5 m nearer the sun than the receiver
+// there; a normal offset, a bigger bias or a wider filter do not remove them).
+// Two things, both driven by the SMOOTH normal the caller shades with:
+//  - the receiver-plane slope is that of the smooth plane, not of the facet:
+//    the screen derivatives of the position are garbage across a triangle edge
+//    and lit a saw-tooth of slivers inside real shadow;
+//  - a facet turned from the sun on a slope that faces it gets a metric depth
+//    bias, kReliefBiasM, as large as the relief of the mesh. It fades in with
+//    the smooth N.L (kReliefSmoothLo..Hi) and out as the facet itself turns
+//    toward the sun (0..kReliefFacetHi), so a slope that really is dark, and
+//    every facet that faces the sun, keep the ordinary bias.
+inline constexpr float kReliefBiasM = 6.0f;
+inline constexpr float kReliefSmoothLo = 0.25f;
+inline constexpr float kReliefSmoothHi = 0.55f;
+inline constexpr float kReliefFacetHi = 0.3f;
 // Same formula as the shader's mix(1, kFarBiasMul, smoothstep(lo, hi, sinElev)).
 inline float farCascadeBiasFactor(float sinElev) {
   const float t = std::min(std::max((sinElev - kFarBiasSunLo) / (kFarBiasSunHi - kFarBiasSunLo), 0.0f), 1.0f);
@@ -204,12 +223,16 @@ inline float farCascadeBiasFactor(float sinElev) {
 // width follows the cascade's texel size. The far cascade (High only) takes a
 // 4x4 grid of them at a low sun instead, see kFarFilterStep.
 //
-//   csmVisibility(wpos, ng, L, usePlane)
+//   csmVisibility(wpos, n, L, usePlane)
 //     wpos   world position of the fragment
-//     ng     unit surface normal facing the viewer (offsets the lookup)
+//     n      unit surface normal facing the viewer. With usePlane it is the
+//            SMOOTH normal the surface is shaded with; the facet normal (which
+//            offsets the lookup) is taken from the screen derivatives of wpos.
+//            Without, it is the normal itself.
 //     L      unit direction toward the sun
-//     usePlane  receiver-plane depth bias from screen derivatives (terrain);
-//               off for thin geometry (grass blades), which uses a bigger constant
+//     usePlane  terrain: receiver-plane depth bias and the relief bias of
+//               kReliefBiasM; off for thin geometry (grass blades), which uses
+//               a bigger constant
 //   returns 1 = lit .. 0 = shadowed; 1 beyond the last cascade (faded in).
 inline constexpr const char *kCascadeShadowGLSL = R"GLSL(
 uniform sampler2DShadow u_shadowtex;
@@ -229,13 +252,18 @@ const float kCsmBiasThin = 14.0;    // flat bias for thin geometry (no plane ter
 const float kCsmFarBiasMul = @FARMUL@;
 const float kCsmFarSunLo = @FARLO@;
 const float kCsmFarSunHi = @FARHI@;
+// Faceted terrain: see kReliefBiasM.
+const float kCsmReliefM = @RELIEFM@;
+const float kCsmReliefSmLo = @RSMLO@;
+const float kCsmReliefSmHi = @RSMHI@;
+const float kCsmReliefFacet = @RFACET@;
 // Far cascade filter: spacing of its 4x4 taps in texels.
 const float kCsmGridStep = @GSTEP@;
 const float kCsmFarWideLo = @WIDELO@;
 const float kCsmFarWideHi = @WIDEHI@;
 
-float csmTap(int ci, vec3 wpos, vec3 ng, vec3 L, vec3 dWx, vec3 dWy,
-             bool usePlane) {
+float csmTap(int ci, vec3 wpos, vec3 ng, vec3 ns, vec3 L, vec3 dWx,
+             vec3 dWy, bool usePlane) {
   float texelM = u_csminfo[ci].x;
   float range = u_csminfo[ci].y;
   float ndg = clamp(dot(ng, L), 0.0, 1.0);
@@ -257,15 +285,20 @@ float csmTap(int ci, vec3 wpos, vec3 ng, vec3 L, vec3 dWx, vec3 dWy,
     // shadow texel in u and v, taken from the WORLD-space derivatives so it
     // stays valid across a cascade seam. Each tap is compared against the
     // depth the surface has at that tap, not at the centre.
-    vec3 dpx = 0.5 * (mat3(M) * dWx), dpy = 0.5 * (mat3(M) * dWy);
-    float det = dpx.x * dpy.y - dpx.y * dpy.x;
-    if (abs(det) > 1e-14)
-      dz = vec2(dpx.z * dpy.y - dpx.y * dpy.z, dpx.x * dpy.z - dpx.z * dpy.x) / det;
+    // Of the SMOOTH plane (ns), not the facet's: dWx/dWy cross a triangle
+    // edge. A plane with normal ns has light-space normal inverse-transpose(M)
+    // ns, and its depth gradient is -(a.x, a.y) / a.z.
+    vec3 a = transpose(inverse(mat3(M))) * ns;
+    if (abs(a.z) > 1e-6)
+      dz = vec2(-a.x, -a.y) / a.z;
     dz *= u_csmtexel.y; // per texel step: 1 / tile size in tile uv
     float lim = 60.0 * texelM / range;               // slope <= 60
     dz = clamp(dz, vec2(-lim), vec2(lim));
     float farMul = (ci >= 2) ? mix(1.0, kCsmFarBiasMul, smoothstep(kCsmFarSunLo, kCsmFarSunHi, -L.z)) : 1.0;
     bias = (kCsmBiasConst + kCsmBiasGrazing * (1.0 - ndg)) * texelM / range * farMul;
+    float relief = smoothstep(kCsmReliefSmLo, kCsmReliefSmHi, dot(ns, L)) *
+                   (1.0 - smoothstep(0.0, kCsmReliefFacet, dot(ng, L)));
+    bias += kCsmReliefM * relief / range;
   } else {
     bias = kCsmBiasThin * texelM / range;
   }
@@ -298,24 +331,33 @@ float csmTap(int ci, vec3 wpos, vec3 ng, vec3 L, vec3 dWx, vec3 dWy,
   return mix(sn, sw, wideK);
 }
 
-float csmVisibility(vec3 wpos, vec3 ng, vec3 L, bool usePlane) {
+float csmVisibility(vec3 wpos, vec3 n, vec3 L, bool usePlane) {
   // Derivatives first, in uniform control flow.
   vec3 dWx = dFdx(wpos), dWy = dFdy(wpos);
+  // The facet normal, turned to the viewer's side. (Not to the smooth normal's:
+  // a facet more than 90 deg from it still faces the viewer, and flipping it
+  // would make a steeply back-facing facet look like a sun-facing one.)
+  vec3 ng = n;
+  if (usePlane) {
+    ng = cross(dWx, dWy);
+    ng = length(ng) > 1e-20 ? normalize(ng) : n;
+    if (dot(ng, u_campos - wpos) < 0.0) ng = -ng;
+  }
   if (u_shadowon < 0.5) return 1.0;
   float z = dot(wpos - u_campos, u_camfwd);
-  int n = int(u_csmsplit.w + 0.5);
-  float last = u_csmsplit[n - 1];
+  int cnt = int(u_csmsplit.w + 0.5);
+  float last = u_csmsplit[cnt - 1];
   if (z >= last) return 1.0;
   int ci = 0;
-  if (n > 1 && z > u_csmsplit.x) ci = 1;
-  if (n > 2 && z > u_csmsplit.y) ci = 2;
-  float s = csmTap(ci, wpos, ng, L, dWx, dWy, usePlane);
-  if (ci + 1 < n) {
+  if (cnt > 1 && z > u_csmsplit.x) ci = 1;
+  if (cnt > 2 && z > u_csmsplit.y) ci = 2;
+  float s = csmTap(ci, wpos, ng, n, L, dWx, dWy, usePlane);
+  if (ci + 1 < cnt) {
     float far = u_csmsplit[ci];
     float near = ci > 0 ? u_csmsplit[ci - 1] : 0.0;
     float band = kCsmBlend * (far - near);
     if (z > far - band)
-      s = mix(s, csmTap(ci + 1, wpos, ng, L, dWx, dWy, usePlane),
+      s = mix(s, csmTap(ci + 1, wpos, ng, n, L, dWx, dWy, usePlane),
               smoothstep(far - band, far, z));
   }
   return mix(s, 1.0, smoothstep(0.9 * last, last, z));
@@ -332,6 +374,10 @@ inline QByteArray cascadeShadowSource() {
   s.replace("@GSTEP@", QByteArray::number(double(kFarFilterStep), 'f', 3));
   s.replace("@WIDELO@", QByteArray::number(double(kFarFilterSunLo), 'f', 3));
   s.replace("@WIDEHI@", QByteArray::number(double(kFarFilterSunHi), 'f', 3));
+  s.replace("@RELIEFM@", QByteArray::number(double(kReliefBiasM), 'f', 3));
+  s.replace("@RSMLO@", QByteArray::number(double(kReliefSmoothLo), 'f', 3));
+  s.replace("@RSMHI@", QByteArray::number(double(kReliefSmoothHi), 'f', 3));
+  s.replace("@RFACET@", QByteArray::number(double(kReliefFacetHi), 'f', 3));
   return s;
 }
 
