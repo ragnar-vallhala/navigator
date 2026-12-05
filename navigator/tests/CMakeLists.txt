@@ -1010,6 +1010,18 @@ navigator_test(tst_map_tile_order
 target_include_directories(tst_map_tile_order PRIVATE ${SRC}/core)
 target_link_libraries(tst_map_tile_order PRIVATE Qt6::Network ZLIB::ZLIB)
 
+navigator_test(tst_map_hybrid
+    tst_map_hybrid.cpp
+    ${SRC}/ui/widgets/MapWidget.cpp
+    ${SRC}/core/HttpRangeReader.cpp
+    ${SRC}/core/TileCache.cpp
+    ${SRC}/core/AsyncTileCache.cpp
+    ${SRC}/core/PmTilesSource.cpp
+    ${SRC}/core/PmTiles.cpp
+)
+target_include_directories(tst_map_hybrid PRIVATE ${SRC}/core)
+target_link_libraries(tst_map_hybrid PRIVATE Qt6::Network ZLIB::ZLIB)
+
 navigator_test(tst_map_start
     tst_map_start.cpp
     ${SRC}/ui/widgets/MapWidget.cpp

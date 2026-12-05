@@ -16,6 +16,7 @@
  */
 #include "MapWidget.h"
 
+#include "../../core/EsriKey.h"
 #include "../../core/HttpRangeReader.h"
 #include "../../core/MapLayers.h"
 #include "../../core/PmTilesSource.h"
@@ -28,6 +29,8 @@
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QMenu>
@@ -65,7 +68,38 @@ QString MapWidget::tileUrlTemplate() {
   const QString env = qEnvironmentVariable("NAVIGATOR_MAP_TILE_URL");
   if (!env.isEmpty() && maplayers::templateValid(env.toStdString()))
     return env;
-  return QString::fromLatin1(maplayers::baseLayers()[0].url);
+  return QString::fromLatin1(
+      maplayers::baseLayers()[size_t(maplayers::findBase("street"))].url);
+}
+
+namespace {
+// The user's Esri API key: the NAVIGATOR_ESRI_API_KEY environment variable, or
+// the first line of <config>/navigator/esri-api-key. "" = none (or not a
+// usable key). Never logged or shown; see core/EsriKey.h.
+QString loadEsriKey() {
+  std::string key = esrikey::parse(
+      qEnvironmentVariable("NAVIGATOR_ESRI_API_KEY").toStdString());
+  if (key.empty()) {
+    QFile f(QStandardPaths::writableLocation(
+                QStandardPaths::GenericConfigLocation) +
+            QStringLiteral("/navigator/esri-api-key"));
+    if (f.open(QIODevice::ReadOnly | QIODevice::Text))
+      key = esrikey::parse(f.read(1024).toStdString());
+  }
+  return QString::fromStdString(key);
+}
+} // namespace
+
+QString MapWidget::scrub(const QString &text) const {
+  return QString::fromStdString(
+      esrikey::redact(text.toStdString(), m_esriKey.toStdString()));
+}
+
+int MapWidget::sourceLayer(int layer, int z, int x, int y) const {
+  if (maplayers::isOverlay(layer))
+    return layer;
+  return maplayers::sourceLayerFor(layer, z, x, y, !m_esriKey.isEmpty(),
+                                   m_noArchive.contains(keyOf(layer, z, x, y)));
 }
 
 quint64 MapWidget::keyOf(int layer, int z, int x, int y) {
@@ -74,9 +108,21 @@ quint64 MapWidget::keyOf(int layer, int z, int x, int y) {
 }
 
 QString MapWidget::layerUrl(int layer) const {
-  if (layer == 0)
+  const auto &l = maplayers::layerAt(layer);
+  if (std::string_view(l.id) == "street")
     return tileUrlTemplate();
-  return QString::fromLatin1(maplayers::layerAt(layer).url);
+  if (l.keyedUrl[0] != '\0' && !m_esriKey.isEmpty()) {
+    // NAVIGATOR_ESRI_TILE_URL points the keyed Esri layers at another server
+    // (a mirror, or a test server); it may hold {key} too.
+    const QString env = qEnvironmentVariable("NAVIGATOR_ESRI_TILE_URL");
+    const std::string tmpl =
+        !env.isEmpty() && maplayers::templateValid(env.toStdString())
+            ? env.toStdString()
+            : std::string(l.keyedUrl);
+    return QString::fromStdString(
+        esrikey::withKey(tmpl, m_esriKey.toStdString()));
+  }
+  return QString::fromLatin1(l.url);
 }
 
 int MapWidget::tileMaxZoom() const {
@@ -87,8 +133,19 @@ int MapWidget::tileMaxZoom() const {
 int MapWidget::maxZoom() const { return tileMaxZoom() + maplayers::kOverZoom; }
 
 QString MapWidget::attributionText() const {
-  QString a =
-      QString::fromUtf8(maplayers::baseLayers()[size_t(m_base)].attribution);
+  // The credits of the sources the tiles on screen came from (a hybrid layer
+  // draws from two); with nothing drawn yet, the chosen layer's own.
+  QString a;
+  const auto &layers = maplayers::baseLayers();
+  const quint32 used = m_usedSources ? m_usedSources : (1u << m_base);
+  for (size_t i = 0; i < layers.size(); ++i) {
+    if (!(used & (1u << i)))
+      continue;
+    const QString c = QString::fromUtf8(layers[i].attribution);
+    if (a.contains(c))
+      continue;
+    a += (a.isEmpty() ? QString() : QStringLiteral(" | ")) + c;
+  }
   if (m_hillshade) // the DEM's credit is shown for as long as it is drawn
     a += QStringLiteral(" | Hillshade: ") +
          QString::fromUtf8(maplayers::overlayLayers()[0].attribution);
@@ -136,8 +193,18 @@ MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
 
   QSettings st;
   m_online = st.value(QStringLiteral("map/online"), true).toBool();
-  m_base = maplayers::baseIndexOf(
-      st.value(QStringLiteral("map/base")).toString().toStdString());
+  m_esriKey = loadEsriKey();
+  {
+    QString id = st.value(QStringLiteral("map/base")).toString();
+    if (id == QLatin1String("satellite")) // the Esri-only layer left the menu
+      id = QStringLiteral("satellite-india");
+    // Nothing chosen yet: Street (ours inside India), unless the panel was
+    // pointed at another tile server, which is then what it shows.
+    if (id.isEmpty() &&
+        !qEnvironmentVariable("NAVIGATOR_MAP_TILE_URL").isEmpty())
+      id = QStringLiteral("street");
+    m_base = maplayers::baseIndexOf(id.toStdString());
+  }
   m_hillshade = st.value(QStringLiteral("map/hillshade"), false).toBool();
   m_zoom = std::min(m_zoom, maxZoom());
 
@@ -179,6 +246,8 @@ MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
   group->setExclusive(true);
   const auto &layers = maplayers::baseLayers();
   for (size_t i = 0; i < layers.size(); ++i) {
+    if (!layers[i].inMenu)
+      continue;
     QAction *a = menu->addAction(QString::fromUtf8(layers[i].name));
     a->setCheckable(true);
     a->setChecked(int(i) == m_base);
@@ -421,6 +490,7 @@ void MapWidget::clearDownloadedMaps() {
   ensureArchiveCache();
   m_archiveCache->clear(); // on the cache's thread, in order with the rest
   m_failed.clear();
+  m_noArchive.clear();
   update();
 }
 
@@ -614,6 +684,13 @@ void MapWidget::onArchiveMissing(int layer, int z, int x, int y) {
   const quint64 k = keyOf(layer, z, x, y);
   m_inFlight.remove(k);
   // Not an error: the archive simply has no tile here (e.g. beyond its zoom).
+  // A hybrid layer draws this tile from its outside layer from now on.
+  if (maplayers::baseLayers()[size_t(layer)].coverMaxZoom > 0 &&
+      !maplayers::isOverlay(layer)) {
+    if (m_noArchive.size() > 8192)
+      m_noArchive.clear();
+    m_noArchive.insert(k);
+  }
   noteFailure(k, /*permanent=*/true);
   pump();
   update();
@@ -625,10 +702,10 @@ void MapWidget::onArchiveFailed(int layer, int z, int x, int y,
   const quint64 k = keyOf(layer, z, x, y);
   m_inFlight.remove(k);
   if (maplayers::isOverlay(layer)) {
-    m_overlayError = why;
+    m_overlayError = scrub(why);
   } else {
     ++m_failures;
-    m_lastError = why;
+    m_lastError = scrub(why);
   }
   noteFailure(k, /*permanent=*/false); // a dropped connection, a busy server
   pump();
@@ -655,6 +732,10 @@ void MapWidget::onReply(QNetworkReply *r) {
   if (ok) {
     ok = img.loadFromData(r->readAll());
     undecodable = !ok;
+    // A keyed service answers a bad or missing key with 200 and a JSON body:
+    // not a tile, and not to be kept in the HTTP cache.
+    if (undecodable && m_net->cache())
+      m_net->cache()->remove(r->url());
   }
   if (ok) {
     m_tiles.insert(k, new QPixmap(QPixmap::fromImage(img)));
@@ -663,7 +744,8 @@ void MapWidget::onReply(QNetworkReply *r) {
     m_lastError.clear();
   } else {
     ++m_failures;
-    m_lastError = r->errorString();
+    m_lastError = undecodable ? tr("a map tile could not be decoded")
+                              : scrub(r->errorString());
     // Not there, forbidden or not an image: asking again will not help. A
     // dropped connection or a busy server will, so those are retried.
     const bool permanent = undecodable ||
@@ -687,6 +769,7 @@ void MapWidget::drawTiles(QPainter &p) {
     m_inFlight.remove(keyOf(t.layer, t.z, t.x, t.y));
   m_queue.clear();
   m_wanted.clear();
+  m_usedSources = 0;
   p.fillRect(rect(), palette().window());
   drawLayer(p, m_base);
   if (m_hillshade && m_online) {
@@ -742,21 +825,28 @@ void MapWidget::drawLayer(QPainter &p, int layer) {
       const int wx = webmerc::wrapTileX(tx, tz);
       const QRectF dst(double(tx) * tsd - left, double(ty) * tsd - top, tsd,
                        tsd);
-      const QPixmap *pm = tileFor(layer, tz, wx, ty);
+      // The layer whose tile is drawn here (a hybrid's own, or its outside one).
+      const int src = sourceLayer(layer, tz, wx, ty);
+      const QPixmap *pm = tileFor(src, tz, wx, ty);
       if (pm) {
+        if (!overlay)
+          m_usedSources |= 1u << src;
         const auto in = maplayers::innerOf(pm->width(), lay.edgePx);
         p.drawPixmap(dst, *pm, QRectF(in.offset, in.offset, in.size, in.size));
         continue;
       }
-      request(layer, tz, wx, ty,
+      request(src, tz, wx, ty,
               tileorder::centreDistance(dst.center().x(), dst.center().y(),
                                         width(), height()));
       // Meanwhile show the blurry parent, if one is cached.
       bool drew = false;
       for (int dz = 1; dz <= 3 && tz - dz >= 0 && !drew; ++dz) {
-        const QPixmap *par = tileFor(layer, tz - dz, wx >> dz, ty >> dz);
+        const int psrc = sourceLayer(layer, tz - dz, wx >> dz, ty >> dz);
+        const QPixmap *par = tileFor(psrc, tz - dz, wx >> dz, ty >> dz);
         if (!par)
           continue;
+        if (!overlay)
+          m_usedSources |= 1u << psrc;
         const auto in = maplayers::innerOf(par->width(), lay.edgePx);
         const int sub = in.size >> dz;
         const QRectF src(in.offset + (wx & ((1 << dz) - 1)) * sub,
@@ -937,9 +1027,17 @@ void MapWidget::paintEvent(QPaintEvent *) {
 // ---------------------------------------------------------------------------
 
 QUrl MapWidget::creditUrl() const {
-  const QUrl u(QString::fromLatin1(
-      maplayers::baseLayers()[size_t(m_base)].attributionUrl));
-  return u.scheme() == QLatin1String("https") ? u : QUrl();
+  // The link of the first credit shown (see attributionText()) that has one.
+  const auto &layers = maplayers::baseLayers();
+  const quint32 used = m_usedSources ? m_usedSources : (1u << m_base);
+  for (size_t i = 0; i < layers.size(); ++i) {
+    if (!(used & (1u << i)) || layers[i].attributionUrl[0] == '\0')
+      continue;
+    const QUrl u(QString::fromLatin1(layers[i].attributionUrl));
+    if (u.scheme() == QLatin1String("https"))
+      return u;
+  }
+  return QUrl();
 }
 
 void MapWidget::mousePressEvent(QMouseEvent *e) {
