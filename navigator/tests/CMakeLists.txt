@@ -36,6 +36,8 @@ endfunction()
 navigator_test(tst_command_retrier tst_command_retrier.cpp)
 navigator_test(tst_tile_order tst_tile_order.cpp)
 navigator_test(tst_server_backoff tst_server_backoff.cpp)
+navigator_test(tst_retry_after tst_retry_after.cpp)
+navigator_test(tst_elide_lines tst_elide_lines.cpp)
 navigator_test(tst_esri_key tst_esri_key.cpp)
 target_include_directories(tst_command_retrier PRIVATE ${SRC}/ui/widgets)
 

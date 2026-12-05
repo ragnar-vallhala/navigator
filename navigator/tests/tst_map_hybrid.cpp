@@ -29,9 +29,11 @@
 #include <QImage>
 #include <QHash>
 #include <QHostAddress>
+#include <QHelpEvent>
 #include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QToolTip>
 #include <QtTest>
 
 namespace {
@@ -216,6 +218,35 @@ private slots:
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
     QTRY_VERIFY_WITH_TIMEOUT(mostlyRed(w), 15000);
+  }
+
+  // The long Esri credit is cut to two lines; its full text is the tooltip
+  // over it, and over nothing else.
+  void aCutCreditHasItsFullTextAsATooltip() {
+    OneAnswerServer srv(201);
+    QVERIFY(srv.listen());
+    qputenv("NAVIGATOR_ESRI_API_KEY", kKey);
+    qputenv("NAVIGATOR_ESRI_TILE_URL", srv.urlTemplate().toUtf8());
+    MapWidget w;
+    w.setBaseLayer(maplayers::findBase("street-india"));
+    w.resize(420, 320);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QTRY_VERIFY_WITH_TIMEOUT(mostlyRed(w), 15000); // tiles drawn: Esri credit
+    const QPoint onCredit(w.width() - 30, w.height() - 8);
+    QHelpEvent over(QEvent::ToolTip, onCredit, w.mapToGlobal(onCredit));
+    QCoreApplication::sendEvent(&w, &over);
+    QVERIFY(QToolTip::isVisible());
+    QVERIFY2(
+        QToolTip::text().contains("Powered by Esri | Sources: Esri, TomTom"),
+        qPrintable(QToolTip::text()));
+    QVERIFY(QToolTip::text().contains("GIS User Community"));
+    // Over the map elsewhere there is none.
+    const QPoint onMap(60, 160);
+    QHelpEvent away(QEvent::ToolTip, onMap, w.mapToGlobal(onMap));
+    QCoreApplication::sendEvent(&w, &away);
+    QTRY_VERIFY_WITH_TIMEOUT(!QToolTip::isVisible(),
+                             3000); // hides after a beat
   }
 
   // A key that cannot be one (white space inside) is no key: the keyed

@@ -50,6 +50,13 @@ public:
       s.untilMs =
           nowMs + tileretry::delayMs(s.count - kFreeFailures + 1, false);
   }
+  // The server asked (Retry-After) to be left alone until `untilMs`. Never
+  // shortens a wait already set; the failure count is left as it is.
+  void hold(const std::string &host, long long untilMs) {
+    State &s = m_hosts[host];
+    if (untilMs > s.untilMs)
+      s.untilMs = untilMs;
+  }
   // A tile of `host` arrived: the server is fine.
   void success(const std::string &host) { m_hosts.erase(host); }
   // The time before which nothing is asked of `host` (0 = no wait).
