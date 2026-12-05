@@ -113,6 +113,23 @@ private:
   int m_status;
 };
 
+// True when the middle of the widget (clear of the buttons on top) is nearly
+// all the server's red.
+bool mostlyRed(MapWidget &w) {
+  const QImage img = w.grab().toImage();
+  qint64 red = 0;
+  const int top = 60, bottom = img.height() - 60;
+  for (int y = top; y < bottom; y++) {
+    for (int x = 0; x < img.width(); x++) {
+      const QColor c = img.pixelColor(x, y);
+      if (c.red() > 180 && c.green() < 60 && c.blue() < 60)
+        red += 1;
+    }
+  }
+  const qint64 all = qint64(img.width()) * (bottom - top);
+  return red * 10 > all * 9;
+}
+
 } // namespace
 
 class TstMapHybrid : public QObject {
@@ -198,19 +215,7 @@ private slots:
     w.resize(420, 320);
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
-    QTRY_VERIFY_WITH_TIMEOUT(
-        [&] {
-          const QImage img = w.grab().toImage();
-          qint64 red = 0;
-          for (int y = 60; y < img.height() - 60; ++y)
-            for (int x = 0; x < img.width(); ++x) {
-              const QColor c = img.pixelColor(x, y);
-              if (c.red() > 180 && c.green() < 60 && c.blue() < 60)
-                ++red;
-            }
-          return red > qint64(img.width()) * (img.height() - 120) * 9 / 10;
-        }(),
-        15000);
+    QTRY_VERIFY_WITH_TIMEOUT(mostlyRed(w), 15000);
   }
 
   // A key that cannot be one (white space inside) is no key: the keyed
