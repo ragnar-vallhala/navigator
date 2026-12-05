@@ -25,6 +25,7 @@
 #include "../../autotune/BackendLocator.h"
 #include "../../vsim/CrashStatus.h"
 #include "../../vsim/FlightEventLog.h"
+#include "../../vsim/ShadowQualitySetting.h"
 #include "../../vsim/ThreadRetire.h"
 #include "../../vsim/procgen/Helipads.h"
 #include "../../vsim/VegetationRenderer.h"
@@ -359,6 +360,7 @@ void SimulatorWidget::buildUi() {
   });
   applyTerrainQuality();
   applyWaterQuality();
+  applyShadowQuality();
   applyVegetationTrees();
   applySurveyGrid();
 
@@ -2065,6 +2067,15 @@ void SimulatorWidget::applyWaterQuality() {
       r->setWaterQuality(vsim::terrain::Quality::High);
     else
       r->setWaterQualityAuto();
+  }
+}
+
+void SimulatorWidget::applyShadowQuality() {
+  const QSettings st;
+  const vsim::ShadowQuality q = vsim::loadShadowQuality(st);
+  for (vsim::SimRendererWidget *r : {m_renderer, m_downRenderer}) {
+    if (r)
+      r->setShadowQuality(q);
   }
 }
 

@@ -319,6 +319,7 @@ private:
   void pushRatesToSim(); // read persisted rates → m_sim->sendRates
   void applyTerrainQuality(); // persisted/env terrain quality → the 3D views
   void applyWaterQuality();   // persisted/env water quality → the 3D views
+  void applyShadowQuality();  // persisted shadow quality → the 3D views
   void applyVegetationTrees(); // persisted/env trees on/off → the 3D views
   void applySurveyGrid();      // persisted survey grid on/off → the 3D views
   // The trunks near the drone as the engine's environment cylinders. Cheap to

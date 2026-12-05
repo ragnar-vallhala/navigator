@@ -1132,3 +1132,7 @@ target_include_directories(tst_webp_decode PRIVATE ${SRC}/core)
 target_link_libraries(tst_webp_decode PRIVATE ZLIB::ZLIB)
 target_compile_definitions(tst_webp_decode PRIVATE
     NAV_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+
+# ---- Shadow quality setting: default and save/load round-trip (no GL) -------
+navigator_test(tst_shadow_quality_setting tst_shadow_quality_setting.cpp)
+target_include_directories(tst_shadow_quality_setting PRIVATE ${SRC}/vsim)
