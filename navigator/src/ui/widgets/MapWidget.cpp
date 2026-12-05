@@ -113,8 +113,21 @@ QString MapWidget::scrub(const QString &text) const {
 int MapWidget::sourceLayer(int layer, int z, int x, int y) const {
   if (maplayers::isOverlay(layer))
     return layer;
+  // What the layer's open archive says it covers, in place of the rough box.
+  maplayers::GeoBox box{};
+  bool haveBox = false;
+  const auto &l = maplayers::layerAt(layer);
+  const int key = layer * 2 + (maplayers::sourceUrlFor(l, z) != l.url ? 1 : 0);
+  if (const PmTilesSource *s = m_sources.value(key)) {
+    if (s->isOpen() && s->header().hasBounds) {
+      const auto &h = s->header();
+      box = {h.minLon, h.maxLon, h.minLat, h.maxLat};
+      haveBox = true;
+    }
+  }
   return maplayers::sourceLayerFor(layer, z, x, y, !m_esriKey.isEmpty(),
-                                   m_noArchive.contains(keyOf(layer, z, x, y)));
+                                   m_noArchive.contains(keyOf(layer, z, x, y)),
+                                   haveBox ? &box : nullptr);
 }
 
 quint64 MapWidget::keyOf(int layer, int z, int x, int y) {

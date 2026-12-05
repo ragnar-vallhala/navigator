@@ -33,6 +33,13 @@ uint64_t le64(const uchar *p) {
   return v;
 }
 
+// A signed 32-bit little endian number (the header's coordinates, degrees e7).
+double le32e7(const uchar *p) {
+  const uint32_t u = uint32_t(p[0]) | uint32_t(p[1]) << 8 |
+                     uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+  return double(int32_t(u)) / 1e7;
+}
+
 // A section [offset, offset+length) that does not wrap around 2^64.
 bool sane(uint64_t offset, uint64_t length) {
   return length <= std::numeric_limits<uint64_t>::max() - offset;
@@ -86,6 +93,12 @@ std::optional<Header> parseHeader(const QByteArray &bytes) {
   h.tileType = asTileType(b[99]);
   h.minZoom = b[100];
   h.maxZoom = b[101];
+  h.minLon = le32e7(b + 102);
+  h.minLat = le32e7(b + 106);
+  h.maxLon = le32e7(b + 110);
+  h.maxLat = le32e7(b + 114);
+  h.hasBounds = h.minLon >= -180 && h.maxLon <= 180 && h.minLat >= -90 &&
+                h.maxLat <= 90 && h.minLon < h.maxLon && h.minLat < h.maxLat;
   if (!sane(h.rootOffset, h.rootLength) ||
       !sane(h.metadataOffset, h.metadataLength) ||
       !sane(h.leafOffset, h.leafLength) || !sane(h.dataOffset, h.dataLength) ||

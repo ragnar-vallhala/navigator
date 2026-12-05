@@ -341,6 +341,41 @@ private slots:
         maplayers::findBase("terrain"));
   }
 
+  // The open archive's header box replaces the rough box around India.
+  void theArchivesOwnBoxDecidesWhereItIsDrawn() {
+    using maplayers::GeoBox;
+    using maplayers::sourceLayerFor;
+    const int street = maplayers::findBase("street-india");
+    const int esriStreet = maplayers::findBase("esri-street");
+    const auto tileOf = [](double la, double lo, int zz, int &tx, int &ty) {
+      const double n = double(1 << zz);
+      const double pi = 3.14159265358979323846;
+      tx = int((lo + 180.0) / 360.0 * n);
+      ty = int((1.0 - std::asinh(std::tan(la * pi / 180.0)) / pi) / 2.0 * n);
+    };
+    // Kathmandu z10: inside the rough box.
+    int x = 0, y = 0;
+    tileOf(27.7, 85.3, 10, x, y);
+    QVERIFY(maplayers::tileMayBeInIndia(10, x, y));
+    QCOMPARE(sourceLayerFor(street, 10, x, y, true, false), street);
+    // An archive that stops at 80 E does not cover it: Esri, with no request.
+    const GeoBox west{68.0, 80.0, 6.0, 37.2};
+    QCOMPARE(sourceLayerFor(street, 10, x, y, true, false, &west), esriStreet);
+    // One that reaches 90 E does.
+    const GeoBox wide{68.0, 90.0, 6.0, 37.2};
+    QCOMPARE(sourceLayerFor(street, 10, x, y, true, false, &wide), street);
+    // A box wider than the rough one is believed too (Dubai, 55 E).
+    tileOf(25.2, 55.3, 10, x, y);
+    QVERIFY(!maplayers::tileMayBeInIndia(10, x, y));
+    const GeoBox gulf{50.0, 98.0, 6.0, 37.2};
+    QCOMPARE(sourceLayerFor(street, 10, x, y, true, false, &gulf), street);
+    // A tile just across the box edge is out, and the edge tile is in.
+    tileOf(20.0, 79.99, 12, x, y);
+    QVERIFY(maplayers::tileOverlaps(12, x, y, west));
+    tileOf(20.0, 80.5, 12, x, y);
+    QVERIFY(!maplayers::tileOverlaps(12, x, y, west));
+  }
+
   void templateNeedsHttpAndAllThreePlaceholders() {
     QVERIFY(maplayers::templateValid("https://t.example/{z}/{x}/{y}.png"));
     QVERIFY(maplayers::templateValid("http://t.example/?x={x}&y={y}&z={z}"));

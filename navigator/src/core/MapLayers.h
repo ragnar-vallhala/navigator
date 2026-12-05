@@ -211,12 +211,15 @@ inline int findBase(std::string_view id) {
 
 // A rough box around India, in degrees. Only a first filter: a tile in the box
 // but outside the country is not in the archive, which says so, and the tile is
-// then drawn from the outside layer.
-constexpr double kIndiaWest = 68.0, kIndiaEast = 97.6;
-constexpr double kIndiaSouth = 6.0, kIndiaNorth = 37.2;
+// then drawn from the outside layer. Once the archive is open its header says
+// what it really covers, and that box is used instead.
+struct GeoBox {
+  double west, east, south, north;
+};
+constexpr GeoBox kIndiaBox{68.0, 97.6, 6.0, 37.2};
 
-// True when tile z/x/y overlaps the box around India.
-inline bool tileMayBeInIndia(int z, int x, int y) {
+// True when tile z/x/y overlaps the box.
+inline bool tileOverlaps(int z, int x, int y, const GeoBox &box) {
   if (z < 0 || z > 30)
     return false;
   const double n = double(1LL << z);
@@ -227,20 +230,29 @@ inline bool tileMayBeInIndia(int z, int x, int y) {
   const double west = double(x) / n * 360.0 - 180.0;
   const double east = double(x + 1) / n * 360.0 - 180.0;
   const double north = lat(double(y)), south = lat(double(y + 1));
-  return east >= kIndiaWest && west <= kIndiaEast && north >= kIndiaSouth &&
-         south <= kIndiaNorth;
+  return east >= box.west && west <= box.east && north >= box.south &&
+         south <= box.north;
+}
+
+// True when tile z/x/y overlaps the box around India.
+inline bool tileMayBeInIndia(int z, int x, int y) {
+  return tileOverlaps(z, x, y, kIndiaBox);
 }
 
 // The base layer whose tile is drawn for tile z/x/y of `layer`: the layer
 // itself, unless it is a hybrid and the tile is outside its archive's reach
 // (deeper than coverMaxZoom, outside India, or `archiveMissing`: the archive
 // said it has no such tile), when it is the outside layer.
+// `archiveBox`: what the open archive says it covers (null: not known yet, the
+// box around India stands in).
 inline int sourceLayerFor(int layer, int z, int x, int y, bool haveKey,
-                          bool archiveMissing) {
+                          bool archiveMissing,
+                          const GeoBox *archiveBox = nullptr) {
   const Layer &l = baseLayers()[size_t(layer)];
   if (l.coverMaxZoom <= 0)
     return layer;
-  if (z <= l.coverMaxZoom && !archiveMissing && tileMayBeInIndia(z, x, y))
+  if (z <= l.coverMaxZoom && !archiveMissing &&
+      tileOverlaps(z, x, y, archiveBox ? *archiveBox : kIndiaBox))
     return layer;
   const int out = findBase(haveKey ? l.outsideId : l.outsideNoKeyId);
   return out >= 0 ? out : layer;

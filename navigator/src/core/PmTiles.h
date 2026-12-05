@@ -72,6 +72,10 @@ struct Header {
   Compression tileCompression = Compression::Unknown;
   TileType tileType = TileType::Unknown;
   int minZoom = 0, maxZoom = 0;
+  // The area the archive covers, degrees. hasBounds is false when the header
+  // holds none (all zero, or out of range): then nothing is known.
+  bool hasBounds = false;
+  double minLon = 0, minLat = 0, maxLon = 0, maxLat = 0;
 };
 
 // The 127-byte header; empty unless the magic and version 3 match and every
