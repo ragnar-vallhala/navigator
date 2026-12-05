@@ -35,6 +35,7 @@ endfunction()
 # ---- Start-command retry / ACK state machine (header only) -----------------
 navigator_test(tst_command_retrier tst_command_retrier.cpp)
 navigator_test(tst_tile_order tst_tile_order.cpp)
+navigator_test(tst_esri_key tst_esri_key.cpp)
 target_include_directories(tst_command_retrier PRIVATE ${SRC}/ui/widgets)
 
 # ---- Time-sync estimator (NTP offset/delay, jitter filter, skew) ----------
