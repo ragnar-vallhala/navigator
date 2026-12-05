@@ -87,17 +87,39 @@ double distanceOf(const MapWidget &w, const QString &path) {
   return std::hypot((tx + 0.5) * ts - c.x, (ty + 0.5) * ts - c.y);
 }
 
-// The smallest distance any tile has to the centre of the view.
-double nearestPossible(const MapWidget &w) {
+// The distance of the second nearest tile to the centre of the view. The
+// widget starts as many requests at once as it has free connections (two), and
+// which of two requests started together reaches the server first is up to
+// the network, so what can be checked is that the two nearest tiles are the
+// two asked for, not which of the two comes first.
+double secondNearest(const MapWidget &w) {
   const auto c = webmerc::lonLatToWorld(w.centerLon(), w.centerLat(), w.zoom());
   const double ts = webmerc::kTileSize;
   const int cx = int(std::floor(c.x / ts)), cy = int(std::floor(c.y / ts));
-  double best = 1e18;
+  QList<double> d;
   for (int dx = -2; dx <= 2; ++dx)
     for (int dy = -2; dy <= 2; ++dy)
-      best = std::min(best, std::hypot((cx + dx + 0.5) * ts - c.x,
-                                       (cy + dy + 0.5) * ts - c.y));
-  return best;
+      d.append(
+          std::hypot((cx + dx + 0.5) * ts - c.x, (cy + dy + 0.5) * ts - c.y));
+  std::sort(d.begin(), d.end());
+  return d[1];
+}
+
+// The first two requests (from index `from` on) for tiles at the view's zoom.
+QStringList firstTwoAtZoom(const MapWidget &w, const QStringList &paths,
+                           int from) {
+  QStringList out;
+  for (int i = from; i < paths.size() && out.size() < 2; ++i)
+    if (distanceOf(w, paths[i]) >= 0.0)
+      out.append(paths[i]);
+  return out;
+}
+
+// True when both are different tiles and each is one of the two nearest.
+bool areTheTwoNearest(const MapWidget &w, const QStringList &two) {
+  return two.size() == 2 && two[0] != two[1] &&
+         distanceOf(w, two[0]) <= secondNearest(w) + 1e-6 &&
+         distanceOf(w, two[1]) <= secondNearest(w) + 1e-6;
 }
 
 } // namespace
@@ -111,7 +133,7 @@ private slots:
     QCoreApplication::setApplicationName(QStringLiteral("tst_map_tile_order"));
   }
 
-  // The first tile asked for is the one nearest the centre of the view,
+  // The two tiles asked for first are the two nearest the centre of the view,
   // wherever the view starts.
   void theCentreIsAskedForFirst() {
     HoldServer srv;
@@ -122,12 +144,9 @@ private slots:
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
     QTRY_VERIFY_WITH_TIMEOUT(srv.paths().size() >= 2, 10000);
-    const double d = distanceOf(w, srv.paths()[0]);
-    QVERIFY2(d >= 0.0, qPrintable(srv.paths()[0]));
-    QVERIFY2(d <= nearestPossible(w) + 1e-6,
-             qPrintable(srv.paths()[0] + " is " + QString::number(d) +
-                        " px from the centre, nearest possible " +
-                        QString::number(nearestPossible(w))));
+    const QStringList two = firstTwoAtZoom(w, srv.paths(), 0);
+    QVERIFY2(areTheTwoNearest(w, two),
+             qPrintable(srv.paths().mid(0, 2).join(' ')));
     qunsetenv("NAVIGATOR_MAP_TILE_URL");
   }
 
@@ -154,15 +173,12 @@ private slots:
     QCOMPARE(w.zoom(), zoomBefore + 3);
     QTRY_VERIFY_WITH_TIMEOUT(srv.closed() >= 2, 20000);
     QTRY_VERIFY_WITH_TIMEOUT(srv.paths().size() > before, 20000);
-    // The first tile asked for in the new view is the one nearest its centre,
-    // not its top-left corner.
-    QString first;
-    for (int i = before; i < srv.paths().size() && first.isEmpty(); ++i)
-      if (distanceOf(w, srv.paths()[i]) >= 0.0)
-        first = srv.paths()[i];
-    QVERIFY(!first.isEmpty());
-    QVERIFY2(distanceOf(w, first) <= nearestPossible(w) + 1e-6,
-             qPrintable(first));
+    // The first two tiles asked for in the new view are the two nearest its
+    // centre, not the ones at its top-left corner.
+    QTRY_VERIFY_WITH_TIMEOUT(firstTwoAtZoom(w, srv.paths(), before).size() == 2,
+                             20000);
+    const QStringList two = firstTwoAtZoom(w, srv.paths(), before);
+    QVERIFY2(areTheTwoNearest(w, two), qPrintable(two.join(' ')));
     qunsetenv("NAVIGATOR_MAP_TILE_URL");
   }
 };
