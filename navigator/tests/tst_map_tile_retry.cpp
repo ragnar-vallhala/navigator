@@ -187,6 +187,25 @@ private slots:
     qunsetenv("NAVIGATOR_MAP_TILE_URL");
   }
 
+  // A server that keeps failing is not asked for every tile every second: after
+  // a run of failures the whole server waits.
+  void aDeadServerIsAskedLessAndLessOften() {
+    TileServer srv(/*dropFirst=*/1000000);
+    QVERIFY(srv.listen());
+    qputenv("NAVIGATOR_MAP_TILE_URL", srv.urlTemplate().toUtf8());
+    MapWidget w;
+    w.resize(420, 320);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QTest::qWait(10000);
+    const int total = srv.totalRequests();
+    qInfo() << "requests in 10 s:" << total;
+    // Measured here: 12 with the server waiting, 26 with each tile backing
+    // off on its own.
+    QVERIFY2(total <= 19, qPrintable(QString::number(total)));
+    qunsetenv("NAVIGATOR_MAP_TILE_URL");
+  }
+
   // A tile the server says does not exist is not asked for again at once.
   void aMissingTileIsNotHammered() {
     TileServer srv(/*dropFirst=*/0, /*notFound=*/true);
