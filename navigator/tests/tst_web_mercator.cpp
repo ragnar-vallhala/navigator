@@ -129,8 +129,9 @@ private slots:
     QVERIFY(!maplayers::isOverlay(n - 1));
     QVERIFY(maplayers::isOverlay(n));
     QCOMPARE(QString(maplayers::layerAt(n).id), QString("hillshade"));
-    QCOMPARE(QString(maplayers::layerAt(0).id), QString("street"));
-    QCOMPARE(QString(maplayers::layerAt(-3).id), QString("street")); // clamped
+    QCOMPARE(QString(maplayers::layerAt(0).id), QString("street-india"));
+    QCOMPARE(QString(maplayers::layerAt(-3).id),
+             QString("street-india")); // clamped
     // The tile key carries the layer in 8 bits: the overlay must fit.
     QVERIFY(maplayers::overlayLayerIndex(maplayers::overlayLayers().size() - 1) <
             256);
@@ -153,13 +154,14 @@ private slots:
 
   void baseLayersAreCompleteAndValid() {
     const auto &b = maplayers::baseLayers();
-    QCOMPARE(int(b.size()), 5);
-    QCOMPARE(QString(b[0].id), QString("street"));
-    QCOMPARE(QString(b[1].id), QString("terrain"));
-    QCOMPARE(QString(b[2].id), QString("satellite"));
-    QCOMPARE(QString(b[3].id), QString("street-india"));
-    QCOMPARE(QString(b[4].id), QString("satellite-india"));
-    QVERIFY(b[3].archive && b[4].archive); // the two read from an archive
+    QCOMPARE(int(b.size()), 6);
+    QCOMPARE(QString(b[0].id), QString("street-india"));
+    QCOMPARE(QString(b[1].id), QString("satellite-india"));
+    QCOMPARE(QString(b[2].id), QString("street"));
+    QCOMPARE(QString(b[3].id), QString("terrain"));
+    QCOMPARE(QString(b[4].id), QString("satellite"));
+    QCOMPARE(QString(b[5].id), QString("esri-street"));
+    QVERIFY(b[0].archive && b[1].archive); // the two read from an archive
     for (const auto &l : b) {
       QVERIFY2(l.archive ? maplayers::archiveUrlValid(l.url)
                          : maplayers::templateValid(l.url),
@@ -167,17 +169,15 @@ private slots:
       QVERIFY2(QString(l.url).startsWith("https://"), l.id); // never plain http
       QVERIFY2(QString(l.attribution).size() > 10, l.id);    // always credited
       // A tile service goes deep; an archive is as deep as it was rendered.
-      QVERIFY2(l.maxZoom >= (l.archive ? 10 : 15) &&
-                   l.maxZoom <= webmerc::kMaxZoom,
-               l.id);
+      QVERIFY2(l.maxZoom >= 15 && l.maxZoom <= webmerc::kMaxZoom, l.id);
     }
   }
 
   void aLayerMaySplitItsDeepestZoomsIntoASecondArchive() {
     const auto &b = maplayers::baseLayers();
     // Street (India): z0-12 in the first archive, z13 alone in the second.
-    const auto &s = b[3];
-    QCOMPARE(s.maxZoom, 13);
+    const auto &s = b[0];
+    QCOMPARE(s.coverMaxZoom, 13);
     QCOMPARE(s.deepFromZoom, 13);
     QVERIFY(maplayers::archiveUrlValid(s.deepUrl));
     QVERIFY(QString(s.deepUrl).startsWith("https://"));
@@ -212,16 +212,16 @@ private slots:
     }
     // OpenStreetMap asks for the credit to link to its copyright page.
     const auto &b = maplayers::baseLayers();
-    QCOMPARE(QString(b[0].attributionUrl),
+    QCOMPARE(QString(b[2].attributionUrl),
              QString("https://www.openstreetmap.org/copyright"));
-    QCOMPARE(QString(b[3].attributionUrl), QString(b[0].attributionUrl));
+    QCOMPARE(QString(b[0].attributionUrl), QString(b[2].attributionUrl));
     // The Sentinel-2 cloudless licence (CC BY 4.0) asks for EOX's credit, with
     // its link, as the provider words it.
-    QCOMPARE(QString(b[4].attributionUrl), QString("https://s2maps.eu"));
-    QVERIFY(QString(b[4].attribution).contains("EOX IT Services GmbH"));
-    QVERIFY(QString(b[4].attribution).contains("Copernicus Sentinel data"));
-    QVERIFY(QString(b[4].attribution).contains("https://s2maps.eu"));
-    QVERIFY(QString(b[4].attribution).contains("2016 & 2017"));
+    QCOMPARE(QString(b[1].attributionUrl), QString("https://s2maps.eu"));
+    QVERIFY(QString(b[1].attribution).contains("EOX IT Services GmbH"));
+    QVERIFY(QString(b[1].attribution).contains("Copernicus Sentinel data"));
+    QVERIFY(QString(b[1].attribution).contains("https://s2maps.eu"));
+    QVERIFY(QString(b[1].attribution).contains("2016 & 2017"));
   }
 
   void theMapMayBeZoomedAFewLevelsPastTheDeepestTiles() {
@@ -234,12 +234,111 @@ private slots:
   }
 
   void unknownLayerIdFallsBackToStreet() {
-    QCOMPARE(maplayers::baseIndexOf("satellite-india"), 4);
-    QCOMPARE(maplayers::baseIndexOf("street-india"), 3);
-    QCOMPARE(maplayers::baseIndexOf("satellite"), 2);
-    QCOMPARE(maplayers::baseIndexOf("terrain"), 1);
+    QCOMPARE(maplayers::baseIndexOf("street-india"), 0);
+    QCOMPARE(maplayers::baseIndexOf("satellite-india"), 1);
+    QCOMPARE(maplayers::baseIndexOf("street"), 2);
+    QCOMPARE(maplayers::baseIndexOf("terrain"), 3);
+    QCOMPARE(maplayers::baseIndexOf("satellite"), 4);
     QCOMPARE(maplayers::baseIndexOf("nonsense"), 0);
     QCOMPARE(maplayers::baseIndexOf(""), 0);
+  }
+
+  // ---- hybrid layers ---------------------------------------------------------
+  void theHybridLayersNameTheirOutsideLayers() {
+    const auto &b = maplayers::baseLayers();
+    for (const int i : {0, 1}) {
+      QVERIFY2(b[size_t(i)].coverMaxZoom > 0, b[size_t(i)].id);
+      QVERIFY(maplayers::findBase(b[size_t(i)].outsideId) >= 0);
+      QVERIFY(maplayers::findBase(b[size_t(i)].outsideNoKeyId) >= 0);
+      // The hybrid is as deep as what draws outside it.
+      QCOMPARE(b[size_t(i)].maxZoom,
+               b[size_t(maplayers::findBase(b[size_t(i)].outsideId))].maxZoom);
+    }
+    QCOMPARE(b[0].coverMaxZoom, 13);
+    QCOMPARE(b[1].coverMaxZoom, 12);
+    // The helper layers are not offered in the menu; the rest are.
+    QVERIFY(b[0].inMenu && b[1].inMenu && b[2].inMenu && b[3].inMenu);
+    QVERIFY(!b[4].inMenu && !b[5].inMenu);
+  }
+  void theEsriLayersHaveAKeyedTemplateWithAKeyPlaceholder() {
+    for (const char *id : {"satellite", "esri-street"}) {
+      const auto &l = maplayers::baseLayers()[size_t(maplayers::findBase(id))];
+      QVERIFY2(maplayers::templateValid(l.keyedUrl), id);
+      QVERIFY2(QString(l.keyedUrl).startsWith("https://"), id);
+      QVERIFY2(QString(l.keyedUrl).contains("{key}"), id);
+      // The keyless url never has one.
+      QVERIFY2(!QString(l.url).contains("{key}"), id);
+    }
+  }
+  void indiaTilesAreRecognised() {
+    // Jammu (IIT Jammu start) at z15 and the whole country at z0.
+    QVERIFY(maplayers::tileMayBeInIndia(0, 0, 0));
+    const double lat = 32.8037, lon = 74.8959;
+    const int z = 15;
+    const double n = double(1 << z);
+    const int x = int((lon + 180.0) / 360.0 * n);
+    const double r = lat * 3.14159265358979323846 / 180.0;
+    const int y =
+        int((1.0 - std::asinh(std::tan(r)) / 3.14159265358979323846) / 2.0 * n);
+    QVERIFY(maplayers::tileMayBeInIndia(z, x, y));
+    // London, New York and Sydney are not.
+    const auto tileOf = [](double la, double lo, int zz, int &tx, int &ty) {
+      const double nn = double(1 << zz);
+      tx = int((lo + 180.0) / 360.0 * nn);
+      const double rr = la * 3.14159265358979323846 / 180.0;
+      ty = int((1.0 - std::asinh(std::tan(rr)) / 3.14159265358979323846) / 2.0 *
+               nn);
+    };
+    int tx = 0, ty = 0;
+    tileOf(51.5, -0.12, 10, tx, ty);
+    QVERIFY(!maplayers::tileMayBeInIndia(10, tx, ty));
+    tileOf(40.7, -74.0, 10, tx, ty);
+    QVERIFY(!maplayers::tileMayBeInIndia(10, tx, ty));
+    tileOf(-33.9, 151.2, 10, tx, ty);
+    QVERIFY(!maplayers::tileMayBeInIndia(10, tx, ty));
+    // Chennai (south) and Guwahati (east) are in.
+    tileOf(13.08, 80.27, 10, tx, ty);
+    QVERIFY(maplayers::tileMayBeInIndia(10, tx, ty));
+    tileOf(26.14, 91.74, 10, tx, ty);
+    QVERIFY(maplayers::tileMayBeInIndia(10, tx, ty));
+    // A zoom that does not exist is not in India.
+    QVERIFY(!maplayers::tileMayBeInIndia(-1, 0, 0));
+    QVERIFY(!maplayers::tileMayBeInIndia(31, 0, 0));
+  }
+  void aHybridDrawsItsArchiveInIndiaAndTheOutsideLayerElsewhere() {
+    using maplayers::sourceLayerFor;
+    const int street = maplayers::findBase("street-india");
+    const int sat = maplayers::findBase("satellite-india");
+    const int esriStreet = maplayers::findBase("esri-street");
+    const int osm = maplayers::findBase("street");
+    const int esriSat = maplayers::findBase("satellite");
+    // Jammu z13 tile: ours.
+    const int z = 13;
+    const double n = double(1 << z);
+    const int x = int((74.8959 + 180.0) / 360.0 * n);
+    const double r = 32.8037 * 3.14159265358979323846 / 180.0;
+    const int y =
+        int((1.0 - std::asinh(std::tan(r)) / 3.14159265358979323846) / 2.0 * n);
+    QCOMPARE(sourceLayerFor(street, z, x, y, true, false), street);
+    QCOMPARE(sourceLayerFor(street, z, x, y, false, false), street);
+    // Deeper than the archive: Esri with a key, OpenStreetMap without.
+    QCOMPARE(sourceLayerFor(street, 14, x * 2, y * 2, true, false), esriStreet);
+    QCOMPARE(sourceLayerFor(street, 14, x * 2, y * 2, false, false), osm);
+    // The satellite archive stops at z12: z13 is Esri (keyed or not).
+    QCOMPARE(sourceLayerFor(sat, 12, x / 2, y / 2, true, false), sat);
+    QCOMPARE(sourceLayerFor(sat, 13, x, y, true, false), esriSat);
+    QCOMPARE(sourceLayerFor(sat, 13, x, y, false, false), esriSat);
+    // The archive said it has no such tile: outside layer.
+    QCOMPARE(sourceLayerFor(street, z, x, y, true, true), esriStreet);
+    // Outside India: outside layer at every zoom.
+    QCOMPARE(sourceLayerFor(street, 5, 15, 10, true, false),
+             esriStreet); // Europe
+    QCOMPARE(sourceLayerFor(sat, 5, 15, 10, false, false), esriSat);
+    // A plain layer is its own source.
+    QCOMPARE(sourceLayerFor(osm, 14, 0, 0, true, true), osm);
+    QCOMPARE(
+        sourceLayerFor(maplayers::findBase("terrain"), 3, 1, 1, true, true),
+        maplayers::findBase("terrain"));
   }
 
   void templateNeedsHttpAndAllThreePlaceholders() {
@@ -270,7 +369,7 @@ private slots:
              QString("https://t.example/12/2345/1678.png"));
     // Esri orders them z/y/x.
     QCOMPARE(QString::fromStdString(
-                 maplayers::expand(maplayers::baseLayers()[2].url, 5, 7, 9)),
+                 maplayers::expand(maplayers::baseLayers()[4].url, 5, 7, 9)),
              QString("https://server.arcgisonline.com/ArcGIS/rest/services/"
                      "World_Imagery/MapServer/tile/5/9/7"));
     // A key carrying braces-free text is untouched; a repeated placeholder is

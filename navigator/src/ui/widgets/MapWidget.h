@@ -74,6 +74,8 @@ public:
   double centerLat() const { return m_centerLat; }
   double centerLon() const { return m_centerLon; }
   int trackPointCount() const { return m_track.size(); }
+  // Why the last tile failed ("" = none); never holds the Esri key.
+  QString tileError() const { return m_lastError; }
 
   // The street layer's template ({z},{x},{y}): NAVIGATOR_MAP_TILE_URL or OSM.
   static QString tileUrlTemplate();
@@ -109,6 +111,11 @@ private:
   };
   static quint64 keyOf(int layer, int z, int x, int y);
   QString layerUrl(int layer) const;
+  // The base layer whose tile z/x/y is drawn for `layer` (a hybrid layer's
+  // own archive inside India, its outside layer elsewhere).
+  int sourceLayer(int layer, int z, int x, int y) const;
+  // The text without the Esri key (error texts can hold the request URL).
+  QString scrub(const QString &text) const;
   int maxZoom() const;
   QString attributionText() const;
   void drawLayer(QPainter &p, int layer);
@@ -163,6 +170,9 @@ private:
   int m_activeArchive = 0; // archive range reads in flight
   int m_failures = 0;
   QString m_lastError;
+  QString m_esriKey;         // "" = none; a secret, never logged or shown
+  QSet<quint64> m_noArchive; // hybrid tiles the archive has none of
+  quint32 m_usedSources = 0; // base layers drawn from in the last paint
 
   double m_centerLon = 0.0, m_centerLat = 20.0;
   int m_zoom = 2;

@@ -20,6 +20,7 @@
 // they are unit tested. The layers are opaque and mutually exclusive.
 
 #include <array>
+#include <cmath>
 #include <string>
 #include <string_view>
 
@@ -45,6 +46,18 @@ struct Layer {
   // content is the middle): a hillshade tile is 512 px plus 3 px each side so
   // its shading has no seam at the tile joints. 0 = none.
   int edgePx = 0;
+  // Esri layers: the template used when the user has an Esri API key (it has a
+  // {key} placeholder, see EsriKey.h); `url` is then the keyless fallback.
+  const char *keyedUrl = "";
+  // A hybrid layer reads its own archive inside India up to `coverMaxZoom` and
+  // another base layer (named by id) everywhere else and deeper: `outsideId`
+  // when there is an Esri key, `outsideNoKeyId` when there is none. 0 = not a
+  // hybrid. A hybrid's `maxZoom` is the outside layer's depth.
+  int coverMaxZoom = 0;
+  const char *outsideId = "";
+  const char *outsideNoKeyId = "";
+  // false: a helper layer only a hybrid draws from, not offered in the menu.
+  bool inMenu = true;
 };
 
 // The archive (or template) that holds tile zoom `z` of this layer.
@@ -67,40 +80,66 @@ constexpr int kStartZoom = 15;
 // deepest tile is then scaled up, so a flight can still be followed closely.
 constexpr int kOverZoom = 3;
 
-inline const std::array<Layer, 5> &baseLayers() {
-  static const std::array<Layer, 5> k = {{
-      {"street", "Street", "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+inline const std::array<Layer, 6> &baseLayers() {
+  static const std::array<Layer, 6> k = {{
+      // Street: our own PMTiles archives of the OpenStreetMap street map inside
+      // India (PNG, read with Range requests from the project's map server, z0-12
+      // in one file and z13 alone in a second; the tiles read are kept on disk,
+      // so a map flown once shows again without a network), and Esri's street
+      // map everywhere else and deeper than z13 (OpenStreetMap itself when
+      // there is no Esri key).
+      {"street-india", "Street",
+       "https://maps.navrobotec.in/osm/street-png-z12-20261129.pmtiles",
+       "© OpenStreetMap contributors", 19, true,
+       "https://www.openstreetmap.org/copyright",
+       "https://maps.navrobotec.in/osm/street-png-z13-20261129.pmtiles", 13, 0,
+       "", 13, "esri-street", "street"},
+      // Satellite: Sentinel-2 cloudless (EOX), India only, z0-12 (about 38 m a
+      // pixel) as JPEG in a PMTiles archive on the project's map server, and
+      // Esri World Imagery everywhere else and deeper. CC BY 4.0: the credit and
+      // its link are the licence's attribution and stay as the provider asks.
+      {"satellite-india", "Satellite",
+       "https://maps.navrobotec.in/satellite/s2cloudless2016-z12-20261201."
+       "pmtiles",
+       "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH "
+       "(Contains modified Copernicus Sentinel data 2016 & 2017)",
+       19, true, "https://s2maps.eu", "", 0, 0, "", 12, "satellite",
+       "satellite"},
+      {"street", "OpenStreetMap",
+       "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
        "© OpenStreetMap contributors", 19, false,
        "https://www.openstreetmap.org/copyright"},
       {"terrain", "Terrain", "https://tile.opentopomap.org/{z}/{x}/{y}.png",
        "Map data © OpenStreetMap contributors, SRTM | Map style "
        "© OpenTopoMap (CC-BY-SA)",
        17},
-      {"satellite", "Satellite",
+      // Esri World Imagery. The credit is the service's own copyright text.
+      {"satellite", "Satellite (Esri only)",
        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/"
        "MapServer/tile/{z}/{y}/{x}",
-       "Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User "
+       "Source: Esri, Vantor, Earthstar Geographics, and the GIS User "
        "Community",
-       19},
-      // PMTiles archives of the OpenStreetMap street map, read with Range
-      // requests from the project's map server: India only, PNG, z0-12 in one
-      // file and z13 alone in a second. The tiles read are kept on disk, so a
-      // map flown once shows again without a network.
-      {"street-india", "Street (India)",
-       "https://maps.navrobotec.in/osm/street-png-z12-20261129.pmtiles",
-       "© OpenStreetMap contributors", 13, true,
-       "https://www.openstreetmap.org/copyright",
-       "https://maps.navrobotec.in/osm/street-png-z13-20261129.pmtiles", 13},
-      // Sentinel-2 cloudless (EOX), India only, z0-12 (about 38 m a pixel) as
-      // JPEG in a PMTiles archive on the project's map server. The map may be
-      // zoomed three levels past it. CC BY 4.0: the credit and its link are
-      // the licence's attribution and stay as the provider asks.
-      {"satellite-india", "Satellite (India)",
-       "https://maps.navrobotec.in/satellite/s2cloudless2016-z12-20261201."
-       "pmtiles",
-       "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH "
-       "(Contains modified Copernicus Sentinel data 2016 & 2017)",
-       12, true, "https://s2maps.eu"},
+       19, false, "", "", 0, 0,
+       "https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/"
+       "MapServer/tile/{z}/{y}/{x}?token={key}",
+       0, "", "", false},
+      // Esri's street map from the static basemap tiles service, drawn by the
+      // Street layer outside India when there is a key (it needs one; the
+      // World_Street_Map service does not answer on the keyed host). Its tiles
+      // are 512 px on the usual z/x/y grid, drawn into the 256 px slot. `url`
+      // is the keyless World_Street_Map, unused (no key: OpenStreetMap is
+      // drawn). Not in the menu. The credit is "Powered by Esri" and the service's
+      // own copyrightText (its info, f=json).
+      {"esri-street", "Street (Esri)",
+       "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/"
+       "MapServer/tile/{z}/{y}/{x}",
+       "Powered by Esri | Sources: Esri, TomTom, Garmin, FAO, NOAA, USGS, "
+       "© OpenStreetMap contributors, and the GIS User Community",
+       19, false, "", "", 0, 0,
+       "https://static-map-tiles-api.arcgis.com/arcgis/rest/services/"
+       "static-basemap-tiles-service/v1/arcgis/streets/static/tile/{z}/{y}/{x}"
+       "?token={key}",
+       0, "", "", false},
   }};
   return k;
 }
@@ -152,13 +191,59 @@ inline Inner innerOf(int pixelWidth, int edgePx) {
   return {e, pixelWidth - 2 * e};
 }
 
-// Index of the base layer with this id; 0 (street) when unknown.
+// Index of the base layer with this id; 0 (the first, Street) when unknown.
 inline int baseIndexOf(std::string_view id) {
   const auto &b = baseLayers();
   for (size_t i = 0; i < b.size(); ++i)
     if (id == b[i].id)
       return static_cast<int>(i);
   return 0;
+}
+
+// Index of the base layer with this id, -1 when there is none.
+inline int findBase(std::string_view id) {
+  const auto &b = baseLayers();
+  for (size_t i = 0; i < b.size(); ++i)
+    if (id == b[i].id)
+      return static_cast<int>(i);
+  return -1;
+}
+
+// A rough box around India, in degrees. Only a first filter: a tile in the box
+// but outside the country is not in the archive, which says so, and the tile is
+// then drawn from the outside layer.
+constexpr double kIndiaWest = 68.0, kIndiaEast = 97.6;
+constexpr double kIndiaSouth = 6.0, kIndiaNorth = 37.2;
+
+// True when tile z/x/y overlaps the box around India.
+inline bool tileMayBeInIndia(int z, int x, int y) {
+  if (z < 0 || z > 30)
+    return false;
+  const double n = double(1LL << z);
+  const double pi = 3.14159265358979323846;
+  const auto lat = [&](double ty) {
+    return std::atan(std::sinh(pi * (1.0 - 2.0 * ty / n))) * 180.0 / pi;
+  };
+  const double west = double(x) / n * 360.0 - 180.0;
+  const double east = double(x + 1) / n * 360.0 - 180.0;
+  const double north = lat(double(y)), south = lat(double(y + 1));
+  return east >= kIndiaWest && west <= kIndiaEast && north >= kIndiaSouth &&
+         south <= kIndiaNorth;
+}
+
+// The base layer whose tile is drawn for tile z/x/y of `layer`: the layer
+// itself, unless it is a hybrid and the tile is outside its archive's reach
+// (deeper than coverMaxZoom, outside India, or `archiveMissing`: the archive
+// said it has no such tile), when it is the outside layer.
+inline int sourceLayerFor(int layer, int z, int x, int y, bool haveKey,
+                          bool archiveMissing) {
+  const Layer &l = baseLayers()[size_t(layer)];
+  if (l.coverMaxZoom <= 0)
+    return layer;
+  if (z <= l.coverMaxZoom && !archiveMissing && tileMayBeInIndia(z, x, y))
+    return layer;
+  const int out = findBase(haveKey ? l.outsideId : l.outsideNoKeyId);
+  return out >= 0 ? out : layer;
 }
 
 // A usable tile template: http(s) and all three placeholders present.
