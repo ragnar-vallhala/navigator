@@ -192,6 +192,36 @@ inline constexpr float kFarFilterStep = 1.0f; // texels between taps
 // sun, and the few texels of false shadow there grow from small blocks into big pale patches (measured on the alpine world at 30 deg).
 inline constexpr float kFarFilterSunLo = 0.26f; // sin(15 deg) ~ 0.259
 inline constexpr float kFarFilterSunHi = 0.42f; // sin(25 deg) ~ 0.423
+// Faceted terrain. The mesh is coarse (about 2 m cells), so on a steep slope
+// its triangles are not the smooth surface: some turn away from the sun while
+// the slope as a whole faces it. Such a facet is shadowed by the ones in front
+// of it in the map, and the lit slope gets blocks of false shadow tens of
+// metres across (the stored depth is 2-5 m nearer the sun than the receiver
+// there; a normal offset, a bigger bias or a wider filter do not remove them).
+// Two things, both driven by the SMOOTH normal the caller shades with:
+//  - the receiver-plane slope is that of the smooth plane, not of the facet:
+//    the screen derivatives of the position are garbage across a triangle edge
+//    and lit a saw-tooth of slivers inside real shadow;
+//  - the terrain is drawn into the depth map kTerrainPushM further from the
+//    sun (terrainShadowPushM), as large as the relief of the mesh. It is the
+//    occluder that moves, not the receiver's bias: a receiver bias of that size
+//    would lift the shadow of every caster standing on the slope off its foot
+//    by the same amount (measured: 5 m), while a terrain-only push leaves the
+//    shadow of trees, the drone and anything not part of the terrain mesh
+//    where it falls. It fades in with the sun's height: at a low sun the push
+//    would thin real ridge shadows, and the plane term alone is enough there.
+inline constexpr float kTerrainPushM = 5.0f;
+inline constexpr float kTerrainPushSunLo = 0.10f; // sin(6 deg) ~ 0.105
+inline constexpr float kTerrainPushSunHi = 0.20f; // sin(11.5 deg) ~ 0.199
+// Metres to push the terrain away from the sun in the depth pass, for a sun
+// of sin(elevation) = sinElev (smoothstep between the two bounds above).
+inline float terrainShadowPushM(float sinElev) {
+  const float t = std::min(std::max((sinElev - kTerrainPushSunLo) /
+                                        (kTerrainPushSunHi - kTerrainPushSunLo),
+                                    0.0f),
+                           1.0f);
+  return kTerrainPushM * t * t * (3.0f - 2.0f * t);
+}
 // Same formula as the shader's mix(1, kFarBiasMul, smoothstep(lo, hi, sinElev)).
 inline float farCascadeBiasFactor(float sinElev) {
   const float t = std::min(std::max((sinElev - kFarBiasSunLo) / (kFarBiasSunHi - kFarBiasSunLo), 0.0f), 1.0f);
@@ -204,12 +234,15 @@ inline float farCascadeBiasFactor(float sinElev) {
 // width follows the cascade's texel size. The far cascade (High only) takes a
 // 4x4 grid of them at a low sun instead, see kFarFilterStep.
 //
-//   csmVisibility(wpos, ng, L, usePlane)
+//   csmVisibility(wpos, n, L, usePlane)
 //     wpos   world position of the fragment
-//     ng     unit surface normal facing the viewer (offsets the lookup)
+//     n      unit surface normal facing the viewer. With usePlane it is the
+//            SMOOTH normal the surface is shaded with; the facet normal (which
+//            offsets the lookup) is taken from the screen derivatives of wpos.
+//            Without, it is the normal itself.
 //     L      unit direction toward the sun
-//     usePlane  receiver-plane depth bias from screen derivatives (terrain);
-//               off for thin geometry (grass blades), which uses a bigger constant
+//     usePlane  terrain: receiver-plane depth bias from the smooth plane; off
+//               for thin geometry (grass blades), which uses a bigger constant
 //   returns 1 = lit .. 0 = shadowed; 1 beyond the last cascade (faded in).
 inline constexpr const char *kCascadeShadowGLSL = R"GLSL(
 uniform sampler2DShadow u_shadowtex;
@@ -234,8 +267,8 @@ const float kCsmGridStep = @GSTEP@;
 const float kCsmFarWideLo = @WIDELO@;
 const float kCsmFarWideHi = @WIDEHI@;
 
-float csmTap(int ci, vec3 wpos, vec3 ng, vec3 L, vec3 dWx, vec3 dWy,
-             bool usePlane) {
+float csmTap(int ci, vec3 wpos, vec3 ng, vec3 ns, vec3 L, vec3 dWx,
+             vec3 dWy, bool usePlane) {
   float texelM = u_csminfo[ci].x;
   float range = u_csminfo[ci].y;
   float ndg = clamp(dot(ng, L), 0.0, 1.0);
@@ -257,10 +290,12 @@ float csmTap(int ci, vec3 wpos, vec3 ng, vec3 L, vec3 dWx, vec3 dWy,
     // shadow texel in u and v, taken from the WORLD-space derivatives so it
     // stays valid across a cascade seam. Each tap is compared against the
     // depth the surface has at that tap, not at the centre.
-    vec3 dpx = 0.5 * (mat3(M) * dWx), dpy = 0.5 * (mat3(M) * dWy);
-    float det = dpx.x * dpy.y - dpx.y * dpy.x;
-    if (abs(det) > 1e-14)
-      dz = vec2(dpx.z * dpy.y - dpx.y * dpy.z, dpx.x * dpy.z - dpx.z * dpy.x) / det;
+    // Of the SMOOTH plane (ns), not the facet's: dWx/dWy cross a triangle
+    // edge. A plane with normal ns has light-space normal inverse-transpose(M)
+    // ns, and its depth gradient is -(a.x, a.y) / a.z.
+    vec3 a = transpose(inverse(mat3(M))) * ns;
+    if (abs(a.z) > 1e-6)
+      dz = vec2(-a.x, -a.y) / a.z;
     dz *= u_csmtexel.y; // per texel step: 1 / tile size in tile uv
     float lim = 60.0 * texelM / range;               // slope <= 60
     dz = clamp(dz, vec2(-lim), vec2(lim));
@@ -298,24 +333,33 @@ float csmTap(int ci, vec3 wpos, vec3 ng, vec3 L, vec3 dWx, vec3 dWy,
   return mix(sn, sw, wideK);
 }
 
-float csmVisibility(vec3 wpos, vec3 ng, vec3 L, bool usePlane) {
+float csmVisibility(vec3 wpos, vec3 n, vec3 L, bool usePlane) {
   // Derivatives first, in uniform control flow.
   vec3 dWx = dFdx(wpos), dWy = dFdy(wpos);
+  // The facet normal, turned to the viewer's side. (Not to the smooth normal's:
+  // a facet more than 90 deg from it still faces the viewer, and flipping it
+  // would make a steeply back-facing facet look like a sun-facing one.)
+  vec3 ng = n;
+  if (usePlane) {
+    ng = cross(dWx, dWy);
+    ng = length(ng) > 1e-20 ? normalize(ng) : n;
+    if (dot(ng, u_campos - wpos) < 0.0) ng = -ng;
+  }
   if (u_shadowon < 0.5) return 1.0;
   float z = dot(wpos - u_campos, u_camfwd);
-  int n = int(u_csmsplit.w + 0.5);
-  float last = u_csmsplit[n - 1];
+  int cnt = int(u_csmsplit.w + 0.5);
+  float last = u_csmsplit[cnt - 1];
   if (z >= last) return 1.0;
   int ci = 0;
-  if (n > 1 && z > u_csmsplit.x) ci = 1;
-  if (n > 2 && z > u_csmsplit.y) ci = 2;
-  float s = csmTap(ci, wpos, ng, L, dWx, dWy, usePlane);
-  if (ci + 1 < n) {
+  if (cnt > 1 && z > u_csmsplit.x) ci = 1;
+  if (cnt > 2 && z > u_csmsplit.y) ci = 2;
+  float s = csmTap(ci, wpos, ng, n, L, dWx, dWy, usePlane);
+  if (ci + 1 < cnt) {
     float far = u_csmsplit[ci];
     float near = ci > 0 ? u_csmsplit[ci - 1] : 0.0;
     float band = kCsmBlend * (far - near);
     if (z > far - band)
-      s = mix(s, csmTap(ci + 1, wpos, ng, L, dWx, dWy, usePlane),
+      s = mix(s, csmTap(ci + 1, wpos, ng, n, L, dWx, dWy, usePlane),
               smoothstep(far - band, far, z));
   }
   return mix(s, 1.0, smoothstep(0.9 * last, last, z));
