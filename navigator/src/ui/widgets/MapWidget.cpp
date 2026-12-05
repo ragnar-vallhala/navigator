@@ -98,6 +98,12 @@ MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
   setMouseTracking(false);
   setFocusPolicy(Qt::StrongFocus);
 
+  // Until a vehicle position arrives the map looks at IIT Jammu, not at the
+  // whole world; the first fix moves it to the vehicle.
+  m_centerLat = maplayers::kStartLat;
+  m_centerLon = maplayers::kStartLon;
+  m_zoom = maplayers::kStartZoom;
+
   m_net = new QNetworkAccessManager(this);
   auto *cache = new QNetworkDiskCache(m_net);
   cache->setCacheDirectory(
