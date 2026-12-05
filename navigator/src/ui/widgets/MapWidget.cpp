@@ -20,6 +20,7 @@
 #include "../../core/MapLayers.h"
 #include "../../core/PmTilesSource.h"
 #include "../../core/AsyncTileCache.h"
+#include "../../core/TileRetry.h"
 #include "../../core/WebMercator.h"
 
 #include <QActionGroup>
@@ -51,8 +52,7 @@
 #include <utility>
 
 namespace {
-constexpr int kMaxConnections = 2; // OSM tile usage policy
-constexpr qint64 kRetryMs = 30000; // a failed tile waits this long
+constexpr int kMaxConnections = 2;         // OSM tile usage policy
 constexpr double kHillshadeOpacity = 0.55; // of the multiplied shading
 constexpr int kMaxTrackPoints = 20000;
 constexpr double kTrackStepM = 2.0; // a new track point after this much travel
@@ -116,6 +116,14 @@ MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
   // Archive layers read through a second access manager so their range
   // answers never reach the shared HTTP cache above.
   m_archiveNet = new QNetworkAccessManager(this);
+  // A failed tile is asked for again on its own: this wakes the map when the
+  // soonest wait ends (the paint then asks for every due tile in view).
+  m_retryTimer = new QTimer(this);
+  m_retryTimer->setSingleShot(true);
+  connect(m_retryTimer, &QTimer::timeout, this, [this] {
+    update();
+    armRetry();
+  });
   {
     QSettings cs;
     m_cacheCapMb = std::clamp(
@@ -371,7 +379,7 @@ void MapWidget::setOnline(bool on) {
   if (!on) {
     m_queue.clear(); // requests already in flight finish; nothing new starts
   } else {
-    m_failedAtMs.clear();
+    m_failed.clear();
     m_failures = 0;
   }
   update();
@@ -410,7 +418,7 @@ void MapWidget::setDownloadedMapCapMb(int mb) {
 void MapWidget::clearDownloadedMaps() {
   ensureArchiveCache();
   m_archiveCache->clear(); // on the cache's thread, in order with the rest
-  m_failedAtMs.clear();
+  m_failed.clear();
   update();
 }
 
@@ -453,9 +461,9 @@ void MapWidget::request(int layer, int z, int x, int y) {
   const quint64 k = keyOf(layer, z, x, y);
   if (m_tiles.contains(k) || m_inFlight.contains(k))
     return;
-  const auto f = m_failedAtMs.constFind(k);
-  if (f != m_failedAtMs.constEnd() &&
-      QDateTime::currentMSecsSinceEpoch() - f.value() < kRetryMs)
+  const auto f = m_failed.constFind(k);
+  if (f != m_failed.constEnd() &&
+      QDateTime::currentMSecsSinceEpoch() < f->untilMs)
     return;
   m_inFlight.insert(k);
   m_queue.append({layer, z, x, y});
@@ -488,6 +496,35 @@ void MapWidget::pump() {
                    QVariant::fromValue<quint64>(keyOf(t.layer, t.z, t.x, t.y)));
     ++m_active;
   }
+}
+
+void MapWidget::noteFailure(quint64 key, bool permanent) {
+  // A safety valve: a long pan over a dead network must not grow this forever.
+  if (m_failed.size() > 4096)
+    m_failed.clear();
+  Failed &f = m_failed[key];
+  ++f.count;
+  f.untilMs = QDateTime::currentMSecsSinceEpoch() +
+              tileretry::delayMs(f.count, permanent);
+  f.retry = !permanent;
+  if (f.retry)
+    armRetry();
+}
+
+void MapWidget::armRetry() {
+  // Wake at the soonest moment a tile that may be retried can be asked for
+  // again. A tile already due waits for a paint to ask: it may not be in view.
+  const qint64 now = QDateTime::currentMSecsSinceEpoch();
+  qint64 next = 0;
+  for (auto it = m_failed.cbegin(); it != m_failed.cend(); ++it)
+    if (it->retry && it->untilMs > now && (next == 0 || it->untilMs < next))
+      next = it->untilMs;
+  if (next == 0)
+    return;
+  const int ms = int(next - now) + 20;
+  // Move the wake-up sooner, never past one that is already set.
+  if (!m_retryTimer->isActive() || m_retryTimer->remainingTime() > ms)
+    m_retryTimer->start(ms);
 }
 
 PmTilesSource *MapWidget::sourceFor(int layer, int z) {
@@ -536,6 +573,7 @@ void MapWidget::onArchiveTile(int layer, int z, int x, int y,
     // A hillshade tile (518 x 518) weighs about four base tiles in the cache.
     const int cost = std::max(1, img.width() * img.height() / (256 * 256));
     m_tiles.insert(k, new QPixmap(QPixmap::fromImage(img)), cost);
+    m_failed.remove(k);
     if (overlay) {
       m_overlayError.clear();
     } else {
@@ -549,7 +587,7 @@ void MapWidget::onArchiveTile(int layer, int z, int x, int y,
         tr("a map tile could not be decoded");
     if (!overlay)
       ++m_failures;
-    m_failedAtMs.insert(k, QDateTime::currentMSecsSinceEpoch());
+    noteFailure(k, /*permanent=*/true); // the same bytes would come again
   }
   pump();
   update();
@@ -560,7 +598,7 @@ void MapWidget::onArchiveMissing(int layer, int z, int x, int y) {
   const quint64 k = keyOf(layer, z, x, y);
   m_inFlight.remove(k);
   // Not an error: the archive simply has no tile here (e.g. beyond its zoom).
-  m_failedAtMs.insert(k, QDateTime::currentMSecsSinceEpoch());
+  noteFailure(k, /*permanent=*/true);
   pump();
   update();
 }
@@ -576,7 +614,7 @@ void MapWidget::onArchiveFailed(int layer, int z, int x, int y,
     ++m_failures;
     m_lastError = why;
   }
-  m_failedAtMs.insert(k, QDateTime::currentMSecsSinceEpoch());
+  noteFailure(k, /*permanent=*/false); // a dropped connection, a busy server
   pump();
   update();
 }
@@ -586,18 +624,30 @@ void MapWidget::onReply(QNetworkReply *r) {
   --m_active;
   const quint64 k = r->property("tileKey").toULongLong();
   m_inFlight.remove(k);
-  bool ok = r->error() == QNetworkReply::NoError;
+  const QNetworkReply::NetworkError err = r->error();
+  bool ok = err == QNetworkReply::NoError;
+  bool undecodable = false;
   QImage img;
-  if (ok)
+  if (ok) {
     ok = img.loadFromData(r->readAll());
+    undecodable = !ok;
+  }
   if (ok) {
     m_tiles.insert(k, new QPixmap(QPixmap::fromImage(img)));
+    m_failed.remove(k);
     m_failures = 0;
     m_lastError.clear();
   } else {
     ++m_failures;
     m_lastError = r->errorString();
-    m_failedAtMs.insert(k, QDateTime::currentMSecsSinceEpoch());
+    // Not there, forbidden or not an image: asking again will not help. A
+    // dropped connection or a busy server will, so those are retried.
+    const bool permanent = undecodable ||
+                           err == QNetworkReply::ContentNotFoundError ||
+                           err == QNetworkReply::ContentGoneError ||
+                           err == QNetworkReply::ContentAccessDenied ||
+                           err == QNetworkReply::AuthenticationRequiredError;
+    noteFailure(k, permanent);
   }
   pump();
   update();
