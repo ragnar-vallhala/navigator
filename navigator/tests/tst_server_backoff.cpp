@@ -77,6 +77,25 @@ private slots:
     s.failure("b.example", 1000);
     QVERIFY(!s.waiting("b.example", 1000)); // two failures still free
   }
+  void aHostIsTroubledAfterTheFreeFailuresUntilAnAnswer() {
+    Servers s;
+    QVERIFY(!s.troubled("a.example"));
+    s.failure("a.example", 1000);
+    s.failure("a.example", 1000);
+    QVERIFY(!s.troubled("a.example")); // within the free failures
+    s.failure("a.example", 1000);
+    QVERIFY(s.troubled("a.example"));
+    // Still troubled when the wait has ended: only an answer clears it.
+    QVERIFY(!s.waiting("a.example", 1000000));
+    QVERIFY(s.troubled("a.example"));
+    // Another host is not affected.
+    QVERIFY(!s.troubled("b.example"));
+    s.success("a.example");
+    QVERIFY(!s.troubled("a.example"));
+    // A Retry-After hold alone is a wait, not trouble.
+    s.hold("c.example", 5000);
+    QVERIFY(!s.troubled("c.example"));
+  }
   void theWaitStopsGrowingAtTheTileMaximum() {
     Servers s;
     long long now = 0;

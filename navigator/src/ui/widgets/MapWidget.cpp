@@ -125,9 +125,16 @@ int MapWidget::sourceLayer(int layer, int z, int x, int y) const {
       haveBox = true;
     }
   }
-  return maplayers::sourceLayerFor(layer, z, x, y, !m_esriKey.isEmpty(),
-                                   m_noArchive.contains(keyOf(layer, z, x, y)),
-                                   haveBox ? &box : nullptr);
+  // The archive host is down: as if the archive had no tile (outside layer).
+  return maplayers::sourceLayerFor(
+      layer, z, x, y, !m_esriKey.isEmpty(),
+      m_noArchive.contains(keyOf(layer, z, x, y)) || archiveDown(layer),
+      haveBox ? &box : nullptr);
+}
+
+bool MapWidget::archiveDown(int layer) const {
+  return maplayers::layerAt(layer).coverMaxZoom > 0 &&
+         m_servers.troubled(hostOf(layer));
 }
 
 quint64 MapWidget::keyOf(int layer, int z, int x, int y) {
@@ -905,6 +912,17 @@ void MapWidget::drawLayer(QPainter &p, int layer) {
                        tsd);
       // The layer whose tile is drawn here (a hybrid's own, or its outside one).
       const int src = sourceLayer(layer, tz, wx, ty);
+      // With the archive host down its tiles come from the outside layer, so
+      // nothing would ask it again: when its wait is over, one tile (and only
+      // while no archive read is in flight) is asked of it as a probe. An
+      // answer, even "no such tile", ends the trouble; a failure waits longer.
+      if (!overlay && src != layer && archiveDown(layer) &&
+          m_activeArchive == 0 &&
+          !m_servers.waiting(hostOf(layer),
+                             QDateTime::currentMSecsSinceEpoch()) &&
+          maplayers::sourceLayerFor(layer, tz, wx, ty, !m_esriKey.isEmpty(),
+                                    false) == layer)
+        request(layer, tz, wx, ty, 0.0);
       const QPixmap *pm = tileFor(src, tz, wx, ty);
       if (pm) {
         if (!overlay)

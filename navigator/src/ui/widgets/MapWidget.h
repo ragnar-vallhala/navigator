@@ -119,6 +119,9 @@ private:
   // The base layer whose tile z/x/y is drawn for `layer` (a hybrid layer's
   // own archive inside India, its outside layer elsewhere).
   int sourceLayer(int layer, int z, int x, int y) const;
+  // A hybrid layer's own archive host keeps failing: its tiles are drawn from
+  // the outside layer until a request to it gets an answer again.
+  bool archiveDown(int layer) const;
   // The text without the Esri key (error texts can hold the request URL).
   QString scrub(const QString &text) const;
   // The tile server (host) a layer's tiles come from.
