@@ -132,6 +132,15 @@ int MapWidget::sourceLayer(int layer, int z, int x, int y) const {
       haveBox ? &box : nullptr);
 }
 
+bool MapWidget::archiveReadPending() const {
+  if (m_activeArchive > 0)
+    return true;
+  for (const Tile &t : m_queue)
+    if (maplayers::layerAt(t.layer).archive)
+      return true;
+  return false;
+}
+
 bool MapWidget::archiveDown(int layer) const {
   return maplayers::layerAt(layer).coverMaxZoom > 0 &&
          m_servers.troubled(hostOf(layer));
@@ -157,7 +166,18 @@ QString MapWidget::layerUrl(int layer) const {
     return QString::fromStdString(
         esrikey::withKey(tmpl, m_esriKey.toStdString()));
   }
+  if (l.archive && l.coverMaxZoom > 0)
+    return archiveUrlFor(l, 0);
   return QString::fromLatin1(l.url);
+}
+
+QString MapWidget::archiveUrlFor(const maplayers::Layer &l, int z) {
+  // NAVIGATOR_MAP_ARCHIVE_URL points every hybrid layer at one archive (a
+  // mirror, or a test server); it must be a plain http(s) URL.
+  const QString env = qEnvironmentVariable("NAVIGATOR_MAP_ARCHIVE_URL");
+  if (!env.isEmpty() && maplayers::archiveUrlValid(env.toStdString()))
+    return env;
+  return QString::fromLatin1(maplayers::sourceUrlFor(l, z));
 }
 
 int MapWidget::tileMaxZoom() const {
@@ -690,7 +710,8 @@ PmTilesSource *MapWidget::sourceFor(int layer, int z) {
                    ? QStringLiteral("dev")
                    : QCoreApplication::applicationVersion())
           .toUtf8();
-  const QUrl url(QString::fromUtf8(archiveUrl));
+  const QUrl url(l.coverMaxZoom > 0 ? archiveUrlFor(l, z)
+                                    : QString::fromUtf8(archiveUrl));
   auto *src =
       new PmTilesSource(std::make_unique<HttpRangeReader>(
                             m_archiveNet, m_archiveCache.get(), url, agent),
@@ -917,7 +938,7 @@ void MapWidget::drawLayer(QPainter &p, int layer) {
       // while no archive read is in flight) is asked of it as a probe. An
       // answer, even "no such tile", ends the trouble; a failure waits longer.
       if (!overlay && src != layer && archiveDown(layer) &&
-          m_activeArchive == 0 &&
+          !archiveReadPending() &&
           !m_servers.waiting(hostOf(layer),
                              QDateTime::currentMSecsSinceEpoch()) &&
           maplayers::sourceLayerFor(layer, tz, wx, ty, !m_esriKey.isEmpty(),

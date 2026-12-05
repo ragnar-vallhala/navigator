@@ -1001,6 +1001,18 @@ navigator_test(tst_map_tile_retry
 target_include_directories(tst_map_tile_retry PRIVATE ${SRC}/core)
 target_link_libraries(tst_map_tile_retry PRIVATE Qt6::Network ZLIB::ZLIB)
 
+navigator_test(tst_map_archive_down
+    tst_map_archive_down.cpp
+    ${SRC}/ui/widgets/MapWidget.cpp
+    ${SRC}/core/HttpRangeReader.cpp
+    ${SRC}/core/TileCache.cpp
+    ${SRC}/core/AsyncTileCache.cpp
+    ${SRC}/core/PmTilesSource.cpp
+    ${SRC}/core/PmTiles.cpp
+)
+target_include_directories(tst_map_archive_down PRIVATE ${SRC}/core)
+target_link_libraries(tst_map_archive_down PRIVATE Qt6::Network ZLIB::ZLIB)
+
 navigator_test(tst_map_tile_order
     tst_map_tile_order.cpp
     ${SRC}/ui/widgets/MapWidget.cpp
