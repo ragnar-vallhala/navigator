@@ -1676,10 +1676,11 @@ void SimRendererWidget::paintGL() {
     resetGlState();
   }
   paintHud();
+  // Errors the SSR capture saw, raised before it. Taken every frame so the
+  // count cannot pile up while the check is off.
+  const int priorErrors = water_ ? water_->takePriorErrors() : 0;
   if (glErrorCheck_) {
-    // Errors the SSR capture saw, raised before it.
-    if (water_)
-      glErrors_ += water_->takePriorErrors();
+    glErrors_ += priorErrors;
     while (glGetError() != GL_NO_ERROR)
       ++glErrors_;
   }

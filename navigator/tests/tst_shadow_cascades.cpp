@@ -160,6 +160,23 @@ private slots:
     QCOMPARE(kFarBiasSunHi, 0.72f);
   }
 
+  // The far cascade filters on a rotated 12-tap disc, the others and the thin
+  // geometry (usePlane off: grass, vegetation) keep the 2x2 taps.
+  void farFilterShaderText() {
+    const QByteArray s = cascadeShadowSource();
+    QVERIFY2(!s.contains('@'), "an unfilled placeholder");
+    QVERIFY(s.contains("const float kCsmGridStep = 1.000;"));
+    QCOMPARE(kFarFilterStep, 1.0f);
+    QVERIFY(s.contains("const float kCsmFarWideLo = 0.260;"));
+    QVERIFY(s.contains("const float kCsmFarWideHi = 0.420;"));
+    QVERIFY(s.contains("(usePlane && ci >= 2)"));
+    QCOMPARE(kFarFilterSunLo, 0.26f);
+    QCOMPARE(kFarFilterSunHi, 0.42f);
+    QVERIFY(s.contains("for (int ix = 0; ix < 4; ++ix)"));
+    QVERIFY2(!s.contains("gl_FragCoord"), "the far filter must not be noisy");
+    QVERIFY(s.contains("for (int dx = 0; dx < 2; ++dx)"));
+  }
+
   void lowPathIsOneCascade() {
     const ShadowCascadeSet s =
         fitShadowCascades(QVector3D(0.5f, 0.4f, -0.5f), QMatrix4x4(), 60.0f,

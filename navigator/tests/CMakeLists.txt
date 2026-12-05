@@ -513,6 +513,14 @@ target_include_directories(tst_dronemodel PRIVATE ${SRC}/vsim)
 navigator_test(tst_shadow_cascades tst_shadow_cascades.cpp)
 target_include_directories(tst_shadow_cascades PRIVATE ${SRC}/vsim)
 
+# ---- Far cascade shadow edge through the real csmVisibility() (GL) ----------
+# Needs a real GL platform (xcb on an Xvfb, LIBGL_ALWAYS_SOFTWARE=1); skips on
+# the offscreen platform ctest uses.
+find_package(Qt6 REQUIRED COMPONENTS OpenGL)
+navigator_test(tst_shadow_edge tst_shadow_edge.cpp)
+target_include_directories(tst_shadow_edge PRIVATE ${SRC}/vsim)
+target_link_libraries(tst_shadow_edge PRIVATE Qt6::OpenGL)
+
 # ---- Vegetation assets load from the embedded resource (no GL) ----------------
 navigator_test(tst_vegetation_assets tst_vegetation_assets.cpp)
 target_include_directories(tst_vegetation_assets PRIVATE ${SRC}/vsim)
