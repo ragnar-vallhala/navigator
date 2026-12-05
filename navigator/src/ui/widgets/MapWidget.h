@@ -130,6 +130,11 @@ private:
   void onArchiveTile(int layer, int z, int x, int y, const QByteArray &bytes);
   void onArchiveMissing(int layer, int z, int x, int y);
   void onArchiveFailed(int layer, int z, int x, int y, const QString &why);
+  // A tile failed: it may be asked for again after a wait (see TileRetry.h),
+  // and the map repaints by itself then, so a hole fills in without any input.
+  // `permanent`: asking again cannot help (not there, not an image).
+  void noteFailure(quint64 key, bool permanent);
+  void armRetry();
 
   QNetworkAccessManager *m_net = nullptr;
   // PMTiles layers: their own network access (no shared HTTP cache, which
@@ -140,8 +145,14 @@ private:
   int m_cacheCapMb = 2048;
   QCache<quint64, QPixmap> m_tiles{512};
   QSet<quint64> m_inFlight;
-  QHash<quint64, qint64> m_failedAtMs; // retry no sooner than kRetryMs later
-  QList<Tile> m_queue;                 // wanted, not yet requested
+  struct Failed {
+    qint64 untilMs = 0; // not asked for again before this
+    int count = 0;      // failures in a row, for the growing wait
+    bool retry = false; // the map repaints at untilMs to ask again
+  };
+  QHash<quint64, Failed> m_failed;
+  QTimer *m_retryTimer = nullptr; // wakes the map for the next due retry
+  QList<Tile> m_queue;            // wanted, not yet requested
   int m_active = 0;
   int m_failures = 0;
   QString m_lastError;
