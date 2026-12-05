@@ -105,6 +105,7 @@ private:
   // The layer is the index into the base layers, part of the tile key.
   struct Tile {
     int layer, z, x, y;
+    double dist; // screen px from the view centre to the tile's centre
   };
   static quint64 keyOf(int layer, int z, int x, int y);
   QString layerUrl(int layer) const;
@@ -125,7 +126,7 @@ private:
   // The deepest zoom the layer has tiles for (the map goes kOverZoom past it).
   int tileMaxZoom() const;
   QUrl creditUrl() const; // the https link of the credit, or an invalid url
-  void request(int layer, int z, int x, int y);
+  void request(int layer, int z, int x, int y, double dist);
   void pump();
   void onReply(QNetworkReply *r);
   PmTilesSource *sourceFor(int layer, int z);
@@ -156,7 +157,10 @@ private:
   QHash<quint64, Failed> m_failed;
   QTimer *m_retryTimer = nullptr; // wakes the map for the next due retry
   QList<Tile> m_queue;            // wanted, not yet requested
-  int m_active = 0;
+  QSet<quint64> m_wanted;         // visible and not drawn, this paint
+  QHash<quint64, QNetworkReply *> m_replies; // online tiles in flight
+  int m_active = 0;        // online tiles in flight (OSM policy: 2)
+  int m_activeArchive = 0; // archive range reads in flight
   int m_failures = 0;
   QString m_lastError;
 

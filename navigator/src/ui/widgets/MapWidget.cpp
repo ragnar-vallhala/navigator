@@ -53,6 +53,7 @@
 
 namespace {
 constexpr int kMaxConnections = 2;         // OSM tile usage policy
+constexpr int kMaxArchiveReads = 8;        // our own server: not OSM's policy
 constexpr double kHillshadeOpacity = 0.55; // of the multiplied shading
 constexpr int kMaxTrackPoints = 20000;
 constexpr double kTrackStepM = 2.0; // a new track point after this much travel
@@ -455,10 +456,11 @@ const QPixmap *MapWidget::tileFor(int layer, int z, int x, int y) {
   return m_tiles.object(keyOf(layer, z, x, y));
 }
 
-void MapWidget::request(int layer, int z, int x, int y) {
+void MapWidget::request(int layer, int z, int x, int y, double dist) {
   if (!m_online || !webmerc::tileYValid(y, z))
     return;
   const quint64 k = keyOf(layer, z, x, y);
+  m_wanted.insert(k);
   if (m_tiles.contains(k) || m_inFlight.contains(k))
     return;
   const auto f = m_failed.constFind(k);
@@ -466,14 +468,26 @@ void MapWidget::request(int layer, int z, int x, int y) {
       QDateTime::currentMSecsSinceEpoch() < f->untilMs)
     return;
   m_inFlight.insert(k);
-  m_queue.append({layer, z, x, y});
+  m_queue.append({layer, z, x, y, dist});
 }
 
 void MapWidget::pump() {
-  while (m_active < kMaxConnections && !m_queue.isEmpty()) {
-    const Tile t = m_queue.takeFirst();
-    if (maplayers::layerAt(t.layer).archive) {
-      ++m_active;
+  // The queue is nearest-the-centre first. Our own archive reads and the
+  // online tiles have separate limits: only the online ones follow the OSM
+  // policy, so a slow archive read must not hold a free OSM slot, nor the
+  // other way round.
+  for (int i = 0; i < m_queue.size();) {
+    const bool archive = maplayers::layerAt(m_queue[i].layer).archive;
+    if (archive ? m_activeArchive >= kMaxArchiveReads
+                : m_active >= kMaxConnections) {
+      ++i; // this kind is full; a later tile of the other kind may start
+      if (m_active >= kMaxConnections && m_activeArchive >= kMaxArchiveReads)
+        break;
+      continue;
+    }
+    const Tile t = m_queue.takeAt(i);
+    if (archive) {
+      ++m_activeArchive;
       sourceFor(t.layer, t.z)->requestTile(t.z, t.x, t.y);
       continue;
     }
@@ -492,8 +506,9 @@ void MapWidget::pump() {
                      QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setTransferTimeout(15000);
     QNetworkReply *r = m_net->get(req);
-    r->setProperty("tileKey",
-                   QVariant::fromValue<quint64>(keyOf(t.layer, t.z, t.x, t.y)));
+    const quint64 key = keyOf(t.layer, t.z, t.x, t.y);
+    r->setProperty("tileKey", QVariant::fromValue<quint64>(key));
+    m_replies.insert(key, r);
     ++m_active;
   }
 }
@@ -564,7 +579,7 @@ PmTilesSource *MapWidget::sourceFor(int layer, int z) {
 
 void MapWidget::onArchiveTile(int layer, int z, int x, int y,
                               const QByteArray &bytes) {
-  --m_active;
+  --m_activeArchive;
   const quint64 k = keyOf(layer, z, x, y);
   m_inFlight.remove(k);
   const bool overlay = maplayers::isOverlay(layer);
@@ -594,7 +609,7 @@ void MapWidget::onArchiveTile(int layer, int z, int x, int y,
 }
 
 void MapWidget::onArchiveMissing(int layer, int z, int x, int y) {
-  --m_active;
+  --m_activeArchive;
   const quint64 k = keyOf(layer, z, x, y);
   m_inFlight.remove(k);
   // Not an error: the archive simply has no tile here (e.g. beyond its zoom).
@@ -605,7 +620,7 @@ void MapWidget::onArchiveMissing(int layer, int z, int x, int y) {
 
 void MapWidget::onArchiveFailed(int layer, int z, int x, int y,
                                 const QString &why) {
-  --m_active;
+  --m_activeArchive;
   const quint64 k = keyOf(layer, z, x, y);
   m_inFlight.remove(k);
   if (maplayers::isOverlay(layer)) {
@@ -624,6 +639,14 @@ void MapWidget::onReply(QNetworkReply *r) {
   --m_active;
   const quint64 k = r->property("tileKey").toULongLong();
   m_inFlight.remove(k);
+  m_replies.remove(k);
+  if (r->property("dropped").toBool()) {
+    // Scrolled out of view while in flight and cancelled on purpose: not a
+    // failure, and a later view that wants it again asks again.
+    pump();
+    update();
+    return;
+  }
   const QNetworkReply::NetworkError err = r->error();
   bool ok = err == QNetworkReply::NoError;
   bool undecodable = false;
@@ -662,6 +685,7 @@ void MapWidget::drawTiles(QPainter &p) {
   for (const Tile &t : std::as_const(m_queue))
     m_inFlight.remove(keyOf(t.layer, t.z, t.x, t.y));
   m_queue.clear();
+  m_wanted.clear();
   p.fillRect(rect(), palette().window());
   drawLayer(p, m_base);
   if (m_hillshade && m_online) {
@@ -673,6 +697,24 @@ void MapWidget::drawTiles(QPainter &p) {
     p.setOpacity(kHillshadeOpacity);
     drawLayer(p, maplayers::overlayLayerIndex(0));
     p.restore();
+  }
+  // Centre first: what the user looks at fills in before the edges.
+  std::stable_sort(
+      m_queue.begin(), m_queue.end(),
+      [](const Tile &a, const Tile &b) { return a.dist < b.dist; });
+  // Online tiles still in flight for a view that was left (a pan or a zoom)
+  // hold the two OSM slots while the tiles now wanted wait: cancel them.
+  if (!m_queue.isEmpty()) {
+    for (auto it = m_replies.cbegin(); it != m_replies.cend(); ++it) {
+      if (m_wanted.contains(it.key()))
+        continue;
+      QNetworkReply *r = it.value();
+      if (r->property("dropped").toBool())
+        continue;
+      r->setProperty("dropped", true);
+      // Not inside a paint: it finishes through onReply, which frees the slot.
+      QMetaObject::invokeMethod(r, &QNetworkReply::abort, Qt::QueuedConnection);
+    }
   }
   pump();
 }
@@ -707,7 +749,9 @@ void MapWidget::drawLayer(QPainter &p, int layer) {
         p.drawPixmap(dst, *pm, QRectF(in.offset, in.offset, in.size, in.size));
         continue;
       }
-      request(layer, tz, wx, ty);
+      request(layer, tz, wx, ty,
+              std::hypot(dst.center().x() - width() / 2.0,
+                         dst.center().y() - height() / 2.0));
       // Meanwhile show the blurry parent, if one is cached.
       bool drew = false;
       for (int dz = 1; dz <= 3 && tz - dz >= 0 && !drew; ++dz) {
