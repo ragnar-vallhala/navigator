@@ -42,6 +42,9 @@
 #include <QVector>
 #include <QWidget>
 #include <memory>
+#include <string>
+
+#include "../../core/ServerBackoff.h"
 
 class QAction;
 
@@ -116,6 +119,11 @@ private:
   int sourceLayer(int layer, int z, int x, int y) const;
   // The text without the Esri key (error texts can hold the request URL).
   QString scrub(const QString &text) const;
+  // The tile server (host) a layer's tiles come from.
+  std::string hostOf(int layer) const;
+  // A transient failure of a request to the layer's server: after a run of
+  // them the whole server waits (see ServerBackoff.h).
+  void noteServerFailure(int layer);
   int maxZoom() const;
   QString attributionText() const;
   void drawLayer(QPainter &p, int layer);
@@ -170,6 +178,7 @@ private:
   int m_activeArchive = 0; // archive range reads in flight
   int m_failures = 0;
   QString m_lastError;
+  serverbackoff::Servers m_servers;
   QString m_esriKey;         // "" = none; a secret, never logged or shown
   QSet<quint64> m_noArchive; // hybrid tiles the archive has none of
   quint32 m_usedSources = 0; // base layers drawn from in the last paint
