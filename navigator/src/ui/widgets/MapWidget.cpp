@@ -160,24 +160,27 @@ int MapWidget::tileMaxZoom() const {
 
 int MapWidget::maxZoom() const { return tileMaxZoom() + maplayers::kOverZoom; }
 
-QString MapWidget::attributionText() const {
+QStringList MapWidget::attributionLines() const {
   // The credits of the sources the tiles on screen came from (a hybrid layer
   // draws from two); with nothing drawn yet, the chosen layer's own.
-  QString a;
+  QStringList lines;
   const auto &layers = maplayers::baseLayers();
   const quint32 used = m_usedSources ? m_usedSources : (1u << m_base);
   for (size_t i = 0; i < layers.size(); ++i) {
     if (!(used & (1u << i)))
       continue;
     const QString c = QString::fromUtf8(layers[i].attribution);
-    if (a.contains(c))
-      continue;
-    a += (a.isEmpty() ? QString() : QStringLiteral(" | ")) + c;
+    if (!lines.contains(c))
+      lines << c;
   }
   if (m_hillshade) // the DEM's credit is shown for as long as it is drawn
-    a += QStringLiteral(" | Hillshade: ") +
-         QString::fromUtf8(maplayers::overlayLayers()[0].attribution);
-  return a;
+    lines << QStringLiteral("Hillshade: ") +
+                 QString::fromUtf8(maplayers::overlayLayers()[0].attribution);
+  return lines;
+}
+
+QString MapWidget::attributionText() const {
+  return attributionLines().join(QStringLiteral(" | "));
 }
 
 MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
@@ -1067,19 +1070,22 @@ void MapWidget::drawOverlay(QPainter &p) {
 
   // Attribution: required wherever a provider's tiles are shown.
   if (m_online || !m_tiles.isEmpty()) {
-    const QString a = attributionText();
-    // A long credit (some licences ask for a sentence) wraps instead of
-    // running off the panel.
+    const QStringList lines = attributionLines();
+    const QString a = lines.join(QLatin1Char('\n'));
     // It stays clear of the scale bar's label at the left (its bar is up to
     // 140 px wide), which a credit with the DEM's line added would cover.
-    const int creditW = std::max(40, width() - (a.size() > 120 ? 160 : 14));
-    // At most two lines: a longer credit ends in an ellipsis and its full text
-    // is the tooltip over it.
-    const QString shown = elideToLines(font(), a, creditW - 10, 2);
+    const int creditW =
+        std::max(40, width() - (attributionText().size() > 120 ? 160 : 14));
+    // One line for each source drawn, so every provider's credit is on screen
+    // without a hover. A line too long for the panel is cut, but keeps the
+    // provider's name; the full text is the tooltip over the credit.
+    QStringList cut;
+    for (const QString &l : lines)
+      cut << elideKeeping(font(), l, creditW - 10, creditProviderName(l));
+    const QString shown = cut.join(QLatin1Char('\n'));
     m_creditFull = shown == a ? QString() : a;
-    const QRect r =
-        fm.boundingRect(QRect(0, 0, creditW, 0), Qt::TextWordWrap, shown)
-            .adjusted(-5, -2, 5, 2);
+    const QRect r = fm.boundingRect(QRect(0, 0, creditW, 0), 0, shown)
+                        .adjusted(-5, -2, 5, 2);
     const QRect at(width() - r.width() - 2, height() - r.height() - 2,
                    r.width(), r.height());
     p.fillRect(at, QColor(255, 255, 255, 190));
@@ -1088,7 +1094,7 @@ void MapWidget::drawOverlay(QPainter &p) {
     QFont f = p.font();
     f.setUnderline(link); // a linked credit reads as clickable
     p.setFont(f);
-    p.drawText(at, Qt::AlignCenter | Qt::TextWordWrap, shown);
+    p.drawText(at, Qt::AlignCenter, shown);
     m_creditRect = at;
   } else {
     m_creditRect = QRect();
