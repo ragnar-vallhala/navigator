@@ -20,6 +20,8 @@
 #include "../../core/HttpRangeReader.h"
 #include "../../core/MapLayers.h"
 #include "../../core/PmTilesSource.h"
+#include "../../core/RetryAfter.h"
+#include "ElideLines.h"
 #include "../../core/AsyncTileCache.h"
 #include "../../core/TileOrder.h"
 #include "../../core/TileRetry.h"
@@ -32,6 +34,7 @@
 #include <QDir>
 #include <QFile>
 #include <QHBoxLayout>
+#include <QHelpEvent>
 #include <QImage>
 #include <QMenu>
 #include <QMouseEvent>
@@ -47,6 +50,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QToolButton>
+#include <QToolTip>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -91,7 +95,14 @@ QString loadEsriKey() {
 } // namespace
 
 std::string MapWidget::hostOf(int layer) const {
-  return QUrl(layerUrl(layer)).host().toStdString();
+  // Asked for every tile on every paint: worked out once per layer (the url
+  // depends on the environment and the key, both fixed at start).
+  const auto it = m_hosts.constFind(layer);
+  if (it != m_hosts.constEnd())
+    return *it;
+  const std::string host = QUrl(layerUrl(layer)).host().toStdString();
+  m_hosts.insert(layer, host);
+  return host;
 }
 
 QString MapWidget::scrub(const QString &text) const {
@@ -158,7 +169,9 @@ QString MapWidget::attributionText() const {
 
 MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
   setMinimumSize(240, 180);
-  setMouseTracking(false);
+  // Hover moves reach the widget, so the tooltip over a cut-short credit shows
+  // (mouseMoveEvent ignores them unless a drag is on).
+  setMouseTracking(true);
   setFocusPolicy(Qt::StrongFocus);
 
   // Until a vehicle position arrives the map looks at IIT Jammu, not at the
@@ -786,8 +799,23 @@ void MapWidget::onReply(QNetworkReply *r) {
     noteFailure(k, permanent);
     // A dropped connection or a busy server (not "no such tile", not an image):
     // the server may be in trouble as a whole.
-    if (!permanent)
-      noteServerFailure(int((k >> 48) & 0xff));
+    if (!permanent) {
+      const int layer = int((k >> 48) & 0xff);
+      // 429 or 503 with a Retry-After: the server says how long to leave it
+      // alone, which is the wait (the usual growing one never goes below it).
+      const int status =
+          r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+      if (retryafter::honoursRetryAfter(status)) {
+        const long long ms =
+            retryafter::parseMs(r->rawHeader("Retry-After").toStdString());
+        if (ms > 0) {
+          m_servers.hold(hostOf(layer),
+                         QDateTime::currentMSecsSinceEpoch() + ms);
+          armRetry();
+        }
+      }
+      noteServerFailure(layer);
+    }
   }
   pump();
   update();
@@ -1032,8 +1060,13 @@ void MapWidget::drawOverlay(QPainter &p) {
     // It stays clear of the scale bar's label at the left (its bar is up to
     // 140 px wide), which a credit with the DEM's line added would cover.
     const int creditW = std::max(40, width() - (a.size() > 120 ? 160 : 14));
-    const QRect r = fm.boundingRect(QRect(0, 0, creditW, 0), Qt::TextWordWrap, a)
-                        .adjusted(-5, -2, 5, 2);
+    // At most two lines: a longer credit ends in an ellipsis and its full text
+    // is the tooltip over it.
+    const QString shown = elideToLines(font(), a, creditW - 10, 2);
+    m_creditFull = shown == a ? QString() : a;
+    const QRect r =
+        fm.boundingRect(QRect(0, 0, creditW, 0), Qt::TextWordWrap, shown)
+            .adjusted(-5, -2, 5, 2);
     const QRect at(width() - r.width() - 2, height() - r.height() - 2,
                    r.width(), r.height());
     p.fillRect(at, QColor(255, 255, 255, 190));
@@ -1042,7 +1075,7 @@ void MapWidget::drawOverlay(QPainter &p) {
     QFont f = p.font();
     f.setUnderline(link); // a linked credit reads as clickable
     p.setFont(f);
-    p.drawText(at, Qt::AlignCenter | Qt::TextWordWrap, a);
+    p.drawText(at, Qt::AlignCenter | Qt::TextWordWrap, shown);
     m_creditRect = at;
   } else {
     m_creditRect = QRect();
@@ -1072,6 +1105,19 @@ QUrl MapWidget::creditUrl() const {
       return u;
   }
   return QUrl();
+}
+
+bool MapWidget::event(QEvent *e) {
+  if (e->type() == QEvent::ToolTip) {
+    const auto *he = static_cast<QHelpEvent *>(e);
+    // The full credit, when the one drawn was cut short.
+    if (!m_creditFull.isEmpty() && m_creditRect.contains(he->pos()))
+      QToolTip::showText(he->globalPos(), m_creditFull, this, m_creditRect);
+    else
+      QToolTip::hideText();
+    return true;
+  }
+  return QWidget::event(e);
 }
 
 void MapWidget::mousePressEvent(QMouseEvent *e) {

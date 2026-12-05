@@ -57,6 +57,26 @@ private slots:
     s.failure("a.example", 1000);
     QCOMPARE(s.waitUntilMs("a.example"), 3000LL);
   }
+  void aRetryAfterHoldsTheServerAndNeverShortensAWait() {
+    Servers s;
+    s.hold("a.example", 5000);
+    QVERIFY(s.waiting("a.example", 4999));
+    QVERIFY(!s.waiting("a.example", 5000));
+    // A shorter hold does not shorten the wait already set.
+    s.hold("a.example", 2000);
+    QCOMPARE(s.waitUntilMs("a.example"), 5000LL);
+    // Failures during the hold do not lengthen it, and one success ends it.
+    s.failure("a.example", 3000);
+    QCOMPARE(s.waitUntilMs("a.example"), 5000LL);
+    s.success("a.example");
+    QVERIFY(!s.waiting("a.example", 3000));
+    // A hold does not use up the free failures.
+    s.hold("b.example", 1000);
+    QVERIFY(!s.waiting("b.example", 1000));
+    s.failure("b.example", 1000);
+    s.failure("b.example", 1000);
+    QVERIFY(!s.waiting("b.example", 1000)); // two failures still free
+  }
   void theWaitStopsGrowingAtTheTileMaximum() {
     Servers s;
     long long now = 0;

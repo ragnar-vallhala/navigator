@@ -41,8 +41,9 @@ namespace {
 // when `notFound` is set.
 class TileServer : public QObject {
 public:
-  TileServer(int dropFirst, bool notFound = false)
-      : m_dropFirst(dropFirst), m_notFound(notFound) {
+  TileServer(int dropFirst, bool notFound = false, int retryAfterSec = 0)
+      : m_dropFirst(dropFirst), m_notFound(notFound),
+        m_retryAfter(retryAfterSec) {
     QImage img(256, 256, QImage::Format_RGB32);
     img.fill(QColor(200, 30, 30));
     QBuffer buf(&m_png);
@@ -90,7 +91,12 @@ private:
       s->disconnectFromHost(); // no answer at all
       return;
     }
-    if (m_notFound) {
+    if (m_retryAfter > 0) { // rate limited, with the wait the server asks
+      s->write("HTTP/1.1 429 Too Many Requests\r\nRetry-After: " +
+               QByteArray::number(m_retryAfter) +
+               "\r\nContent-Length: 0\r\nCache-Control: no-store\r\n"
+               "Connection: close\r\n\r\n");
+    } else if (m_notFound) {
       s->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n"
                "Cache-Control: no-store\r\nConnection: close\r\n\r\n");
     } else {
@@ -109,6 +115,7 @@ private:
   QHash<QTcpSocket *, QByteArray> m_buf;
   int m_dropFirst;
   bool m_notFound;
+  int m_retryAfter;
 };
 
 // Share of the widget's pixels that are the server's red.
@@ -203,6 +210,26 @@ private slots:
     // Measured here: 12 with the server waiting, 26 with each tile backing
     // off on its own.
     QVERIFY2(total <= 19, qPrintable(QString::number(total)));
+    qunsetenv("NAVIGATOR_MAP_TILE_URL");
+  }
+
+  // 429 with Retry-After: 3 leaves the server alone for 3 s, not the 1 s or so
+  // the usual wait would, and the map then asks again.
+  void aRetryAfterIsHonoured() {
+    TileServer srv(/*dropFirst=*/0, /*notFound=*/false, /*retryAfterSec=*/3);
+    QVERIFY(srv.listen());
+    qputenv("NAVIGATOR_MAP_TILE_URL", srv.urlTemplate().toUtf8());
+    MapWidget w;
+    w.resize(420, 320);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QTRY_VERIFY_WITH_TIMEOUT(srv.totalRequests() >= 3, 10000);
+    QTest::qWait(300); // the first burst is over
+    const int burst = srv.totalRequests();
+    QTest::qWait(2000); // inside the 3 s the server asked for
+    QCOMPARE(srv.totalRequests(), burst);
+    // And after it, the map asks again by itself.
+    QTRY_VERIFY_WITH_TIMEOUT(srv.totalRequests() > burst, 6000);
     qunsetenv("NAVIGATOR_MAP_TILE_URL");
   }
 

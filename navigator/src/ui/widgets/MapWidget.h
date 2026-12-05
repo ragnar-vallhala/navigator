@@ -99,6 +99,7 @@ public:
   void clearDownloadedMaps();
 
 protected:
+  bool event(QEvent *e) override;
   void paintEvent(QPaintEvent *) override;
   void mousePressEvent(QMouseEvent *e) override;
   void mouseMoveEvent(QMouseEvent *e) override;
@@ -179,6 +180,8 @@ private:
   int m_failures = 0;
   QString m_lastError;
   serverbackoff::Servers m_servers;
+  mutable QHash<int, std::string> m_hosts; // hostOf(), per layer
+  QString m_creditFull;      // the whole credit when the drawn one is cut short
   QString m_esriKey;         // "" = none; a secret, never logged or shown
   QSet<quint64> m_noArchive; // hybrid tiles the archive has none of
   quint32 m_usedSources = 0; // base layers drawn from in the last paint
