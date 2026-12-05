@@ -16,48 +16,48 @@
  */
 #pragma once
 
-// A long text shown in a small place: word wrapped to `width`, and when that
-// takes more than `maxLines` lines the rest is cut off with an ellipsis at the
-// end of the last line. Short text comes back unchanged. The full text belongs
-// in a tooltip.
+// A credit line shown in a small place: cut to fit, but never so that the
+// provider's name is lost (the licences ask for it to be visible). The full
+// text belongs in a tooltip.
 
+#include <QFont>
 #include <QFontMetrics>
 #include <QString>
 #include <QStringList>
-#include <QTextLayout>
-#include <QTextOption>
 
-inline QString elideToLines(const QFont &font, const QString &text, int width,
-                            int maxLines) {
-  if (text.isEmpty() || width < 1 || maxLines < 1)
+// The provider names a credit line must still show when it is cut to fit: the
+// first of these the text holds, or "" (then the beginning is what stays).
+inline QString creditProviderName(const QString &text) {
+  static const QStringList names = {
+      QStringLiteral("EOX IT Services GmbH"), QStringLiteral("Esri"),
+      QStringLiteral("OpenTopoMap"), QStringLiteral("OpenStreetMap"),
+      QStringLiteral("Copernicus DEM")};
+  for (const QString &n : names)
+    if (text.contains(n))
+      return n;
+  return QString();
+}
+
+// One line of at most `width` px. Text that fits is returned as it is; longer
+// text is cut with an ellipsis, but a `keep` (a provider's name) stays: the
+// start of the line, an ellipsis, the name, and an ellipsis if more follows.
+inline QString elideKeeping(const QFont &font, const QString &text, int width,
+                            const QString &keep) {
+  const QFontMetrics fm(font);
+  if (width < 1 || fm.horizontalAdvance(text) <= width)
     return text;
-  QTextLayout layout(text, font);
-  QTextOption opt;
-  opt.setWrapMode(QTextOption::WordWrap);
-  layout.setTextOption(opt);
-  QStringList lines;
-  int start = 0;
-  layout.beginLayout();
-  for (;;) {
-    QTextLine line = layout.createLine();
-    if (!line.isValid())
-      break;
-    line.setLineWidth(width);
-    if (static_cast<int>(lines.size()) == maxLines - 1) {
-      // The last line allowed: the rest of the text, cut to fit.
-      const QString rest = text.mid(line.textStart()).simplified();
-      layout.endLayout();
-      const QFontMetrics fm(font);
-      const QString last = fm.horizontalAdvance(rest) <= width
-                               ? rest
-                               : fm.elidedText(rest, Qt::ElideRight, width);
-      lines << last;
-      return lines.join(QLatin1Char('\n'));
-    }
-    lines << text.mid(line.textStart(), line.textLength()).trimmed();
-    start = line.textStart() + line.textLength();
-  }
-  layout.endLayout();
-  Q_UNUSED(start);
-  return lines.join(QLatin1Char('\n'));
+  const QString dots(QChar(0x2026));
+  const int at = keep.isEmpty() ? -1 : text.indexOf(keep);
+  // Without a name to keep, or when the plain cut still shows it.
+  const QString plain = fm.elidedText(text, Qt::ElideRight, width);
+  if (at < 0 || plain.contains(keep))
+    return plain;
+  const QString tail = text.mid(at + keep.size()).isEmpty() ? QString() : dots;
+  const int fixed = fm.horizontalAdvance(keep + tail + dots);
+  if (fixed >= width) // not even the name fits whole
+    return fm.elidedText(text.mid(at), Qt::ElideRight, width);
+  const QString head =
+      fm.elidedText(text.left(at), Qt::ElideRight, width - fixed);
+  // A head that already ends in the ellipsis does not need a second one.
+  return head + (head.endsWith(dots) ? QString() : dots) + keep + tail;
 }

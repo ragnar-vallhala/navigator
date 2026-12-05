@@ -38,6 +38,7 @@
 #include <QRect>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 #include <QVector>
 #include <QWidget>
@@ -127,6 +128,8 @@ private:
   void noteServerFailure(int layer);
   int maxZoom() const;
   QString attributionText() const;
+  // One credit per source drawn (and the hillshade's), in the order shown.
+  QStringList attributionLines() const;
   void drawLayer(QPainter &p, int layer);
 
   QPointF centerWorld() const;
