@@ -19,6 +19,7 @@
 // zoom or a pan) are cancelled, so they do not hold the two connection slots
 // the tiles now wanted need. Run against a local server that never answers.
 
+#include "WebMercator.h"
 #include "ui/widgets/MapWidget.h"
 
 #include <QApplication>
@@ -73,6 +74,54 @@ private:
   int m_closed = 0;
 };
 
+// Where a request path "/z/x/y.png" is, as the tile's distance in pixels from
+// the centre of the view, which is at zoom `w.zoom()`. -1 when it is not at
+// that zoom.
+double distanceOf(const MapWidget &w, const QString &path) {
+  const QStringList p = path.split('/', Qt::SkipEmptyParts);
+  if (p.size() != 3 || p[0].toInt() != w.zoom())
+    return -1.0;
+  const int tx = p[1].toInt(), ty = p[2].section('.', 0, 0).toInt();
+  const auto c = webmerc::lonLatToWorld(w.centerLon(), w.centerLat(), w.zoom());
+  const double ts = webmerc::kTileSize;
+  return std::hypot((tx + 0.5) * ts - c.x, (ty + 0.5) * ts - c.y);
+}
+
+// The distance of the second nearest tile to the centre of the view. The
+// widget starts as many requests at once as it has free connections (two), and
+// which of two requests started together reaches the server first is up to
+// the network, so what can be checked is that the two nearest tiles are the
+// two asked for, not which of the two comes first.
+double secondNearest(const MapWidget &w) {
+  const auto c = webmerc::lonLatToWorld(w.centerLon(), w.centerLat(), w.zoom());
+  const double ts = webmerc::kTileSize;
+  const int cx = int(std::floor(c.x / ts)), cy = int(std::floor(c.y / ts));
+  QList<double> d;
+  for (int dx = -2; dx <= 2; ++dx)
+    for (int dy = -2; dy <= 2; ++dy)
+      d.append(
+          std::hypot((cx + dx + 0.5) * ts - c.x, (cy + dy + 0.5) * ts - c.y));
+  std::sort(d.begin(), d.end());
+  return d[1];
+}
+
+// The first two requests (from index `from` on) for tiles at the view's zoom.
+QStringList firstTwoAtZoom(const MapWidget &w, const QStringList &paths,
+                           int from) {
+  QStringList out;
+  for (int i = from; i < paths.size() && out.size() < 2; ++i)
+    if (distanceOf(w, paths[i]) >= 0.0)
+      out.append(paths[i]);
+  return out;
+}
+
+// True when both are different tiles and each is one of the two nearest.
+bool areTheTwoNearest(const MapWidget &w, const QStringList &two) {
+  return two.size() == 2 && two[0] != two[1] &&
+         distanceOf(w, two[0]) <= secondNearest(w) + 1e-6 &&
+         distanceOf(w, two[1]) <= secondNearest(w) + 1e-6;
+}
+
 } // namespace
 
 class TstMapTileOrder : public QObject {
@@ -84,8 +133,8 @@ private slots:
     QCoreApplication::setApplicationName(QStringLiteral("tst_map_tile_order"));
   }
 
-  // The view starts at lon 0, lat 20, zoom 2: the centre is on the edge
-  // between tiles 2/1/1 and 2/2/1, so one of the two is asked for first.
+  // The two tiles asked for first are the two nearest the centre of the view,
+  // wherever the view starts.
   void theCentreIsAskedForFirst() {
     HoldServer srv;
     QVERIFY(srv.listen());
@@ -95,11 +144,9 @@ private slots:
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
     QTRY_VERIFY_WITH_TIMEOUT(srv.paths().size() >= 2, 10000);
-    const QStringList firstTwo = srv.paths().mid(0, 2);
-    const QStringList centre = {QStringLiteral("/2/1/1.png"),
-                                QStringLiteral("/2/2/1.png")};
-    QVERIFY2(centre.contains(firstTwo[0]) && centre.contains(firstTwo[1]),
-             qPrintable(firstTwo.join(' ')));
+    const QStringList two = firstTwoAtZoom(w, srv.paths(), 0);
+    QVERIFY2(areTheTwoNearest(w, two),
+             qPrintable(srv.paths().mid(0, 2).join(' ')));
     qunsetenv("NAVIGATOR_MAP_TILE_URL");
   }
 
@@ -117,23 +164,21 @@ private slots:
     QCOMPARE(srv.closed(), 0);
     const int before = srv.paths().size();
     const QPointF at(w.width() / 2.0, w.height() / 2.0);
-    for (int i = 0; i < 3; ++i) { // zoom 2 -> 5
+    const int zoomBefore = w.zoom();
+    for (int i = 0; i < 3; ++i) { // three zoom steps in
       QWheelEvent e(at, w.mapToGlobal(at), QPoint(), QPoint(0, 120),
                     Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
       QApplication::sendEvent(&w, &e);
     }
-    QCOMPARE(w.zoom(), 5);
+    QCOMPARE(w.zoom(), zoomBefore + 3);
     QTRY_VERIFY_WITH_TIMEOUT(srv.closed() >= 2, 20000);
     QTRY_VERIFY_WITH_TIMEOUT(srv.paths().size() > before, 20000);
-    // The new view (zoom 5, centre on tile row 14, columns 15 and 16 beside
-    // it) shows tile rows 13 and 14: the first one asked for is in the centre
-    // row, not the top-left corner.
-    QString first;
-    for (int i = before; i < srv.paths().size() && first.isEmpty(); ++i)
-      if (srv.paths()[i].startsWith(QLatin1String("/5/")))
-        first = srv.paths()[i];
-    QVERIFY(!first.isEmpty());
-    QVERIFY2(first.endsWith(QLatin1String("/14.png")), qPrintable(first));
+    // The first two tiles asked for in the new view are the two nearest its
+    // centre, not the ones at its top-left corner.
+    QTRY_VERIFY_WITH_TIMEOUT(firstTwoAtZoom(w, srv.paths(), before).size() == 2,
+                             20000);
+    const QStringList two = firstTwoAtZoom(w, srv.paths(), before);
+    QVERIFY2(areTheTwoNearest(w, two), qPrintable(two.join(' ')));
     qunsetenv("NAVIGATOR_MAP_TILE_URL");
   }
 };

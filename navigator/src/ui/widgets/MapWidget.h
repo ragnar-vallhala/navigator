@@ -70,6 +70,9 @@ public:
   bool followVehicle() const { return m_follow; }
   bool onlineTiles() const { return m_online; }
   int zoom() const { return m_zoom; }
+  // The view's centre (what the map is looking at, not the vehicle).
+  double centerLat() const { return m_centerLat; }
+  double centerLon() const { return m_centerLon; }
   int trackPointCount() const { return m_track.size(); }
 
   // The street layer's template ({z},{x},{y}): NAVIGATOR_MAP_TILE_URL or OSM.

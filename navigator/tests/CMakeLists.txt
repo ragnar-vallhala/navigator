@@ -1008,6 +1008,18 @@ navigator_test(tst_map_tile_order
 target_include_directories(tst_map_tile_order PRIVATE ${SRC}/core)
 target_link_libraries(tst_map_tile_order PRIVATE Qt6::Network ZLIB::ZLIB)
 
+navigator_test(tst_map_start
+    tst_map_start.cpp
+    ${SRC}/ui/widgets/MapWidget.cpp
+    ${SRC}/core/HttpRangeReader.cpp
+    ${SRC}/core/TileCache.cpp
+    ${SRC}/core/AsyncTileCache.cpp
+    ${SRC}/core/PmTilesSource.cpp
+    ${SRC}/core/PmTiles.cpp
+)
+target_include_directories(tst_map_start PRIVATE ${SRC}/core)
+target_link_libraries(tst_map_start PRIVATE Qt6::Network ZLIB::ZLIB)
+
 # ---- Size-capped persistent tile bytes cache (own files, range responses) ---
 navigator_test(tst_tilecache
     tst_tilecache.cpp

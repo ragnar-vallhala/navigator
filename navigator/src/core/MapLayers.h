@@ -54,6 +54,15 @@ inline const char *sourceUrlFor(const Layer &l, int z) {
              : l.url;
 }
 
+// Where the map opens until a vehicle position is known: the IIT Jammu campus
+// (Jagti, NH-44, Nagrota). The institute's coordinates, 32 deg 48' 13" N
+// 74 deg 53' 45" E, are those of its Wikipedia article (infobox), not
+// surveyed here: they are the institute, not a point of the campus. Zoom 15
+// shows about 5 km across, the campus and the roads around it.
+constexpr double kStartLat = 32.8037;
+constexpr double kStartLon = 74.8959;
+constexpr int kStartZoom = 15;
+
 // The map may be zoomed this many levels past a layer's deepest tiles: the
 // deepest tile is then scaled up, so a flight can still be followed closely.
 constexpr int kOverZoom = 3;
