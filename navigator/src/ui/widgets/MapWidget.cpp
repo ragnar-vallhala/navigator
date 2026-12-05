@@ -20,6 +20,7 @@
 #include "../../core/MapLayers.h"
 #include "../../core/PmTilesSource.h"
 #include "../../core/AsyncTileCache.h"
+#include "../../core/TileOrder.h"
 #include "../../core/TileRetry.h"
 #include "../../core/WebMercator.h"
 
@@ -699,9 +700,7 @@ void MapWidget::drawTiles(QPainter &p) {
     p.restore();
   }
   // Centre first: what the user looks at fills in before the edges.
-  std::stable_sort(
-      m_queue.begin(), m_queue.end(),
-      [](const Tile &a, const Tile &b) { return a.dist < b.dist; });
+  tileorder::nearestFirst(m_queue);
   // Online tiles still in flight for a view that was left (a pan or a zoom)
   // hold the two OSM slots while the tiles now wanted wait: cancel them.
   if (!m_queue.isEmpty()) {
@@ -750,8 +749,8 @@ void MapWidget::drawLayer(QPainter &p, int layer) {
         continue;
       }
       request(layer, tz, wx, ty,
-              std::hypot(dst.center().x() - width() / 2.0,
-                         dst.center().y() - height() / 2.0));
+              tileorder::centreDistance(dst.center().x(), dst.center().y(),
+                                        width(), height()));
       // Meanwhile show the blurry parent, if one is cached.
       bool drew = false;
       for (int dz = 1; dz <= 3 && tz - dz >= 0 && !drew; ++dz) {
