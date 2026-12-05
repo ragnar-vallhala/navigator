@@ -1948,10 +1948,17 @@ void SimRendererWidget::renderShadowPass(bool showWorld, bool showChunks,
     };
     if (showWorld)
       drawDepth(worldMesh_);
-    if (showChunks)
+    if (showChunks) {
+      // The terrain, and only the terrain, goes into the map pushed away from
+      // the sun: see kTerrainPushM.
+      progDepth_->setUniformValue(
+          ud_push_, -2.0f * terrainShadowPushM(std::max(-sunDir_.z(), 0.0f)) /
+                        csm_.info[ci].y());
       for (auto &kv : worldChunks_)
         if (kv.second->vertex_count)
           drawDepth(*kv.second);
+      progDepth_->setUniformValue(ud_push_, 0.0f);
+    }
     // Helipad platforms cast shadows too (each has its own model transform).
     if (helipadDisk_.vertex_count)
       for (const QVector3D &pad : helipads_) {

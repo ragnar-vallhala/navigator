@@ -202,15 +202,26 @@ inline constexpr float kFarFilterSunHi = 0.42f; // sin(25 deg) ~ 0.423
 //  - the receiver-plane slope is that of the smooth plane, not of the facet:
 //    the screen derivatives of the position are garbage across a triangle edge
 //    and lit a saw-tooth of slivers inside real shadow;
-//  - a facet turned from the sun on a slope that faces it gets a metric depth
-//    bias, kReliefBiasM, as large as the relief of the mesh. It fades in with
-//    the smooth N.L (kReliefSmoothLo..Hi) and out as the facet itself turns
-//    toward the sun (0..kReliefFacetHi), so a slope that really is dark, and
-//    every facet that faces the sun, keep the ordinary bias.
-inline constexpr float kReliefBiasM = 6.0f;
-inline constexpr float kReliefSmoothLo = 0.25f;
-inline constexpr float kReliefSmoothHi = 0.55f;
-inline constexpr float kReliefFacetHi = 0.3f;
+//  - the terrain is drawn into the depth map kTerrainPushM further from the
+//    sun (terrainShadowPushM), as large as the relief of the mesh. It is the
+//    occluder that moves, not the receiver's bias: a receiver bias of that size
+//    would lift the shadow of every caster standing on the slope off its foot
+//    by the same amount (measured: 5 m), while a terrain-only push leaves the
+//    shadow of trees, the drone and anything not part of the terrain mesh
+//    where it falls. It fades in with the sun's height: at a low sun the push
+//    would thin real ridge shadows, and the plane term alone is enough there.
+inline constexpr float kTerrainPushM = 5.0f;
+inline constexpr float kTerrainPushSunLo = 0.10f; // sin(6 deg) ~ 0.105
+inline constexpr float kTerrainPushSunHi = 0.20f; // sin(11.5 deg) ~ 0.199
+// Metres to push the terrain away from the sun in the depth pass, for a sun
+// of sin(elevation) = sinElev (smoothstep between the two bounds above).
+inline float terrainShadowPushM(float sinElev) {
+  const float t = std::min(std::max((sinElev - kTerrainPushSunLo) /
+                                        (kTerrainPushSunHi - kTerrainPushSunLo),
+                                    0.0f),
+                           1.0f);
+  return kTerrainPushM * t * t * (3.0f - 2.0f * t);
+}
 // Same formula as the shader's mix(1, kFarBiasMul, smoothstep(lo, hi, sinElev)).
 inline float farCascadeBiasFactor(float sinElev) {
   const float t = std::min(std::max((sinElev - kFarBiasSunLo) / (kFarBiasSunHi - kFarBiasSunLo), 0.0f), 1.0f);
@@ -230,9 +241,8 @@ inline float farCascadeBiasFactor(float sinElev) {
 //            offsets the lookup) is taken from the screen derivatives of wpos.
 //            Without, it is the normal itself.
 //     L      unit direction toward the sun
-//     usePlane  terrain: receiver-plane depth bias and the relief bias of
-//               kReliefBiasM; off for thin geometry (grass blades), which uses
-//               a bigger constant
+//     usePlane  terrain: receiver-plane depth bias from the smooth plane; off
+//               for thin geometry (grass blades), which uses a bigger constant
 //   returns 1 = lit .. 0 = shadowed; 1 beyond the last cascade (faded in).
 inline constexpr const char *kCascadeShadowGLSL = R"GLSL(
 uniform sampler2DShadow u_shadowtex;
@@ -252,11 +262,6 @@ const float kCsmBiasThin = 14.0;    // flat bias for thin geometry (no plane ter
 const float kCsmFarBiasMul = @FARMUL@;
 const float kCsmFarSunLo = @FARLO@;
 const float kCsmFarSunHi = @FARHI@;
-// Faceted terrain: see kReliefBiasM.
-const float kCsmReliefM = @RELIEFM@;
-const float kCsmReliefSmLo = @RSMLO@;
-const float kCsmReliefSmHi = @RSMHI@;
-const float kCsmReliefFacet = @RFACET@;
 // Far cascade filter: spacing of its 4x4 taps in texels.
 const float kCsmGridStep = @GSTEP@;
 const float kCsmFarWideLo = @WIDELO@;
@@ -296,9 +301,6 @@ float csmTap(int ci, vec3 wpos, vec3 ng, vec3 ns, vec3 L, vec3 dWx,
     dz = clamp(dz, vec2(-lim), vec2(lim));
     float farMul = (ci >= 2) ? mix(1.0, kCsmFarBiasMul, smoothstep(kCsmFarSunLo, kCsmFarSunHi, -L.z)) : 1.0;
     bias = (kCsmBiasConst + kCsmBiasGrazing * (1.0 - ndg)) * texelM / range * farMul;
-    float relief = smoothstep(kCsmReliefSmLo, kCsmReliefSmHi, dot(ns, L)) *
-                   (1.0 - smoothstep(0.0, kCsmReliefFacet, dot(ng, L)));
-    bias += kCsmReliefM * relief / range;
   } else {
     bias = kCsmBiasThin * texelM / range;
   }
@@ -374,10 +376,6 @@ inline QByteArray cascadeShadowSource() {
   s.replace("@GSTEP@", QByteArray::number(double(kFarFilterStep), 'f', 3));
   s.replace("@WIDELO@", QByteArray::number(double(kFarFilterSunLo), 'f', 3));
   s.replace("@WIDEHI@", QByteArray::number(double(kFarFilterSunHi), 'f', 3));
-  s.replace("@RELIEFM@", QByteArray::number(double(kReliefBiasM), 'f', 3));
-  s.replace("@RSMLO@", QByteArray::number(double(kReliefSmoothLo), 'f', 3));
-  s.replace("@RSMHI@", QByteArray::number(double(kReliefSmoothHi), 'f', 3));
-  s.replace("@RFACET@", QByteArray::number(double(kReliefFacetHi), 'f', 3));
   return s;
 }
 

@@ -95,7 +95,8 @@ struct Geometry {
   int facing = 0, away = 0; // ramp triangles toward / away from the sun
 };
 
-Geometry buildGeometry(const QVector3D &sun, float wallHeight) {
+Geometry buildGeometry(const QVector3D &sun, float wallHeight, float wallX,
+                       float wallBottom) {
   Geometry g;
   const int n = int(kViewM / kCellM) + 1;
   const float x0 = -0.5f * kViewM;
@@ -132,10 +133,10 @@ Geometry buildGeometry(const QVector3D &sun, float wallHeight) {
     }
   // The wall: a vertical quad standing on the plateau, across the sun.
   const float w = 10.0f;
-  const QVector3D q[4] = {{kWallX, -w, 0},
-                          {kWallX, w, 0},
-                          {kWallX, w, -wallHeight},
-                          {kWallX, -w, -wallHeight}};
+  const QVector3D q[4] = {{wallX, -w, -wallBottom},
+                          {wallX, w, -wallBottom},
+                          {wallX, w, -wallHeight},
+                          {wallX, -w, -wallHeight}};
   for (int k : {0, 1, 2, 0, 2, 3}) {
     g.wall.push_back(q[k].x());
     g.wall.push_back(q[k].y());
@@ -150,10 +151,14 @@ struct Result {
   double plateauMin = 1.0;
   double shadowMax = 0.0; // highest visibility behind the wall
   int facing = 0, away = 0;
+  // visibility averaged over |y| < 6 m, one value per pixel row (row r is
+  // ground x = (r + 0.5) / kPx * kViewM - kViewM / 2)
+  std::vector<double> profile;
 };
 
 bool render(QOpenGLContext &ctx, float camHeight, float wallHeight, float skipM,
-            int *cascade, Result *out) {
+            int *cascade, Result *out, float wallX = kWallX,
+            float wallBottom = 0.0f) {
   QOpenGLExtraFunctions gl(&ctx);
   const QVector3D sun(std::cos(kSunElDeg * kDeg), 0.0f,
                       -std::sin(kSunElDeg * kDeg));
@@ -162,7 +167,8 @@ bool render(QOpenGLContext &ctx, float camHeight, float wallHeight, float skipM,
   c2w.rotate(180.0f, 1, 0, 0);
   const ShadowCascadeSet set =
       fitShadowCascades(sun, c2w, 60.0f, 1.0f, kMaxCascades, kTile);
-  const Geometry geo = buildGeometry(sun, wallHeight);
+  const float pushM = terrainShadowPushM(std::sin(kSunElDeg * kDeg));
+  const Geometry geo = buildGeometry(sun, wallHeight, wallX, wallBottom);
   out->facing = geo.facing;
   out->away = geo.away;
 
@@ -210,11 +216,14 @@ bool render(QOpenGLContext &ctx, float camHeight, float wallHeight, float skipM,
 
   QOpenGLShaderProgram depthProg;
   if (!depthProg.addShaderFromSourceCode(
-          QOpenGLShader::Vertex,
-          "#version 330 core\n"
-          "layout(location = 0) in vec3 a_pos;\n"
-          "uniform mat4 u_vp;\n"
-          "void main() { gl_Position = u_vp * vec4(a_pos, 1.0); }\n") ||
+          QOpenGLShader::Vertex, "#version 330 core\n"
+                                 "layout(location = 0) in vec3 a_pos;\n"
+                                 "uniform mat4 u_vp;\n"
+                                 "uniform float u_push;\n"
+                                 "void main() {\n"
+                                 "  gl_Position = u_vp * vec4(a_pos, 1.0);\n"
+                                 "  gl_Position.z -= u_push * gl_Position.w;\n"
+                                 "}\n") ||
       !depthProg.addShaderFromSourceCode(
           QOpenGLShader::Fragment, "#version 330 core\nvoid main() {}\n") ||
       !depthProg.link()) {
@@ -233,6 +242,9 @@ bool render(QOpenGLContext &ctx, float camHeight, float wallHeight, float skipM,
     gl.glClear(GL_DEPTH_BUFFER_BIT);
     depthProg.setUniformValue("u_vp", set.vp[ci]);
     for (int m = 0; m < 2; ++m) {
+      // as the renderer does: the terrain only, away from the sun
+      depthProg.setUniformValue(
+          "u_push", m == 0 ? -2.0f * pushM / set.info[ci].y() : 0.0f);
       gl.glBindVertexArray(vaos[m]);
       gl.glDrawArrays(GL_TRIANGLES, 0, GLsizei(meshes[m]->size() / 3));
     }
@@ -345,6 +357,16 @@ bool render(QOpenGLContext &ctx, float camHeight, float wallHeight, float skipM,
         out->shadowMax = std::max(out->shadowMax, v);
       }
     }
+  out->profile.assign(size_t(kPx), 0.0);
+  for (int py = 0; py < kPx; ++py) {
+    double sum = 0, cnt = 0;
+    for (int px = 0; px < kPx; ++px)
+      if (std::fabs(worldOf(px, py).y()) < 6.0f) {
+        sum += double(qRed(img.pixel(px, py))) / 255.0;
+        cnt += 1;
+      }
+    out->profile[size_t(py)] = cnt > 0 ? sum / cnt : 0.0;
+  }
   out->rampFalse = rampN > 0 ? rampBad / rampN : 1.0;
   return true;
 }
@@ -400,6 +422,87 @@ private slots:
       if (r.shadowMax >= double(kMaxDark))
         bad += QString("cascade %1: the wall's real shadow was lightened\n")
                    .arg(cascade);
+    }
+    QVERIFY2(bad.isEmpty(), qPrintable(bad));
+    ctx.doneCurrent();
+  }
+
+  // A caster standing on the faceted slope shades the ground from its
+  // contact line on. The relief bias that keeps the slope from shading
+  // itself must not detach the shadow: a metric depth bias lets the lit gap
+  // grow with the depth between the caster and the ground behind it.
+  void casterShadowStartsAtItsContactLine() {
+    if (QGuiApplication::platformName() == "offscreen")
+      QSKIP("needs a real GL platform: QT_QPA_PLATFORM=xcb on an Xvfb with "
+            "LIBGL_ALWAYS_SOFTWARE=1");
+    QSurfaceFormat fmt;
+    fmt.setVersion(3, 3);
+    fmt.setProfile(QSurfaceFormat::CoreProfile);
+    QOpenGLContext ctx;
+    ctx.setFormat(fmt);
+    if (!ctx.create())
+      QSKIP("no GL 3.3 context");
+    QOffscreenSurface surf;
+    surf.setFormat(ctx.format());
+    surf.create();
+    QVERIFY(ctx.makeCurrent(&surf));
+
+    constexpr float kContactX = 7.0f; // the wall's foot, on the ramp
+    constexpr float kWallTall = 12.0f;
+    constexpr float kBrightAhead = 0.9f; // sun side of the contact line
+    constexpr float kDarkFromM =
+        1.5f; // shadow started by here (measured 0.5-1.1 m)
+    constexpr float kDarkToM = 3.0f; // ... and last at least to here
+    const float groundH = -kRampSlope * kContactX;
+    // camera heights that put the ramp in cascade 0, 1 and 2; the far one is
+    // measured and printed but its 0.9 m texels cannot meet a 1 m contact
+    struct Case {
+      float cam;
+      bool asserted;
+    };
+    QString bad;
+    for (const Case c :
+         {Case{10.0f, true}, Case{120.0f, true}, Case{400.0f, false}}) {
+      Result r;
+      int cascade = -1;
+      QVERIFY2(render(ctx, c.cam, groundH + kWallTall, 0.0f, &cascade, &r,
+                      kContactX, groundH - 8.0f),
+               "render failed");
+      auto at = [&](float x) { // profile at ground x
+        const int row = int((x + 0.5f * kViewM) / kViewM * float(kPx));
+        return r.profile[size_t(std::clamp(row, 0, kPx - 1))];
+      };
+      double ahead = 1.0, behind = 0.0;
+      for (int i = 5; i < 30; ++i)
+        ahead = std::min(ahead, at(kContactX + 0.1f * float(i)));
+      for (int i = int(kDarkFromM * 10.0f); i <= int(kDarkToM * 10.0f); ++i)
+        behind = std::max(behind, at(kContactX - 0.1f * float(i)));
+      // first row behind the contact line that is dark
+      float darkAt = -1.0f;
+      for (int i = 0; i < 80; ++i)
+        if (at(kContactX - 0.1f * float(i)) < 0.3) {
+          darkAt = 0.1f * float(i);
+          break;
+        }
+      qInfo(
+          "cascade %d: caster on the ramp: lit ahead min %.3f, dark %.1f-%.1f "
+          "m behind max %.3f, shadow starts %.1f m behind the contact line",
+          cascade, ahead, double(kDarkFromM), double(kDarkToM), behind,
+          double(darkAt));
+      if (!c.asserted)
+        continue;
+      if (ahead <= double(kBrightAhead))
+        bad += QString("cascade %1: ground ahead of the caster is shaded\n")
+                   .arg(cascade);
+      if (behind >= double(kMaxDark))
+        bad += QString("cascade %1: the shadow is detached from the caster: "
+                       "lit %2 between %3 and %4 m behind its foot, it starts "
+                       "%5 m behind\n")
+                   .arg(cascade)
+                   .arg(behind)
+                   .arg(double(kDarkFromM))
+                   .arg(double(kDarkToM))
+                   .arg(double(darkAt));
     }
     QVERIFY2(bad.isEmpty(), qPrintable(bad));
     ctx.doneCurrent();
