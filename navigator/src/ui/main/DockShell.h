@@ -105,6 +105,8 @@ signals:
   void panelShown(const QString &id);
   // A saved layout could not be used (the default was applied): for a toast.
   void layoutProblem(const QString &text);
+  // The Workspaces > Reset layout entry was used (the toast is the window's).
+  void layoutReset();
 
 private:
   void rebuildWorkspaceMenu();

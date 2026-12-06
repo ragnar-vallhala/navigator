@@ -285,7 +285,10 @@ void DockShell::rebuildWorkspaceMenu() {
     del->addAction(n, this, [this, n] { m_wm->remove(n); });
   }
   m_wsMenu->addSeparator();
-  m_wsMenu->addAction(tr("Reset &layout"), this, [this] { resetLayout(); });
+  m_wsMenu->addAction(tr("Reset &layout"), this, [this] {
+    resetLayout();
+    emit layoutReset(); // for the "Layout reset" toast
+  });
 }
 
 bool DockShell::showPanel(const QString &id) {
