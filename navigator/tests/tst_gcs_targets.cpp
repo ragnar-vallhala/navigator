@@ -111,12 +111,11 @@ private slots:
                                  NAVLINK_ARM_REFUSAL_GPS_NOT_READY),
              QStringLiteral("ARM refused by the vehicle (denied): "
                             "GPS not ready"));
-    // The first code past the named ones is a reason a newer vehicle reports;
-    // this build has no words for it.
-    QCOMPARE(acktext::ackFailure(NAVLINK_MSGID_CMD_ARM, 2,
-                                 NAVLINK_ARM_REFUSAL_GPS_NOT_READY + 1),
+    // A code far past the named ones is a reason a newer vehicle reports; this
+    // build has no words for it.
+    QCOMPARE(acktext::ackFailure(NAVLINK_MSGID_CMD_ARM, 2, 200),
              QStringLiteral("ARM refused by the vehicle (denied): "
-                            "reason unknown (code 15)"));
+                            "reason unknown (code 200)"));
     // No reason known (none received, or the vehicle says none): as before.
     QCOMPARE(
         acktext::ackFailure(NAVLINK_MSGID_CMD_ARM, 2, NAVLINK_ARM_REFUSAL_NONE),

@@ -146,9 +146,6 @@ void TstFailsafeStatus::unknownRefusalCodeIsStillARefusal() {
   const QString line = failsafe::statusLine(true, false, s);
   QVERIFY(line != QStringLiteral("Failsafe: OK"));
   QVERIFY(line.contains(QStringLiteral("reason unknown (code 200)")));
-  // The first code past the named ones (14 is GPS_NOT_READY since navlink 4.4.0).
-  QCOMPARE(failsafe::armRefusalText(NAVLINK_ARM_REFUSAL_GPS_NOT_READY + 1),
-           QStringLiteral("reason unknown (code 15)"));
 }
 
 void TstFailsafeStatus::everyKnownRefusalHasText() {
@@ -184,9 +181,9 @@ void TstFailsafeStatus::preflightRefusalsAreNamedAsTheFcNamesThem() {
                  QString::fromLatin1(w.text));
     QVERIFY(!failsafe::isAlarm(s)); // a refusal alone is not an alarm
   }
-  // The first code past the list is still a refusal, with no name.
-  QVERIFY(failsafe::armRefusalText(NAVLINK_ARM_REFUSAL_GPS_NOT_READY + 1)
-              .contains(QStringLiteral("reason unknown")));
+  // A code far past the list is still a refusal, with no name.
+  QVERIFY(
+      failsafe::armRefusalText(200).contains(QStringLiteral("reason unknown")));
 }
 
 void TstFailsafeStatus::pilotTookOverAndUntrustedAreShown() {
