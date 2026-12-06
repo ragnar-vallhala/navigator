@@ -55,6 +55,10 @@ public slots:
   void setVerticalState(float fusedAltM, float baroAltM, float climbRateMs,
                         float accelBiasMs2, bool accelUnhealthy,
                         bool available = true);
+  // The transport is up/down. Until telemetry arrives the panel shows one
+  // message saying why there is no data ("not connected" / "waiting for
+  // telemetry") in place of the graphs; the first sample brings them back.
+  void setLinkUp(bool up);
   void setSensor(const QString &name); // the part name, e.g. "BMX160"
   void setGraphWindow(int seconds);
   void setGraphDropout(double rate);
@@ -73,6 +77,12 @@ public slots:
 private:
   QLabel *m_header = nullptr; // the part name; hidden until known
   QLabel *m_headerIcon = nullptr;
+  QWidget *m_content = nullptr; // graphs, legend, gauges
+  QLabel *m_noData = nullptr;   // shown in place of m_content until data
+  bool m_linkUp = false;
+  bool m_hasData = false;
+  void refreshNoData();
+  void noteData();
   RealTimeGraph *m_accG = nullptr;
   RealTimeGraph *m_gyrG = nullptr;
   RealTimeGraph *m_magG = nullptr;

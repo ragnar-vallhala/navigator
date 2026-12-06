@@ -935,6 +935,14 @@ if(TARGET navigator_workspace)
     target_link_libraries(tst_panel_titles PRIVATE Qt6::OpenGLWidgets)
 endif()
 
+# ---- The IMU panel says why it has no data instead of five NA tiles --------
+navigator_test(tst_imu_no_data tst_imu_no_data.cpp
+    ${SRC}/ui/widgets/ImuPanel.cpp
+    ${SRC}/ui/widgets/VGauge.cpp
+    ${SRC}/ui/widgets/RealTimeGraph.cpp
+    ${SRC}/core/Theme.cpp)
+target_include_directories(tst_imu_no_data PRIVATE ${SRC}/ui/widgets)
+
 # ---- FAULT_STATUS: faults model, router decode, panel badge ---------------
 navigator_test(tst_faults
     tst_faults.cpp
