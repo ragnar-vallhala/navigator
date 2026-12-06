@@ -23,7 +23,8 @@
 #include <QVBoxLayout>
 
 AttitudePanel::AttitudePanel(QWidget *parent, bool docked)
-    : QGroupBox("Attitude", parent), m_docked(docked) {
+    : QGroupBox(parent), m_docked(docked) {
+  // No title of its own: the dock tab already says "Attitude".
   m_body = new QVBoxLayout(this);
 
   // Header: 2D / 3D segmented toggle at the top right (mockup .tt).
