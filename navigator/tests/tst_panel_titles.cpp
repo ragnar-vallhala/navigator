@@ -15,11 +15,13 @@
  * limitations under the License.
  */
 // A panel says its name once, on its dock tab: the panel itself does not
-// repeat it in a group-box title or a header.
+// repeat it in a group-box title or a header. And the attitude panel's two
+// status pills are on screen only while they have something to say.
 
 #include "ui/widgets/AttitudePanel.h"
 #include "ui/widgets/ImuPanel.h"
 #include "ui/widgets/LogPanel.h"
+#include "ui/widgets/StatePill.h"
 
 #include <QLabel>
 #include <QtTest>
@@ -57,6 +59,36 @@ private slots:
     QVERIFY(h->isVisible());
     p.setSensor(QString());
     QVERIFY(!h->isVisible());
+  }
+
+  // --- the attitude panel's two pills ----------------------------------------
+  void aPillWithNoTextOrTheDashIsHidden() {
+    QWidget parent;
+    parent.show();
+    StatePill pill(QStringLiteral("—"), &parent);
+    pill.setText(QStringLiteral("ARMED"));
+    QVERIFY(pill.isVisible());
+    pill.setText(QStringLiteral("—"));
+    QVERIFY(!pill.isVisible());
+    pill.setText(QStringLiteral("STANDBY"));
+    QVERIFY(pill.isVisible());
+    pill.setText(QString());
+    QVERIFY(!pill.isVisible());
+  }
+  void theAttitudePanelStartsWithBothPillsHiddenAndLiveTextBringsThemBack() {
+    AttitudePanel p(nullptr, true);
+    p.resize(500, 400);
+    p.show();
+    QVERIFY(!p.statusLabel()->isVisible());
+    QVERIFY(!p.flightModeLabel()->isVisible());
+    p.statusLabel()->setText(QStringLiteral("STANDBY"));
+    p.flightModeLabel()->setText(QStringLiteral("STABILISE  ·  RC"));
+    QVERIFY(p.statusLabel()->isVisible());
+    QVERIFY(p.flightModeLabel()->isVisible());
+    QCOMPARE(p.statusLabel()->text(), QStringLiteral("STANDBY"));
+    // the link drops: the dash again, and the strip goes
+    p.statusLabel()->setText(QStringLiteral("—"));
+    QVERIFY(!p.statusLabel()->isVisible());
   }
 };
 

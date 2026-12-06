@@ -18,6 +18,7 @@
 
 #include "AttitudeWidget.h"
 #include "Drone3DWidget.h"
+#include "StatePill.h"
 #include <QGroupBox>
 #include <QLabel>
 #include <QStackedWidget>
@@ -43,8 +44,8 @@ public:
   AttitudeSink *drone3d() const { return m_drone3d; }
   bool docked() const { return m_docked; }
   QStackedWidget *stack() const { return m_stack; }
-  QLabel *statusLabel() const { return m_statusLabel; }
-  QLabel *flightModeLabel() const { return m_flightModeLabel; }
+  StatePill *statusLabel() const { return m_statusLabel; }
+  StatePill *flightModeLabel() const { return m_flightModeLabel; }
   QVBoxLayout *bodyLayout() const { return m_body; }
 
 signals:
@@ -58,6 +59,6 @@ private:
   bool m_docked = false;
   AttitudeSink *m_attitude = nullptr;
   AttitudeSink *m_drone3d = nullptr;
-  QLabel *m_statusLabel = nullptr;
-  QLabel *m_flightModeLabel = nullptr;
+  StatePill *m_statusLabel = nullptr;
+  StatePill *m_flightModeLabel = nullptr;
 };
