@@ -18,8 +18,10 @@
 
 // HttpRangeReader.h — RangeReader over HTTP Range requests, with every answer
 // kept in a TileCache. A fresh cached range is served without the network; a
-// stale one is revalidated (If-None-Match) and refreshed on a 304; Cache-Control
-// decides how long a stored range stays fresh. A server that ignores Range and
+// stale one is revalidated (If-None-Match) and refreshed on a 304. Cache-Control
+// decides how long the head stays fresh; a range of a known version (keyed by
+// the ETag below) stays fresh as long as the cache keeps it. A server that
+// ignores Range and
 // answers 200 with the whole archive is cut off at once: an archive is gigabytes.
 //
 // The archive's ETag is remembered from the head, and every stored range is
