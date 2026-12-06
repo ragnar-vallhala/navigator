@@ -131,6 +131,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   // The dock host is the window: every page is a dock panel, laid out by the
   // workspace system (DockShell). There is no other layout.
   m_dock = new DockShell(this);
+  connect(m_dock, &DockShell::layoutReset, this,
+          [this] { Notify::info(this, tr("Layout reset")); });
   connect(m_dock, &DockShell::layoutProblem, this,
           [this](const QString &t) { Notify::warn(this, t); });
 
@@ -896,10 +898,6 @@ void MainWindow::buildMenuBar() {
     disarm->setIcon(ui::svgIcon(ui::Icon::Arm));
     flightMenu->addAction(disarm);
   }
-  flightMenu->addSeparator();
-  flightMenu->addAction(m_cmds->add(
-      "flight.runCalib", "&Run Calibration…", "Flight", QKeySequence(),
-      CmdContext::Always, [this] { showCalibration(); }));
 
   // ---- Tools ----
   QMenu *toolsMenu = menu->addMenu("&Tools");
@@ -968,9 +966,9 @@ void MainWindow::buildMenuBar() {
 
   // ---- Window ----
   QMenu *windowMenu = menu->addMenu("&Window");
-  windowMenu->addAction(m_cmds->add(
-      "window.resetLayout", "&Reset Layout", "Window", QKeySequence(),
-      CmdContext::Always, [this] { resetLayout(); }));
+  // Reset layout lives in Workspaces; the command stays for the palette.
+  m_cmds->add("window.resetLayout", "&Reset Layout", "Window", QKeySequence(),
+              CmdContext::Always, [this] { resetLayout(); });
   windowMenu->addAction(fullscreen);
   m_windowMenuAction = windowMenu->menuAction();
 

@@ -371,6 +371,28 @@ private slots:
       QVERIFY(c->shortcut() != QKeySequence("Ctrl+7") && c->shortcut() != QKeySequence("Ctrl+9"));
   }
 
+  // Workspaces > Reset layout is the menu's only reset entry now; it must say
+  // so out loud (the window shows the "Layout reset" toast on this signal).
+  void workspacesResetLayoutEntryAnnouncesItself() {
+    Fixture f;
+    auto *bar = new QMenuBar; // owned by the window
+    f.win.setMenuBar(bar);
+    f.shell->addMenus(bar, nullptr);
+    QMenu *ws = menuNamed(bar, "&Workspaces");
+    QVERIFY(ws);
+    QAction *reset = nullptr;
+    for (QAction *c : ws->actions())
+      if (c->text() == "Reset &layout")
+        reset = c;
+    QVERIFY(reset);
+    QSignalSpy spy(f.shell, &DockShell::layoutReset);
+    reset->trigger();
+    QCOMPARE(spy.count(), 1);
+    // The direct call (the palette command) is the window's: no second toast.
+    f.shell->resetLayout();
+    QCOMPARE(spy.count(), 1);
+  }
+
   // Without the simulator panel (no SITL build) Ctrl+6 is not bound.
   void simShortcutOnlyWithSimulatorPanel() {
     Fixture f(QStringList{"view3d", "logs", "rc"});
