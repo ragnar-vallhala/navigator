@@ -212,9 +212,7 @@ QString MapWidget::attributionText() const {
 
 MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
   setMinimumSize(240, 180);
-  // Hover moves reach the widget, so the tooltip over a cut-short credit shows
-  // (mouseMoveEvent ignores them unless a drag is on).
-  setMouseTracking(true);
+  setMouseTracking(false);
   setFocusPolicy(Qt::StrongFocus);
 
   // Until a vehicle position arrives the map looks at IIT Jammu, not at the
