@@ -38,6 +38,8 @@ private slots:
   void preflightRefusalsAreNamedAsTheFcNamesThem();
   void pilotTookOverAndUntrustedAreShown();
   void alarmFollowsLevelOrLanding();
+  void anArmRefusalIsAnnouncedOnceThenAgainOnlyWhenTheReasonChanges();
+  void noRefusalIsInEffectWhileArmedAndResetMakesTheNextNews();
   void fcOwnsTheBatteryAlertOnlyWithCells();
   void announceOnLevelUpOrLandingStart();
   void announceWhenANewLandingCauseJoins();
@@ -267,6 +269,56 @@ void TstFailsafeStatus::doNotAnnounceTheSameOrAnEasingState() {
   FailsafeStatusData ref2{};
   ref2.armRefusal = NAVLINK_ARM_REFUSAL_NO_IMU_SAMPLES;
   QVERIFY(!failsafe::shouldAnnounce(ref, ref2));
+}
+
+// What MainWindow does at every FAILSAFE_STATUS message: a refusal that stays
+// (the switch stays up) is announced once, a changed reason again, a cleared
+// one never, and a new one after the clear is news again.
+void TstFailsafeStatus::
+    anArmRefusalIsAnnouncedOnceThenAgainOnlyWhenTheReasonChanges() {
+  using namespace failsafe;
+  const uint8_t seq[] = {
+      NAVLINK_ARM_REFUSAL_NONE,
+      NAVLINK_ARM_REFUSAL_SWITCH_NOT_DOWN, // starts: say it
+      NAVLINK_ARM_REFUSAL_SWITCH_NOT_DOWN, // 1 Hz, same: silent
+      NAVLINK_ARM_REFUSAL_SWITCH_NOT_DOWN,
+      NAVLINK_ARM_REFUSAL_THROTTLE_NOT_MIN, // reason changed: say it
+      NAVLINK_ARM_REFUSAL_THROTTLE_NOT_MIN,
+      NAVLINK_ARM_REFUSAL_NONE, // cleared: silent
+      NAVLINK_ARM_REFUSAL_NONE,
+      NAVLINK_ARM_REFUSAL_THROTTLE_NOT_MIN, // new one after a clear: say it
+  };
+  const QString expect[] = {
+      QString(),
+      QStringLiteral("Not ready to arm: arm switch not down"),
+      QString(),
+      QString(),
+      QStringLiteral("Not ready to arm: throttle not at minimum"),
+      QString(),
+      QString(),
+      QString(),
+      QStringLiteral("Not ready to arm: throttle not at minimum")};
+  ArmRefusalAnnouncer a;
+  for (size_t i = 0; i < sizeof seq; ++i) {
+    FailsafeStatusData s;
+    s.armRefusal = seq[i];
+    QCOMPARE(a.next(/*armed=*/false, s), expect[i]);
+  }
+}
+
+void TstFailsafeStatus::
+    noRefusalIsInEffectWhileArmedAndResetMakesTheNextNews() {
+  using namespace failsafe;
+  FailsafeStatusData s;
+  s.armRefusal = NAVLINK_ARM_REFUSAL_SWITCH_NOT_DOWN;
+  ArmRefusalAnnouncer a;
+  QVERIFY(a.next(true, s).isEmpty());   // armed: a refusal means nothing
+  QVERIFY(!a.next(false, s).isEmpty()); // disarmed with it: news
+  QVERIFY(a.next(false, s).isEmpty());  // same again: silent
+  a.reset();                            // messages stopped, then came back
+  QVERIFY(!a.next(false, s).isEmpty());
+  QVERIFY(a.next(true, s).isEmpty());   // armed again clears it
+  QVERIFY(!a.next(false, s).isEmpty()); // and disarming with it is news again
 }
 
 QTEST_MAIN(TstFailsafeStatus)

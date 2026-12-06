@@ -215,6 +215,7 @@ private:
   // battery alert above is only the fallback for an FC that never sends it.
   FailsafeStatusData m_lastFailsafe{};
   bool m_failsafeSeen = false;
+  failsafe::ArmRefusalAnnouncer m_armRefusal; // one announcement per change
   void announceFailsafe(const FailsafeStatusData &now, bool armed);
   void openBatteryCalibration();
   // XFER file upload (battery calibration). Only a real vehicle link is used:
