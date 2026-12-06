@@ -17,6 +17,7 @@
 #include "MainStatusBar.h"
 
 #include "core/Theme.h"
+#include "navlink_msgs.h"
 
 #include <cmath>
 
@@ -53,14 +54,20 @@ MainStatusBar::MainStatusBar(QWidget *parent) : QStatusBar(parent) {
   addWidget(m_rateStatus);
   addWidget(m_hslStatus);
 
-  m_infoLabel =
-      new QLabel("Navigator · NavLink v1 · Ctrl+1‑8 navigate  ", this);
+  m_infoLabel = new QLabel(infoText(), this);
   m_infoLabel->setStyleSheet(
       QString("color: %1;").arg(Theme::hex(Theme::kTextDim)));
   addPermanentWidget(m_infoLabel);
 }
 
 // ---------------------------------------------------------------------------
+
+QString MainStatusBar::infoText() {
+  // Ctrl+1 to 6 and 8 are the built-in workspaces (DockShell), 7 and 9 the
+  // Calibration and Gyro Notch panels (MainWindow): all nine keys are in use.
+  return QStringLiteral("Navigator · NavLink v%1 · Ctrl+1‑9 navigate  ")
+      .arg(int(NAVLINK_VERSION));
+}
 
 void MainStatusBar::setConnectionStatus(bool connected,
                                         const QString &portLabel) {

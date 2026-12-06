@@ -234,6 +234,11 @@ private slots:
     QVERIFY(QTest::qWaitForWindowExposed(&w));
     QTRY_VERIFY_WITH_TIMEOUT(mostlyRed(w), 15000); // tiles drawn: Esri credit
     const QPoint onCredit(w.width() - 30, w.height() - 8);
+    // A real hover (no buttons) shows the tooltip without mouse tracking.
+    QTest::mouseMove(&w, QPoint(10, 10));
+    QTest::mouseMove(&w, onCredit);
+    QTRY_VERIFY_WITH_TIMEOUT(QToolTip::isVisible(), 5000);
+    QToolTip::hideText();
     QHelpEvent over(QEvent::ToolTip, onCredit, w.mapToGlobal(onCredit));
     QCoreApplication::sendEvent(&w, &over);
     QVERIFY(QToolTip::isVisible());

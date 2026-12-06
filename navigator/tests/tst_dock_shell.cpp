@@ -27,6 +27,7 @@
 #include <QLabel>
 #include <QMainWindow>
 #include <QScopeGuard>
+#include <QSet>
 #include <QMenu>
 #include <QMenuBar>
 #include <QSettings>
@@ -309,6 +310,25 @@ private slots:
 
   // Ctrl+1..6, 8 of the old View menu: each key is a built-in workspace, the
   // Workspaces menu hosts the shortcut, and pressing the key switches to it.
+  // The status bar says "Ctrl+1-9 navigate": the workspace keys and the two
+  // Tools entries MainWindow binds (Ctrl+7 Calibration, Ctrl+9 Gyro Notch)
+  // must cover all nine, with no key used twice.
+  void theStatusBarHintMatchesTheBoundKeys() {
+    QSet<int> digits = {7, 9}; // MainWindow's Calibration and Gyro Notch
+    for (const auto &w : DockShell::workspaceShortcuts()) {
+      QVERIFY(w.key.startsWith(QLatin1String("Ctrl+")));
+      bool ok = false;
+      const int d = w.key.mid(5).toInt(&ok);
+      QVERIFY2(ok, qPrintable(w.key));
+      QVERIFY2(!digits.contains(d), qPrintable(w.key)); // not twice
+      digits.insert(d);
+    }
+    QSet<int> all;
+    for (int d = 1; d <= 9; ++d)
+      all.insert(d);
+    QCOMPARE(digits, all);
+  }
+
   void shortcutsMapToTheOldViewOrder() {
     const QStringList order = {"Fly", "RC channels", "Motors", "Control loop",
                                "Packets", "Sim", "Kernel perf"};

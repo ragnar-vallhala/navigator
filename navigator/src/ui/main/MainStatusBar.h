@@ -40,6 +40,10 @@ public:
   // empty hides it. Next to the connection state so it is seen before an arm.
   void setChecksLine(const QString &text);
   QString checksLine() const { return m_checksStatus->text().trimmed(); }
+  // The right-hand text: the protocol version the build speaks (from the
+  // codec, not typed here) and the workspace keys, Ctrl+1 to Ctrl+9.
+  static QString infoText();
+  QString info() const { return m_infoLabel->text().trimmed(); }
   bool checksLineVisible() const { return !m_checksStatus->isHidden(); }
   // Read-only replay: a distinct (non-green, non-red) pill so it's clearly not a
   // live link. gcs-source-state-machine.md
@@ -72,5 +76,5 @@ private:
   QLabel *m_pktStatus = nullptr;
   QLabel *m_rateStatus = nullptr;
   QLabel *m_hslStatus = nullptr;
-  QLabel *m_infoLabel = nullptr; // right-aligned "Navigator · NavLink v1 · …"
+  QLabel *m_infoLabel = nullptr; // right-aligned, see infoText()
 };

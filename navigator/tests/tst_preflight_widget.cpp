@@ -171,6 +171,7 @@ private slots:
   void theStandingLineShowsAndHides();
   void applyIsLockedWhileArmed();
   void theStatusBarLineStandsApartFromThePanel();
+  void theStatusBarNamesTheRealProtocolAndKeys();
   void aScrolledViewStaysPutWhileValuesUpdate();
 };
 
@@ -365,6 +366,19 @@ void TstPreflightWidget::aScrolledViewStaysPutWhileValuesUpdate() {
   fewer.removeLast();
   w.setChecks(fewer);
   QCOMPARE(w.rowCount(), 9);
+}
+
+void TstPreflightWidget::theStatusBarNamesTheRealProtocolAndKeys() {
+  MainStatusBar bar;
+  const QString info = bar.info();
+  QCOMPARE(info, MainStatusBar::infoText().trimmed());
+  // The version is the codec's own, whatever it is.
+  QVERIFY2(
+      info.contains(QStringLiteral("NavLink v%1 ").arg(int(NAVLINK_VERSION))),
+      qPrintable(info));
+  QVERIFY2(!info.contains(QLatin1String("NavLink v1")), qPrintable(info));
+  QVERIFY2(info.contains(QStringLiteral("Ctrl+1‑9")), qPrintable(info));
+  QVERIFY2(!info.contains(QStringLiteral("Ctrl+1‑8")), qPrintable(info));
 }
 
 void TstPreflightWidget::theStatusBarLineStandsApartFromThePanel() {
