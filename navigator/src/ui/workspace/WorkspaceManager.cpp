@@ -435,8 +435,10 @@ void WorkspaceManager::resetLayout() {
   const Builtin *b = builtin(m_current);
   if (!b && !m_builtins.empty())
     b = &m_builtins.front();
-  // Reset is the one way back to the definition: what was arranged is dropped.
-  if (b)
+  // Reset is the one way back to the definition: what was arranged in this
+  // built-in is dropped. From a saved workspace the default built-in is only
+  // put on screen: its remembered arrangement is another workspace's, not lost.
+  if (b && b->name == m_current)
     dropEdit(b->name);
   if (b) {
     applyBuiltin(*b);

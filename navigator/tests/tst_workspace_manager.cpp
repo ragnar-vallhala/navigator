@@ -813,6 +813,25 @@ private slots:
     QVERIFY(wm->backend()->panelState("e").visible);
   }
 
+  // Reset from a saved workspace puts the default built-in on screen but does
+  // not delete the arrangement another built-in remembers.
+  void resetFromASavedWorkspaceKeepsABuiltinsArrangement() {
+    Fixture f;
+    auto *b = f.wm->backend();
+    f.wm->setLastDelay(60000);
+    QVERIFY(f.wm->load("Fly"));
+    QVERIFY(f.wm->saveCurrentAs("Mine"));
+    QVERIFY(f.wm->load("Fly"));
+    b->hidePanel("c"); // Fly, arranged
+    QVERIFY(f.wm->load("Mine"));
+    f.wm->resetLayout(); // from a saved workspace: the default (Fly) form
+    QCOMPARE(f.wm->currentName(), QString("Fly"));
+    QVERIFY(b->panelState("c").visible);
+    QVERIFY(f.wm->load("Sim"));
+    QVERIFY(f.wm->load("Fly"));
+    QVERIFY(!b->panelState("c").visible); // Fly's arrangement is still there
+  }
+
   // Saved workspaces are as they were: loading gives the saved layout.
   void aSavedWorkspaceStillLoadsAsSaved() {
     Fixture f;
