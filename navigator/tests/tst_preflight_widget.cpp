@@ -24,6 +24,9 @@
 #include "PreflightSettings.h"
 
 #include <QCheckBox>
+#include <QFile>
+#include <QFileInfo>
+#include <QRegularExpression>
 #include <QDoubleSpinBox>
 #include <QPushButton>
 #include <QScrollArea>
@@ -372,11 +375,23 @@ void TstPreflightWidget::theStatusBarNamesTheRealProtocolAndKeys() {
   MainStatusBar bar;
   const QString info = bar.info();
   QCOMPARE(info, MainStatusBar::infoText().trimmed());
-  // The version is the codec's own, whatever it is.
+  // The NavLink library release, read here from navlink/nav.toml itself: not
+  // the wire protocol byte (2) the codec calls NAVLINK_VERSION.
+  QFile toml(QFileInfo(QStringLiteral(__FILE__)).absolutePath() +
+             QStringLiteral("/../../navlink/nav.toml"));
+  QVERIFY2(toml.open(QIODevice::ReadOnly | QIODevice::Text),
+           qPrintable(toml.fileName()));
+  const QRegularExpressionMatch m =
+      QRegularExpression(
+          QStringLiteral("^version\\s*=\\s*\"(\\d+\\.\\d+\\.\\d+)\""),
+          QRegularExpression::MultilineOption)
+          .match(QString::fromUtf8(toml.readAll()));
+  QVERIFY(m.hasMatch());
+  QVERIFY2(info.contains(QStringLiteral("NavLink v%1 ").arg(m.captured(1))),
+           qPrintable(info));
   QVERIFY2(
-      info.contains(QStringLiteral("NavLink v%1 ").arg(int(NAVLINK_VERSION))),
+      !info.contains(QStringLiteral("NavLink v%1 ").arg(int(NAVLINK_VERSION))),
       qPrintable(info));
-  QVERIFY2(!info.contains(QLatin1String("NavLink v1")), qPrintable(info));
   QVERIFY2(info.contains(QStringLiteral("Ctrl+1‑9")), qPrintable(info));
   QVERIFY2(!info.contains(QStringLiteral("Ctrl+1‑8")), qPrintable(info));
 }
