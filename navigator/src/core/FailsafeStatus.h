@@ -103,6 +103,8 @@ inline QString armRefusalText(uint8_t code) {
     return QStringLiteral("gyro offset not learned");
   case NAVLINK_ARM_REFUSAL_PREFLIGHT_STARTING:
     return QStringLiteral("preflight checks starting");
+  case NAVLINK_ARM_REFUSAL_GPS_NOT_READY:
+    return QStringLiteral("GPS not ready");
   default:
     // A newer firmware's reason: refused all the same, and the number is shown
     // so nothing is hidden (it can be looked up in the NavLink dialect).

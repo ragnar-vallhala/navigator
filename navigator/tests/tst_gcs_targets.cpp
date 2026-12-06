@@ -107,10 +107,15 @@ private slots:
                                  NAVLINK_ARM_REFUSAL_THROTTLE_NOT_MIN),
              QStringLiteral("ARM refused by the vehicle (temporarily "
                             "rejected): throttle not at minimum"));
-    // 14 is a reason a newer vehicle reports; this build has no words for it.
-    QCOMPARE(acktext::ackFailure(NAVLINK_MSGID_CMD_ARM, 2, 14),
+    QCOMPARE(acktext::ackFailure(NAVLINK_MSGID_CMD_ARM, 2,
+                                 NAVLINK_ARM_REFUSAL_GPS_NOT_READY),
              QStringLiteral("ARM refused by the vehicle (denied): "
-                            "reason unknown (code 14)"));
+                            "GPS not ready"));
+    // A code far past the named ones is a reason a newer vehicle reports; this
+    // build has no words for it.
+    QCOMPARE(acktext::ackFailure(NAVLINK_MSGID_CMD_ARM, 2, 200),
+             QStringLiteral("ARM refused by the vehicle (denied): "
+                            "reason unknown (code 200)"));
     // No reason known (none received, or the vehicle says none): as before.
     QCOMPARE(
         acktext::ackFailure(NAVLINK_MSGID_CMD_ARM, 2, NAVLINK_ARM_REFUSAL_NONE),
@@ -120,7 +125,9 @@ private slots:
                                  NAVLINK_ARM_REFUSAL_NO_RC_SIGNAL),
              QStringLiteral("DISARM refused by the vehicle (denied)"));
     // And nothing to say when the ARM was accepted, whatever the reason was.
-    QVERIFY(acktext::ackFailure(NAVLINK_MSGID_CMD_ARM, 0, 14).isEmpty());
+    QVERIFY(acktext::ackFailure(NAVLINK_MSGID_CMD_ARM, 0,
+                                NAVLINK_ARM_REFUSAL_GPS_NOT_READY)
+                .isEmpty());
   }
 
   void refusedCommandsSayWhy() {

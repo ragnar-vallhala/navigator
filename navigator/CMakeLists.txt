@@ -16,6 +16,18 @@ enable_language(C)
 # generated is committed; regenerated every configure so it can never drift.
 set(NAVLINK_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../navlink)
 set(NAVLINK_GEN ${CMAKE_CURRENT_BINARY_DIR}/navlink_gen)
+# The library release (navlink/nav.toml), shown in the status bar. NAVLINK_VERSION
+# in the codec is the wire protocol byte (2), not a release.
+file(STRINGS ${NAVLINK_DIR}/nav.toml NAVLINK_VERSION_LINE
+     REGEX "^version[ ]*=[ ]*\"[0-9]+\\.[0-9]+\\.[0-9]+\"")
+if(NAVLINK_VERSION_LINE MATCHES "\"([0-9]+\\.[0-9]+\\.[0-9]+)\"")
+  set(NAVLINK_RELEASE ${CMAKE_MATCH_1})
+else()
+  message(FATAL_ERROR "no version in ${NAVLINK_DIR}/nav.toml")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             ${NAVLINK_DIR}/nav.toml)
+add_compile_definitions(NAVIGATOR_NAVLINK_RELEASE="${NAVLINK_RELEASE}")
 execute_process(COMMAND ${CMAKE_COMMAND} -E make_directory ${NAVLINK_GEN})
 execute_process(
   COMMAND python3 ${NAVLINK_DIR}/generate.py --lang c --out ${NAVLINK_GEN}
