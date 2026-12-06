@@ -129,7 +129,7 @@ void TstFailsafeStatus::armRefusalShownOnlyWhileDisarmed() {
   s.armRefusal = NAVLINK_ARM_REFUSAL_THROTTLE_NOT_MIN;
   // Disarmed: the pilot needs the reason.
   QCOMPARE(failsafe::statusLine(true, false, s),
-           QStringLiteral("Arm refused: throttle not at minimum"));
+           QStringLiteral("Not ready to arm: throttle not at minimum"));
   // Armed or in flight the FC always reads THROTTLE_NOT_MIN: true, useless.
   QCOMPARE(failsafe::statusLine(true, true, s), QStringLiteral("Failsafe: OK"));
 }
@@ -178,7 +178,8 @@ void TstFailsafeStatus::preflightRefusalsAreNamedAsTheFcNamesThem() {
     s.armRefusal = w.code;
     QCOMPARE(failsafe::armRefusalText(w.code), QString::fromLatin1(w.text));
     QCOMPARE(failsafe::statusLine(true, false, s),
-             QStringLiteral("Arm refused: ") + QString::fromLatin1(w.text));
+             QStringLiteral("Not ready to arm: ") +
+                 QString::fromLatin1(w.text));
     QVERIFY(!failsafe::isAlarm(s)); // a refusal alone is not an alarm
   }
   // The first code past the list is still a refusal, with no name.

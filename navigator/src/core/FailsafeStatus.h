@@ -198,7 +198,8 @@ inline QString statusLine(bool fresh, bool armed, const FailsafeStatusData &s) {
   if (s.flags & NAVLINK_FAILSAFE_FLAGS_BATT_UNTRUSTED)
     parts << QStringLiteral("battery reading not trusted");
   if (!armed && s.armRefusal != NAVLINK_ARM_REFUSAL_NONE)
-    parts << QStringLiteral("Arm refused: ") + armRefusalText(s.armRefusal);
+    parts << QStringLiteral("Not ready to arm: ") +
+                 armRefusalText(s.armRefusal);
 
   if (parts.isEmpty())
     return QStringLiteral("Failsafe: OK");
