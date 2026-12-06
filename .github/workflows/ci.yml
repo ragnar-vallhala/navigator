@@ -126,6 +126,10 @@ jobs:
         # them; the release workflow only runs on a tag, so its refusal
         # logic is exercised here with a made-up asset.
         run: bash tools/release/test-fetch-nav.sh
+      - name: build-appimage.sh input checks (offline)
+        # The image must carry the autotune backend; a missing input stops
+        # the script before it downloads anything.
+        run: bash tools/release/test-build-appimage-inputs.sh
       - name: Headless SDK unit tests (wire drift vs vsim_proto.h)
         # navigator/headless-sdk hand-mirrors the vsim wire layer in Python.
         # tests/unit/test_wire_drift.py parses the static_assert sizes out of
