@@ -1204,8 +1204,18 @@ private slots:
           return std::hypot(p.x() - pad.x(), p.y() - pad.y()) < 30.0;
         },
         20000);
-    QVERIFY2(std::hypot(p.x() - pad.x(), p.y() - pad.y()) < 30.0,
-             "the vehicle was not put back on the pad");
+    const double away = std::hypot(p.x() - pad.x(), p.y() - pad.y());
+    QVERIFY2(away < 30.0,
+             qPrintable(QStringLiteral("the vehicle was not put back on the "
+                                       "pad: pose (%1, %2, %3), pad (%4, %5), "
+                                       "%6 m away, ship %7")
+                            .arg(p.x())
+                            .arg(p.y())
+                            .arg(p.z())
+                            .arg(pad.x())
+                            .arg(pad.y())
+                            .arg(away)
+                            .arg(a_->shipBusy() ? "busy" : "idle")));
   }
 
   void farTeleportNeverFallsThrough_data() {
