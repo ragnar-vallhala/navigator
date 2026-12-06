@@ -1601,6 +1601,8 @@ void MainWindow::setConnected(bool on) {
   CommandCodec::resetTarget(); // the next heartbeat picks the vehicle
   m_foreignSysid = -1;
   updateExportEnabled();
+  if (m_imuPanel)
+    m_imuPanel->setLinkUp(on);
 
   // Page-level gating: any page whose actions only make sense with a
   // live serial link is told to disable its action surface here.

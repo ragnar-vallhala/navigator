@@ -81,7 +81,12 @@ ImuPanel::ImuPanel(QWidget *parent) : QWidget(parent) {
   root->addLayout(headerRow);
 
   // ---- Body: 2×2 graph grid (left) + temp/battery gauges (right) ----
-  auto *body = new QHBoxLayout();
+  // Everything below the header lives in m_content, which gives way to a
+  // one-line "no data" message until telemetry has arrived (see
+  // refreshNoData()), instead of five tiles that each say NA.
+  m_content = new QWidget(this);
+  auto *body = new QHBoxLayout(m_content);
+  body->setContentsMargins(0, 0, 0, 0);
   body->setSpacing(8);
 
   auto *leftCol = new QVBoxLayout();
@@ -180,7 +185,36 @@ ImuPanel::ImuPanel(QWidget *parent) : QWidget(parent) {
   gaugeWrap->setFixedWidth(116);
   body->addWidget(gaugeWrap);
 
-  root->addLayout(body, 1);
+  m_noData = new QLabel(this);
+  m_noData->setObjectName(QStringLiteral("imuNoData"));
+  m_noData->setAlignment(Qt::AlignCenter);
+  m_noData->setWordWrap(true);
+  m_noData->setStyleSheet("color: #8A92A6; font-size: 14px;");
+  root->addWidget(m_noData, 1);
+  root->addWidget(m_content, 1);
+  refreshNoData();
+}
+
+void ImuPanel::setLinkUp(bool up) {
+  m_linkUp = up;
+  refreshNoData();
+}
+
+// The message says why there is nothing to draw; it goes away for good (this
+// session) with the first telemetry, after which the graphs age out to NA as
+// before and keep their history.
+void ImuPanel::refreshNoData() {
+  m_noData->setText(m_linkUp ? tr("No IMU data yet: waiting for telemetry")
+                             : tr("No IMU data: not connected"));
+  m_noData->setVisible(!m_hasData);
+  m_content->setVisible(m_hasData);
+}
+
+void ImuPanel::noteData() {
+  if (m_hasData)
+    return;
+  m_hasData = true;
+  refreshNoData();
 }
 
 void ImuPanel::updateImu(const ImuData &data, bool available) {
@@ -190,6 +224,7 @@ void ImuPanel::updateImu(const ImuData &data, bool available) {
     m_tempGauge->setUnavailable();
     return;
   }
+  noteData();
 
   RealTimeGraph *graphs[3] = {m_accG, m_gyrG, m_magG};
   RollingStats *stats[3] = {m_accStats, m_gyrStats, m_magStats};
@@ -214,6 +249,7 @@ void ImuPanel::setBaroAltitude(float mslM, float aglM, bool available) {
   // height above the ground reference (computed by the caller).
   if (!available)
     return;
+  noteData();
   m_baroG->appendData(mslM, 0);
   m_baroG->appendData(aglM, 1);
 }
@@ -226,6 +262,7 @@ void ImuPanel::setVerticalState(float fusedAltM, float baroAltM,
   // we stop feeding and the traces age out to NA, matching the other graphs.
   if (!available)
     return;
+  noteData();
   m_vertG->appendData(fusedAltM, 0);
   m_vertG->appendData(baroAltM, 1);
   m_vertG->appendData(climbRateMs, 2);
