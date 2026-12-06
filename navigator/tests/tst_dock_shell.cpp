@@ -462,7 +462,8 @@ private slots:
   }
 
   // A panel the new layout lacks is hidden, not destroyed, and comes back with
-  // its state; a floated panel is docked again by the next switch.
+  // its state; a floated panel comes back floating (the arrangement is kept),
+  // and Reset docks it again.
   void droppedPanelsAreHiddenAndComeBack() {
     Fixture f;
     auto *wm = f.shell->workspaces();
@@ -484,10 +485,14 @@ private slots:
     QVERIFY(!imu->isVisible());
     QVERIFY(wm->load("Fly"));
     QVERIFY(b->panelState("imu").visible);
-    QVERIFY(!b->panelState("imu").floating);
+    QVERIFY(b->panelState("imu").floating); // as it was arranged
     QCOMPARE(imu->property("keep").toInt(), 42);
-    QTest::qWait(30);
-    QVERIFY(imu->isVisible());
+    // A floating window restored from a remembered layout is shown a moment
+    // later (it is not before the event loop has run).
+    QTRY_VERIFY_WITH_TIMEOUT(imu->isVisible(), 3000);
+    wm->resetLayout();
+    QVERIFY(b->panelState("imu").visible);
+    QVERIFY(!b->panelState("imu").floating);
   }
 
   void switchNeverResizesTheWindow() {
