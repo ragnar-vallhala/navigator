@@ -19,6 +19,7 @@
 
 #include "PmTiles.h"
 #include "AsyncTileCache.h"
+#include "RetryAfter.h"
 
 #include <QDateTime>
 #include <QNetworkAccessManager>
@@ -53,10 +54,12 @@ RangeResult okResult(const QByteArray &d) {
   r.data = d;
   return r;
 }
-RangeResult failResult(const QString &why, bool changed = false) {
+RangeResult failResult(const QString &why, bool changed = false,
+                       qint64 retryAfterMs = 0) {
   RangeResult r;
   r.error = why;
   r.changed = changed;
+  r.retryAfterMs = retryAfterMs;
   return r;
 }
 } // namespace
@@ -244,9 +247,15 @@ void HttpRangeReader::network(const QString &key, quint64 offset,
         done(okResult(stale));
         return;
       }
+      // A rate-limited or busy server says how long to leave it alone.
+      const qint64 hold =
+          retryafter::honoursRetryAfter(st)
+              ? retryafter::parseMs(rep->rawHeader("Retry-After").toStdString())
+              : 0;
       done(failResult(rep->error() != QNetworkReply::NoError
                           ? rep->errorString()
-                          : tr("unexpected HTTP status %1").arg(st)));
+                          : tr("unexpected HTTP status %1").arg(st),
+                      false, hold));
       return;
     }
     const QByteArray body = rep->readAll();

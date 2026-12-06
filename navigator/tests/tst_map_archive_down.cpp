@@ -136,6 +136,7 @@ public:
         .arg(m_srv.serverPort());
   }
   bool tileReadsFail = true;
+  int retryAfterSec = 0; // sent with the 503 when above 0
   int tileReads() const { return m_tileReads; }
 
 private:
@@ -158,8 +159,13 @@ private:
     if (tile)
       ++m_tileReads;
     if (tile && tileReadsFail) {
-      s->write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n"
-               "Cache-Control: no-store\r\nConnection: close\r\n\r\n");
+      s->write(
+          "HTTP/1.1 503 Service Unavailable\r\n" +
+          (retryAfterSec > 0
+               ? "Retry-After: " + QByteArray::number(retryAfterSec) + "\r\n"
+               : QByteArray()) +
+          "Content-Length: 0\r\n"
+          "Cache-Control: no-store\r\nConnection: close\r\n\r\n");
     } else {
       const QByteArray out = m_body.mid(int(a), int(b - a + 1));
       s->write("HTTP/1.1 206 Partial Content\r\nETag: \"v1\"\r\n"
@@ -299,6 +305,62 @@ private slots:
 
     // 3. The archive answers: at the next probe it is drawn again.
     arch.tileReadsFail = false;
+    QTRY_VERIFY_WITH_TIMEOUT(share(w, kArchive) > 0.4, 15000);
+
+    qunsetenv("NAVIGATOR_MAP_ARCHIVE_URL");
+    qunsetenv("NAVIGATOR_ESRI_TILE_URL");
+    qunsetenv("NAVIGATOR_ESRI_API_KEY");
+  }
+
+  // A 503 with Retry-After on the archive's tile reads: the archive host is
+  // left alone for the wait it asks (the tile path already did this), not
+  // asked again after the usual second or two.
+  void aRetryAfterFromTheArchiveIsHonoured() {
+    const double n = double(1 << 13);
+    const double pi = 3.14159265358979323846;
+    const int cx = int((74.8959 + 180.0) / 360.0 * n);
+    const int cy =
+        int((1.0 - std::asinh(std::tan(32.8037 * pi / 180.0)) / pi) / 2.0 * n);
+    qint64 dataStart = 0;
+    const QByteArray body =
+        buildArchive(cx, cy, 3, solidPng(kArchive), dataStart);
+    ArchiveServer arch(body, dataStart);
+    arch.retryAfterSec = 6;
+    EsriServer esri(solidPng(kEsri));
+    QVERIFY(arch.listen());
+    QVERIFY(esri.listen());
+    qputenv("NAVIGATOR_MAP_ARCHIVE_URL", arch.url().toUtf8());
+    qputenv("NAVIGATOR_ESRI_TILE_URL", esri.urlTemplate().toUtf8());
+    qputenv("NAVIGATOR_ESRI_API_KEY", "test-key");
+    MapWidget w;
+    w.resize(420, 320);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    const QPointF at(w.width() / 2.0, w.height() / 2.0);
+    for (int i = 0; i < 2; ++i) {
+      QWheelEvent e(at, w.mapToGlobal(at), QPoint(), QPoint(0, -120),
+                    Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+      QApplication::sendEvent(&w, &e);
+    }
+    QCOMPARE(w.zoom(), 13);
+    QTRY_VERIFY_WITH_TIMEOUT(arch.tileReads() >= 1, 10000);
+    // The opening burst is over (nothing new for half a second).
+    int seen = -1;
+    for (int quiet = 0; quiet < 5;) {
+      QTest::qWait(100);
+      quiet = arch.tileReads() == seen ? quiet + 1 : 0;
+      seen = arch.tileReads();
+    }
+    const int burst = arch.tileReads();
+    QTest::qWait(3000); // inside the 6 s asked for; the usual wait is 1-4 s
+    QCOMPARE(arch.tileReads(), burst);
+    // The archive counts as down while it asked for the wait: the tiles in view
+    // come from the outside layer, not holes.
+    QTRY_VERIFY_WITH_TIMEOUT(share(w, kEsri) > 0.4, 5000);
+    QVERIFY(share(w, kArchive) < 0.05);
+    // After the wait, one probe is asked; once it answers the archive is back.
+    arch.tileReadsFail = false;
+    QTRY_VERIFY_WITH_TIMEOUT(arch.tileReads() > burst, 10000);
     QTRY_VERIFY_WITH_TIMEOUT(share(w, kArchive) > 0.4, 15000);
 
     qunsetenv("NAVIGATOR_MAP_ARCHIVE_URL");

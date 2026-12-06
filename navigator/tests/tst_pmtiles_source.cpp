@@ -98,6 +98,9 @@ public:
             int *resets = nullptr, bool changeOnce = false)
       : m_bytes(std::move(bytes)), m_reads(reads), m_fail(failAll),
         m_resets(resets), m_changeOnce(changeOnce) {}
+  // A refused read after the head carries this Retry-After wait (ms).
+  qint64 retryAfterMs = 0;
+  bool failAfterHead = false; // the head is served, every later read refused
   void reset() override {
     if (m_resets)
       ++*m_resets;
@@ -123,11 +126,13 @@ private:
   void answer(quint64 off, quint64 len, RangeDone done) {
     ++*m_reads;
     RangeResult r;
-    if (!m_fail && off + len <= quint64(m_bytes.size())) {
+    const bool refuse = m_fail || (failAfterHead && off != 0);
+    if (!refuse && off + len <= quint64(m_bytes.size())) {
       r.ok = true;
       r.data = m_bytes.mid(int(off), int(len));
     } else {
       r.error = QStringLiteral("range refused");
+      r.retryAfterMs = retryAfterMs;
     }
     QTimer::singleShot(0, this, [done = std::move(done), r] { done(r); });
   }
@@ -249,6 +254,22 @@ private slots:
     s.requestTile(1, 0, 0);
     QCOMPARE(fail.count(), 1);     // answered later, never from inside the call
     QTRY_COMPARE(fail.count(), 2); // and later ones fail at once
+  }
+
+  // The wait a server asked for (Retry-After) travels with the failed tile, to
+  // whoever decides when to ask again.
+  void aRetryAfterTravelsWithAFailedTile() {
+    Fixture f;
+    int reads = 0;
+    auto rd = std::make_unique<MemReader>(f.arc.bytes, &reads);
+    rd->failAfterHead = true;
+    rd->retryAfterMs = 7000;
+    PmTilesSource s(std::move(rd));
+    QSignalSpy fail(&s, &PmTilesSource::tileFailed);
+    const XY c = z1(1);
+    s.requestTile(1, c.x, c.y);
+    QTRY_COMPARE(fail.count(), 1);
+    QCOMPARE(fail.at(0).at(4).toLongLong(), 7000LL);
   }
 
   void aNetworkFailureFailsTheRequestsNotTheProcess() {

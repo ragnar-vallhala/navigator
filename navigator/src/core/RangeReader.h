@@ -34,6 +34,9 @@ struct RangeResult {
   // when !ok: the archive was replaced on the server since it was opened.
   // Everything read so far is stale; the owner must reset() and re-open.
   bool changed = false;
+  // when !ok: a 429 or 503 answer asked the client to wait this long (ms, from
+  // Retry-After, capped; 0 = no such request). See core/RetryAfter.h.
+  qint64 retryAfterMs = 0;
 };
 using RangeDone = std::function<void(const RangeResult &)>;
 

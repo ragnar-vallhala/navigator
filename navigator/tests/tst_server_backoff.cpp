@@ -70,6 +70,16 @@ private slots:
     QCOMPARE(s.waitUntilMs("a.example"), 5000LL);
     s.success("a.example");
     QVERIFY(!s.waiting("a.example", 3000));
+    // A hold makes the host down until an answer (a wait that has ended still
+    // counts), though it is not "troubled" and uses up no free failure.
+    QVERIFY(s.down("a.example") == false); // cleared by the success above
+    s.hold("a.example", 5000);
+    QVERIFY(s.down("a.example"));
+    QVERIFY(!s.troubled("a.example"));
+    QVERIFY(!s.waiting("a.example", 5000)); // wait over: still down
+    QVERIFY(s.down("a.example"));
+    s.success("a.example");
+    QVERIFY(!s.down("a.example"));
     // A hold does not use up the free failures.
     s.hold("b.example", 1000);
     QVERIFY(!s.waiting("b.example", 1000));

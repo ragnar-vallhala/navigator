@@ -56,6 +56,7 @@ public:
     State &s = m_hosts[host];
     if (untilMs > s.untilMs)
       s.untilMs = untilMs;
+    s.held = true;
   }
   // A tile of `host` arrived: the server is fine.
   void success(const std::string &host) { m_hosts.erase(host); }
@@ -64,6 +65,16 @@ public:
   bool troubled(const std::string &host) const {
     const auto it = m_hosts.find(host);
     return it != m_hosts.end() && it->second.count >= kFreeFailures;
+  }
+  // `host` is not to be relied on: troubled, or it asked (Retry-After) to be
+  // left alone and no tile of it has arrived since. Like troubled(), a wait
+  // that has ended still counts: only an answer clears it. A hold alone is not
+  // "troubled" (it uses up no free failures), but a host that says "busy, come
+  // back in five minutes" is as unavailable as a dead one for that time.
+  bool down(const std::string &host) const {
+    const auto it = m_hosts.find(host);
+    return it != m_hosts.end() &&
+           (it->second.count >= kFreeFailures || it->second.held);
   }
   // The time before which nothing is asked of `host` (0 = no wait).
   long long waitUntilMs(const std::string &host) const {
@@ -87,6 +98,7 @@ private:
   struct State {
     int count = 0;
     long long untilMs = 0;
+    bool held = false; // a Retry-After hold was set since the last answer
   };
   std::map<std::string, State> m_hosts;
 };

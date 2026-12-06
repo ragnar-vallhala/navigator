@@ -143,7 +143,7 @@ bool MapWidget::archiveReadPending() const {
 
 bool MapWidget::archiveDown(int layer) const {
   return maplayers::layerAt(layer).coverMaxZoom > 0 &&
-         m_servers.troubled(hostOf(layer));
+         m_servers.down(hostOf(layer));
 }
 
 quint64 MapWidget::keyOf(int layer, int z, int x, int y) {
@@ -722,8 +722,9 @@ PmTilesSource *MapWidget::sourceFor(int layer, int z) {
       src, &PmTilesSource::tileMissing, this,
       [this, layer](int z, int x, int y) { onArchiveMissing(layer, z, x, y); });
   connect(src, &PmTilesSource::tileFailed, this,
-          [this, layer](int z, int x, int y, const QString &why) {
-            onArchiveFailed(layer, z, x, y, why);
+          [this, layer](int z, int x, int y, const QString &why,
+                        qint64 retryAfterMs) {
+            onArchiveFailed(layer, z, x, y, why, retryAfterMs);
           });
   m_sources.insert(key, src);
   return src;
@@ -780,7 +781,7 @@ void MapWidget::onArchiveMissing(int layer, int z, int x, int y) {
 }
 
 void MapWidget::onArchiveFailed(int layer, int z, int x, int y,
-                                const QString &why) {
+                                const QString &why, qint64 retryAfterMs) {
   --m_activeArchive;
   const quint64 k = keyOf(layer, z, x, y);
   m_inFlight.remove(k);
@@ -791,7 +792,16 @@ void MapWidget::onArchiveFailed(int layer, int z, int x, int y,
     m_lastError = scrub(why);
   }
   noteFailure(k, /*permanent=*/false); // a dropped connection, a busy server
+  // The failure is counted first: Servers::failure() ignores one that arrives
+  // while a wait is set. Then the server asked for a wait (429/503
+  // Retry-After): it is left alone that long and counts as down meanwhile (the
+  // outside layer is drawn), until a probe after the wait is answered.
   noteServerFailure(layer);
+  if (retryAfterMs > 0) {
+    m_servers.hold(hostOf(layer),
+                   QDateTime::currentMSecsSinceEpoch() + retryAfterMs);
+    armRetry();
+  }
   pump();
   update();
 }
