@@ -290,14 +290,14 @@ void TstFailsafeStatus::
   };
   const QString expect[] = {
       QString(),
-      QStringLiteral("Arm refused: arm switch not down"),
+      QStringLiteral("Not ready to arm: arm switch not down"),
       QString(),
       QString(),
-      QStringLiteral("Arm refused: throttle not at minimum"),
+      QStringLiteral("Not ready to arm: throttle not at minimum"),
       QString(),
       QString(),
       QString(),
-      QStringLiteral("Arm refused: throttle not at minimum")};
+      QStringLiteral("Not ready to arm: throttle not at minimum")};
   ArmRefusalAnnouncer a;
   for (size_t i = 0; i < sizeof seq; ++i) {
     FailsafeStatusData s;

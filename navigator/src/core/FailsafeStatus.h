@@ -157,17 +157,19 @@ inline bool shouldAnnounceArmRefusal(uint8_t last, uint8_t now) {
   return now != NAVLINK_ARM_REFUSAL_NONE && now != last;
 }
 
-// Says an arm refusal out loud once per change: next() gives the text to
-// announce when a refusal starts or its reason changes, and nothing for the
-// same reason again or for it clearing. reset() when the messages stop (or are
-// not live), so the next refusal is news.
+// Says why the vehicle is not ready to arm, once per change: next() gives the
+// text to log when the reason starts or changes, and nothing for the same
+// reason again or for it clearing. reset() when the messages stop (or are not
+// live), so the next reason is news. The vehicle reports a standing condition
+// ("an arm would be refused right now"), not an arm attempt, so the wording is
+// "not ready", never "refused", and it is for the log, not a toast.
 class ArmRefusalAnnouncer {
 public:
   QString next(bool armed, const FailsafeStatusData &s) {
     const uint8_t now = armRefusalInEffect(armed, s);
     const bool say = shouldAnnounceArmRefusal(m_last, now);
     m_last = now;
-    return say ? QStringLiteral("Arm refused: ") + armRefusalText(now)
+    return say ? QStringLiteral("Not ready to arm: ") + armRefusalText(now)
                : QString();
   }
   void reset() { m_last = NAVLINK_ARM_REFUSAL_NONE; }

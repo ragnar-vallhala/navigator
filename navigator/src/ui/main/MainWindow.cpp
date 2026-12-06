@@ -2425,16 +2425,14 @@ void MainWindow::announceBattery(const battery::AlertTracker::Result &r) {
 
 // The FC's safety decision, announced once per step up: a battery level above
 // the last one, or an automatic landing that was not there before. The first
-// message after a (re)connect counts against "nothing wrong". An arm refusal
-// (while disarmed) gets its own single line and notification when it starts or
-// its reason changes, and nothing more until it clears; the status field shows
-// it the whole time.
+// message after a (re)connect counts against "nothing wrong". The reason an arm
+// would be refused (while disarmed) gets one log line when it starts or
+// changes and nothing more until it clears; no toast, since nothing was
+// attempted. The status field shows it the whole time.
 void MainWindow::announceFailsafe(const FailsafeStatusData &now, bool armed) {
-  const QString refused = m_armRefusal.next(armed, now);
-  if (!refused.isEmpty()) {
-    m_logPanel->appendLog("[FC] " + refused);
-    Notify::warn(this, refused);
-  }
+  const QString notReady = m_armRefusal.next(armed, now);
+  if (!notReady.isEmpty())
+    m_logPanel->appendLog("[FC] " + notReady);
 
   const FailsafeStatusData before = m_failsafeSeen ? m_lastFailsafe
                                                    : FailsafeStatusData{};
