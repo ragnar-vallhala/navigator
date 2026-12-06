@@ -143,7 +143,9 @@ void TstFailsafeStatus::unknownRefusalCodeIsStillARefusal() {
   s.armRefusal = 200; // a reason a newer FC added at the end of the list
   const QString line = failsafe::statusLine(true, false, s);
   QVERIFY(line != QStringLiteral("Failsafe: OK"));
-  QVERIFY(line.contains(QStringLiteral("reason unknown")));
+  QVERIFY(line.contains(QStringLiteral("reason unknown (code 200)")));
+  QCOMPARE(failsafe::armRefusalText(14),
+           QStringLiteral("reason unknown (code 14)"));
 }
 
 void TstFailsafeStatus::everyKnownRefusalHasText() {
