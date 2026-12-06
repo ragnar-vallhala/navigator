@@ -717,9 +717,113 @@ private slots:
     f.wm->load("Sim");
     QCOMPARE(f.wm->userNames(), QStringList{"Mine"});
     QCOMPARE(storedState("Mine"), mine);
-    QVERIFY(f.wm->load("Fly")); // the built-in definition is intact
+    // Fly comes back as it was arranged; the definition behind it is intact:
+    // Reset gives the built-in form again.
+    QVERIFY(f.wm->load("Fly"));
+    QVERIFY(!b->panelState("c").visible);
+    QVERIFY(b->panelState("a").floating);
+    f.wm->resetLayout();
     QVERIFY(b->panelState("c").visible);
     QVERIFY(!b->panelState("a").floating);
+    QCOMPARE(storedState("Mine"), mine);
+  }
+
+  // A built-in keeps the arrangement it was given when you switch away and
+  // back; the other built-in is not touched by it.
+  void aBuiltinKeepsItsArrangementWhenYouComeBack() {
+    Fixture f;
+    auto *b = f.wm->backend();
+    f.wm->setLastDelay(60000);
+    QVERIFY(f.wm->load("Fly"));
+    b->hidePanel("c");
+    b->floatPanel("a");
+    QVERIFY(f.wm->load("Sim"));
+    QVERIFY(b->panelState("d").visible); // Sim is its own form
+    QVERIFY(b->panelState("e").visible);
+    QVERIFY(!b->panelState("a").visible);
+    QVERIFY(f.wm->load("Fly"));
+    QCOMPARE(f.wm->currentName(), QString("Fly"));
+    QVERIFY(!b->panelState("c").visible); // as arranged
+    QVERIFY(b->panelState("a").floating);
+    QVERIFY(!b->panelState("d").visible);
+    // Back and forth again, nothing lost, nothing added.
+    QVERIFY(f.wm->load("Sim"));
+    QVERIFY(f.wm->load("Fly"));
+    QVERIFY(!b->panelState("c").visible);
+    QVERIFY(b->panelState("a").floating);
+  }
+
+  // Reset is the one way back to the built-in form, and it stays there.
+  void resetForgetsTheArrangement() {
+    Fixture f;
+    auto *b = f.wm->backend();
+    f.wm->setLastDelay(60000);
+    QVERIFY(f.wm->load("Fly"));
+    b->hidePanel("c");
+    QVERIFY(f.wm->load("Sim"));
+    QVERIFY(f.wm->load("Fly"));
+    QVERIFY(!b->panelState("c").visible);
+    f.wm->resetLayout();
+    QVERIFY(b->panelState("c").visible);
+    QVERIFY(f.wm->load("Sim"));
+    QVERIFY(f.wm->load("Fly"));
+    QVERIFY(b->panelState("c").visible); // not the old arrangement again
+  }
+
+  // The arrangement is remembered across a restart.
+  void aBuiltinArrangementSurvivesARestart() {
+    {
+      Fixture f;
+      f.wm->setLastDelay(60000);
+      QVERIFY(f.wm->load("Fly"));
+      f.wm->backend()->hidePanel("c");
+      QVERIFY(f.wm->load("Sim"));
+    }
+    Fixture g; // a new run: no restoreLast, the switch alone brings it back
+    QVERIFY(g.wm->load("Fly"));
+    QVERIFY(!g.wm->backend()->panelState("c").visible);
+    QVERIFY(g.wm->backend()->panelState("a").visible);
+  }
+
+  // An arrangement made from a definition a newer app has changed is not used.
+  void anArrangementOfAChangedBuiltinIsIgnored() {
+    {
+      Fixture f;
+      f.wm->setLastDelay(60000);
+      QVERIFY(f.wm->load("Fly"));
+      f.wm->backend()->hidePanel("c");
+      QVERIFY(f.wm->load("Sim"));
+    }
+    using N = LayoutNode;
+    QMainWindow win;
+    win.resize(900, 600);
+    auto *wm =
+        new WorkspaceManager(&win, std::make_unique<AdsBackend>(&win), &win);
+    wm->registerPanels(panels());
+    wm->setBuiltins(
+        {{"Fly",
+          {N::split(Qt::Horizontal, {N::tabs({"a"}), N::tabs({"c", "e"})})}},
+         {"Sim", {N::split(Qt::Vertical, {N::tabs({"d"}), N::tabs({"e"})})}}});
+    wm->setScreenProvider([] { return QList<QRect>{QRect(0, 0, 1600, 900)}; });
+    win.show();
+    QVERIFY(wm->load("Fly"));
+    QVERIFY(wm->backend()
+                ->panelState("c")
+                .visible); // the new form, not the old edit
+    QVERIFY(wm->backend()->panelState("e").visible);
+  }
+
+  // Saved workspaces are as they were: loading gives the saved layout.
+  void aSavedWorkspaceStillLoadsAsSaved() {
+    Fixture f;
+    auto *b = f.wm->backend();
+    f.wm->setLastDelay(60000);
+    QVERIFY(f.wm->load("Fly"));
+    QVERIFY(f.wm->saveCurrentAs("Mine"));
+    b->hidePanel("c");
+    QVERIFY(f.wm->load("Sim"));
+    QVERIFY(f.wm->load("Mine"));
+    QVERIFY(b->panelState("c").visible);
   }
 
   // (e) a last layout that cannot be used falls back to the default.

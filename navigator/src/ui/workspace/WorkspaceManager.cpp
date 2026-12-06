@@ -19,6 +19,7 @@
 #include "ScreenClamp.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QGuiApplication>
 #include <QMainWindow>
 #include <QScreen>
@@ -31,13 +32,41 @@ namespace {
 const QString kRoot = QStringLiteral("workspaces");
 const QString kLast = kRoot + QStringLiteral("/last");
 const QString kUser = kRoot + QStringLiteral("/user");
+// What the user arranged in a workspace and has switched away from.
+const QString kEdit = kRoot + QStringLiteral("/edit");
 
 struct Stored {
   QString name;
   QByteArray state, geometry;
   int format = 0;
   QString backend;
+  QByteArray base; // an edit: what the workspace was when it was made
 };
+
+void addNode(QByteArray &o, const LayoutNode &n) {
+  o += n.kind == LayoutNode::Tabs ? "T(" : "S(";
+  o += QByteArray::number(int(n.orientation)) + ';' +
+       n.panels.join(',').toUtf8() + ';' + n.current.toUtf8() + ';';
+  for (const int w : n.weights)
+    o += QByteArray::number(w) + ',';
+  for (const LayoutNode &k : n.children)
+    addNode(o, k);
+  o += ')';
+}
+
+// A short name for what a built-in is made of: if a newer app changes its
+// definition, an arrangement made from the old one no longer applies.
+QByteArray fingerprintOf(const LayoutSpec &s) {
+  QByteArray o;
+  addNode(o, s.root);
+  for (const FloatSpec &f : s.floats)
+    o += "F(" + f.panels.join(',').toUtf8() + ';' +
+         QByteArray::number(f.geometry.x()) + ',' +
+         QByteArray::number(f.geometry.y()) + ',' +
+         QByteArray::number(f.geometry.width()) + ',' +
+         QByteArray::number(f.geometry.height()) + ')';
+  return QCryptographicHash::hash(o, QCryptographicHash::Sha1).toHex();
+}
 
 void writeStored(const QString &group, const Stored &s) {
   QSettings q;
@@ -47,6 +76,7 @@ void writeStored(const QString &group, const Stored &s) {
   q.setValue("backend", s.backend);
   q.setValue("state", s.state);
   q.setValue("geometry", s.geometry);
+  q.setValue("base", s.base);
   q.endGroup();
   q.sync();
 }
@@ -61,6 +91,7 @@ bool readStored(const QString &group, Stored &s) {
   s.backend = q.value("backend").toString();
   s.state = q.value("state").toByteArray();
   s.geometry = q.value("geometry").toByteArray();
+  s.base = q.value("base").toByteArray();
   return true;
 }
 } // namespace
@@ -112,6 +143,58 @@ bool WorkspaceManager::isBuiltin(const QString &name) const {
 
 QString WorkspaceManager::userGroup(const QString &name) const {
   return kUser + '/' + QString::fromLatin1(name.toUtf8().toHex());
+}
+
+QString WorkspaceManager::editGroup(const QString &name) const {
+  return kEdit + '/' + QString::fromLatin1(name.toUtf8().toHex());
+}
+
+// What a built-in is made of now. Empty for a name that is not a built-in
+// (saved workspaces do not remember edits).
+QByteArray WorkspaceManager::baseFingerprint(const QString &name) const {
+  if (const Builtin *b = builtin(name))
+    return fingerprintOf(b->spec);
+  return {};
+}
+
+void WorkspaceManager::dropEdit(const QString &name) {
+  QSettings q;
+  q.remove(editGroup(name));
+  q.sync();
+}
+
+// The arrangement on screen, kept for the workspace it was made in, when it
+// was edited and is being left. The definition itself is never written.
+void WorkspaceManager::rememberEdit() {
+  if (!m_edited || m_current.isEmpty())
+    return;
+  const QByteArray base = baseFingerprint(m_current);
+  const QByteArray st = m_backend->saveState();
+  if (base.isEmpty() ||
+      st.isEmpty()) // nothing usable captured: keep what we had
+    return;
+  Stored s;
+  s.name = m_current;
+  s.format = kFormat;
+  s.backend = m_backend->tag();
+  s.state = st;
+  s.base = base;
+  writeStored(editGroup(m_current), s);
+  m_edited = false;
+}
+
+// Put the remembered arrangement of `name` on screen. False (and the copy is
+// forgotten) when there is none or it can no longer be used.
+bool WorkspaceManager::applyEdit(const QString &name) {
+  Stored s;
+  if (!readStored(editGroup(name), s))
+    return false;
+  if (s.format == kFormat && s.backend == m_backend->tag() &&
+      !s.state.isEmpty() && s.base == baseFingerprint(name) &&
+      !hasUnknownPanel(s.state) && m_backend->restoreState(s.state))
+    return true;
+  dropEdit(name);
+  return false;
 }
 
 QStringList WorkspaceManager::userNames() const {
@@ -177,8 +260,10 @@ bool WorkspaceManager::hasUnknownPanel(const QByteArray &state) const {
 }
 
 void WorkspaceManager::onLayoutChanged() {
-  if (!m_applying)
-    markChanged();
+  if (m_applying)
+    return;
+  m_edited = true;
+  markChanged();
 }
 
 void WorkspaceManager::markChanged() {
@@ -218,12 +303,15 @@ void WorkspaceManager::flushLast() {
 
 void WorkspaceManager::applyBuiltin(const Builtin &b) {
   m_backend->applySpec(b.spec);
+  m_edited = false;
   setCurrent(b.name);
 }
 
 bool WorkspaceManager::saveCurrentAs(const QString &name) {
   if (!validUserName(name))
     return false;
+  if (m_current != name)
+    rememberEdit(); // a built-in being left keeps its arrangement
   Stored s;
   s.name = name;
   s.format = kFormat;
@@ -231,6 +319,7 @@ bool WorkspaceManager::saveCurrentAs(const QString &name) {
   s.state = m_backend->saveState();
   s.geometry = m_host ? m_host->saveGeometry() : QByteArray();
   writeStored(userGroup(name), s);
+  m_edited = false;
   setCurrent(name);
   emit workspacesChanged();
   return true;
@@ -238,6 +327,7 @@ bool WorkspaceManager::saveCurrentAs(const QString &name) {
 
 bool WorkspaceManager::load(const QString &name) {
   flushLast(); // the outgoing layout's pending edit is kept
+  rememberEdit(); // and kept for its own workspace, for when it is back
   const struct Guard {
     bool &f;
     explicit Guard(bool &flag) : f(flag) { f = true; }
@@ -248,7 +338,11 @@ bool WorkspaceManager::load(const QString &name) {
     ~After() { w->markChanged(); }
   } after{this};
   if (const Builtin *b = builtin(name)) {
-    applyBuiltin(*b);
+    if (applyEdit(b->name))
+      setCurrent(b->name);
+    else
+      applyBuiltin(*b);
+    m_edited = false;
     clampToScreens();
     return true;
   }
@@ -279,6 +373,7 @@ bool WorkspaceManager::load(const QString &name) {
           m_host->showNormal();
         m_host->move(keepPos); // clampToScreens below fits it to its screen
       }
+      m_edited = false;
       setCurrent(name);
       clampToScreens();
       return true;
@@ -340,6 +435,9 @@ void WorkspaceManager::resetLayout() {
   const Builtin *b = builtin(m_current);
   if (!b && !m_builtins.empty())
     b = &m_builtins.front();
+  // Reset is the one way back to the definition: what was arranged is dropped.
+  if (b)
+    dropEdit(b->name);
   if (b) {
     applyBuiltin(*b);
     clampToScreens();
@@ -377,6 +475,7 @@ bool WorkspaceManager::restoreLast() {
         m_host->restoreGeometry(s.geometry);
       // Keep the name only if it still exists, so the menu tick is honest.
       setCurrent(exists(s.name) ? s.name : QString());
+      m_edited = isBuiltin(s.name); // what was on screen is that built-in's now
       m_lastBlob = s.state;
       m_dirty = false;
       clampToScreens();
