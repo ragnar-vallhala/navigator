@@ -354,8 +354,14 @@ private slots:
     const int burst = arch.tileReads();
     QTest::qWait(3000); // inside the 6 s asked for; the usual wait is 1-4 s
     QCOMPARE(arch.tileReads(), burst);
-    // And after it, the archive is asked again by itself.
+    // The archive counts as down while it asked for the wait: the tiles in view
+    // come from the outside layer, not holes.
+    QTRY_VERIFY_WITH_TIMEOUT(share(w, kEsri) > 0.4, 5000);
+    QVERIFY(share(w, kArchive) < 0.05);
+    // After the wait, one probe is asked; once it answers the archive is back.
+    arch.tileReadsFail = false;
     QTRY_VERIFY_WITH_TIMEOUT(arch.tileReads() > burst, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(share(w, kArchive) > 0.4, 15000);
 
     qunsetenv("NAVIGATOR_MAP_ARCHIVE_URL");
     qunsetenv("NAVIGATOR_ESRI_TILE_URL");
