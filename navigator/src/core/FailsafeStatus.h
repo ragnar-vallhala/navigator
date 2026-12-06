@@ -26,7 +26,7 @@
 //     "all clear".
 //   * The arm-refusal reason is shown only while DISARMED. In flight the FC's
 //     reason reads THROTTLE_NOT_MIN, which is true but meaningless there.
-//   * A refusal code this build does not know is "refused, reason unknown",
+//   * A refusal code this build does not know is "reason unknown (code N)",
 //     never "OK": the list can grow at the end.
 
 #include "Types.h"
@@ -104,7 +104,9 @@ inline QString armRefusalText(uint8_t code) {
   case NAVLINK_ARM_REFUSAL_PREFLIGHT_STARTING:
     return QStringLiteral("preflight checks starting");
   default:
-    return QStringLiteral("refused, reason unknown");
+    // A newer firmware's reason: refused all the same, and the number is shown
+    // so nothing is hidden (it can be looked up in the NavLink dialect).
+    return QStringLiteral("reason unknown (code %1)").arg(int(code));
   }
 }
 

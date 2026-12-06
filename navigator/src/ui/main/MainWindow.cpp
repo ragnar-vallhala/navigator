@@ -291,7 +291,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   // A refused ARM / DISARM / flight-mode command is shown, not only logged.
   connect(proto, &DroneProtocol::commandAckReceived, this,
           [this](quint32 command, quint8 /*reqSeq*/, quint8 result) {
-            const QString why = acktext::ackFailure(command, result);
+            // The vehicle's latest reason an arm would be refused (from its
+            // FAILSAFE_STATUS, about 1 Hz), so a denied ARM says why.
+            const QString why = acktext::ackFailure(
+                command, result,
+                m_failsafeSeen ? m_lastFailsafe.armRefusal
+                               : uint8_t(NAVLINK_ARM_REFUSAL_NONE));
             if (why.isEmpty())
               return;
             m_logPanel->appendLog(QStringLiteral("[GCS] ") + why);

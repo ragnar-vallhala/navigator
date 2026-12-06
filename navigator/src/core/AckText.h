@@ -22,6 +22,8 @@
 // when there is nothing to say.
 #pragma once
 
+#include "FailsafeStatus.h"
+
 #include <QString>
 #include <QtGlobal>
 
@@ -42,7 +44,12 @@ inline QString resultName(quint8 result) {
 
 // "ARM refused by the vehicle (denied)" for a refused ARM / DISARM / flight
 // mode command; empty for accepted / in progress and for other commands.
-inline QString ackFailure(quint32 command, quint8 result) {
+// `armRefusal` is the vehicle's own latest reason an arm would be refused
+// (FAILSAFE_STATUS.arm_refusal, 0 = none known): a refused ARM then says why,
+// "ARM refused by the vehicle (denied): estimator degraded". A code this build
+// does not know reads "reason unknown (code N)".
+inline QString ackFailure(quint32 command, quint8 result,
+                          quint8 armRefusal = NAVLINK_ARM_REFUSAL_NONE) {
   if (result == 0 || result == 5)
     return {};
   const char *what = nullptr;
@@ -59,8 +66,14 @@ inline QString ackFailure(quint32 command, quint8 result) {
   default:
     return {};
   }
-  return QStringLiteral("%1 refused by the vehicle (%2)")
-      .arg(QString::fromLatin1(what), resultName(result));
+  QString s = QStringLiteral("%1 refused by the vehicle (%2)")
+                  .arg(QString::fromLatin1(what), resultName(result));
+  if (command == NAVLINK_MSGID_CMD_ARM) {
+    const QString why = failsafe::armRefusalText(armRefusal);
+    if (!why.isEmpty())
+      s += QStringLiteral(": ") + why;
+  }
+  return s;
 }
 
 } // namespace acktext
