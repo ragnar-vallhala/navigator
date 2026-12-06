@@ -24,21 +24,23 @@ Qt6 (Core, Widgets, SerialPort, Network), assimp and libpulse are required;
 Nothing here builds firmware. The in-app simulator is the firmware compiled
 for the host, shipped by the
 [vayu](https://github.com/ragnar-vallhala/vayu/releases) repository as a
-release asset and loaded at runtime. CI builds against **v0.4.0**; grab that
+release asset and loaded at runtime. CI builds against **v0.6.0**; grab that
 release, or the rolling `sitl-sdk-latest` if you want whatever is on firmware
 main. vayu is a private repository, so the download needs a GitHub login with
 access to it. Fetch and unpack it at the repo root:
 
-    gh release download v0.4.0 --repo ragnar-vallhala/vayu \
-        --pattern 'vayu-sitl-sdk-v0.4.0-linux-x86_64.tar.gz'
-    tar xzf vayu-sitl-sdk-v0.4.0-linux-x86_64.tar.gz   # -> ./vayu-sitl-sdk/
+    gh release download v0.6.0 --repo ragnar-vallhala/vayu \
+        --pattern 'vayu-sitl-sdk-v0.6.0-linux-x86_64.tar.gz'
+    tar xzf vayu-sitl-sdk-v0.6.0-linux-x86_64.tar.gz   # -> ./vayu-sitl-sdk/
 
 CMake finds `vayu-sitl-sdk/include` from there with no flags. At runtime:
 
   - the app loads `lib/libvayu_sitl.so`, found beside the executable or via
     `$VAYU_SITL_MODULE`
-  - the headless SDK and the autotuner spawn `bin/vayu_sitl_rtos`, found via
-    `$VAYU_SITL_RTOS_BIN`
+  - the in-app autotuner spawns `bin/vayu_sitl_rtos`, found via
+    `$VAYU_SITL_RTOS` or beside the executable (`vayu_sitl_rtos`, `lib/`,
+    `../lib/`; the AppImage carries it in `usr/lib/`); the headless SDK
+    (Python) finds it via `$VAYU_SITL_RTOS_BIN`
 
 Without the SDK the GCS still builds and runs; the simulator reports itself
 unavailable and says where it looked.

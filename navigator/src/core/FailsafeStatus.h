@@ -26,7 +26,7 @@
 //     "all clear".
 //   * The arm-refusal reason is shown only while DISARMED. In flight the FC's
 //     reason reads THROTTLE_NOT_MIN, which is true but meaningless there.
-//   * A refusal code this build does not know is "refused, reason unknown",
+//   * A refusal code this build does not know is "reason unknown (code N)",
 //     never "OK": the list can grow at the end.
 
 #include "Types.h"
@@ -90,8 +90,25 @@ inline QString armRefusalText(uint8_t code) {
     return QStringLiteral("no IMU samples");
   case NAVLINK_ARM_REFUSAL_BATTERY_LOW:
     return QStringLiteral("battery low");
+  // The preflight checks, worded as the FC words them (arm_refusal_reason).
+  case NAVLINK_ARM_REFUSAL_NOT_LEVEL:
+    return QStringLiteral("not level");
+  case NAVLINK_ARM_REFUSAL_ACC_MAGNITUDE:
+    return QStringLiteral("accelerometer reads off 1 g");
+  case NAVLINK_ARM_REFUSAL_NOT_STILL:
+    return QStringLiteral("not still");
+  case NAVLINK_ARM_REFUSAL_NO_BARO:
+    return QStringLiteral("no barometer reading");
+  case NAVLINK_ARM_REFUSAL_GYRO_OFFSET:
+    return QStringLiteral("gyro offset not learned");
+  case NAVLINK_ARM_REFUSAL_PREFLIGHT_STARTING:
+    return QStringLiteral("preflight checks starting");
+  case NAVLINK_ARM_REFUSAL_GPS_NOT_READY:
+    return QStringLiteral("GPS not ready");
   default:
-    return QStringLiteral("refused, reason unknown");
+    // A newer firmware's reason: refused all the same, and the number is shown
+    // so nothing is hidden (it can be looked up in the NavLink dialect).
+    return QStringLiteral("reason unknown (code %1)").arg(int(code));
   }
 }
 
@@ -128,6 +145,41 @@ inline bool shouldAnnounce(const FailsafeStatusData &before,
   return levelUp || landingStarted || newCause;
 }
 
+// The arm-refusal code that counts right now: the vehicle's own reason while
+// it is disarmed, none once it is armed (a refusal means nothing then).
+inline uint8_t armRefusalInEffect(bool armed, const FailsafeStatusData &s) {
+  return armed ? uint8_t(NAVLINK_ARM_REFUSAL_NONE) : s.armRefusal;
+}
+
+// True when the refusal in effect now is worth saying out loud: it just
+// started, or its reason changed. The same reason again (every message while
+// the switch stays up) is not news, and neither is it clearing; `last` is the
+// code in effect at the previous message.
+inline bool shouldAnnounceArmRefusal(uint8_t last, uint8_t now) {
+  return now != NAVLINK_ARM_REFUSAL_NONE && now != last;
+}
+
+// Says why the vehicle is not ready to arm, once per change: next() gives the
+// text to log when the reason starts or changes, and nothing for the same
+// reason again or for it clearing. reset() when the messages stop (or are not
+// live), so the next reason is news. The vehicle reports a standing condition
+// ("an arm would be refused right now"), not an arm attempt, so the wording is
+// "not ready", never "refused", and it is for the log, not a toast.
+class ArmRefusalAnnouncer {
+public:
+  QString next(bool armed, const FailsafeStatusData &s) {
+    const uint8_t now = armRefusalInEffect(armed, s);
+    const bool say = shouldAnnounceArmRefusal(m_last, now);
+    m_last = now;
+    return say ? QStringLiteral("Not ready to arm: ") + armRefusalText(now)
+               : QString();
+  }
+  void reset() { m_last = NAVLINK_ARM_REFUSAL_NONE; }
+
+private:
+  uint8_t m_last = NAVLINK_ARM_REFUSAL_NONE;
+};
+
 // One line for the status area.
 //   fresh : a FAILSAFE_STATUS arrived recently (false until the first one).
 //   armed : the vehicle is armed or in flight (arm refusal is hidden then).
@@ -148,7 +200,8 @@ inline QString statusLine(bool fresh, bool armed, const FailsafeStatusData &s) {
   if (s.flags & NAVLINK_FAILSAFE_FLAGS_BATT_UNTRUSTED)
     parts << QStringLiteral("battery reading not trusted");
   if (!armed && s.armRefusal != NAVLINK_ARM_REFUSAL_NONE)
-    parts << QStringLiteral("Arm refused: ") + armRefusalText(s.armRefusal);
+    parts << QStringLiteral("Not ready to arm: ") +
+                 armRefusalText(s.armRefusal);
 
   if (parts.isEmpty())
     return QStringLiteral("Failsafe: OK");

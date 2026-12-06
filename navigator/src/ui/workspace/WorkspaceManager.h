@@ -40,6 +40,16 @@ namespace ws {
 // Reset that always works. Persists through QSettings (the application's
 // organisation/name), under the group "workspaces".
 //
+// A workspace keeps the arrangement the user gave it: leaving an edited one
+// (a built-in or a saved one) remembers the layout under its name (also across
+// restarts) and coming back puts it on screen. The definition (a built-in's
+// form, or the layout a saved workspace was saved with) is never written by
+// that: only "Save as" writes a saved workspace, and only resetLayout() brings
+// the definition back, by dropping the remembered arrangement. An arrangement
+// made from an older definition (a built-in a newer app changed, a saved
+// workspace saved again) is not used. Rename moves the remembered arrangement
+// with the workspace and remove drops it.
+//
 // A saved layout carries a format number and the backend tag; anything else, an
 // empty or a corrupt blob falls back to the default workspace instead of
 // failing.
@@ -78,7 +88,9 @@ public:
   bool load(const QString &name);          // false: unknown or unusable
   bool remove(const QString &name);        // user workspaces only
   bool rename(const QString &from, const QString &to);
-  void resetLayout();                      // built-in itself, else the default
+  void resetLayout(); // the current workspace's definition (a saved one's
+                      // saved layout), else the default; forgets the
+                      // remembered arrangement
 
   // Last layout (+ window geometry). persistLast() on exit; restoreLast() at
   // start returns false when it fell back to the default.
@@ -123,12 +135,18 @@ private:
   void onLayoutChanged();
   void markChanged();
   bool writeLast(); // false: nothing usable captured
+  QString editGroup(const QString &name) const;
+  QByteArray baseFingerprint(const QString &name) const;
+  void rememberEdit();
+  bool applyEdit(const QString &name);
+  void dropEdit(const QString &name);
 
   QPointer<QMainWindow> m_host;
   QTimer m_lastTimer;
   QByteArray m_lastBlob;   // what the slot holds
   bool m_dirty = false;    // a change was signalled since the slot was written
   bool m_applying = false; // a layout is being built: changes are not edits
+  bool m_edited = false;   // the layout on screen was rearranged by the user
   std::unique_ptr<DockBackend> m_backend;
   std::vector<Builtin> m_builtins;
   QString m_current;

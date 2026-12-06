@@ -41,6 +41,10 @@ rm -rf "$DIST"; mkdir -p "$DIST"
 cp "$EXE" "$DIST/"
 windeployqt6 --release --no-translations --no-system-d3d-compiler "$DIST/Navigator.exe" || exit 1
 
+# The hillshade overlay is WebP, read through Qt's qwebp plugin (package
+# mingw-w64-ucrt-x86_64-qt6-imageformats); a dist without it cannot draw it.
+[ -f "$DIST/imageformats/qwebp.dll" ] || { echo "imageformats/qwebp.dll missing from $DIST: install mingw-w64-ucrt-x86_64-qt6-imageformats" >&2; exit 1; }
+
 # MinGW C++ runtime (not copied by windeployqt6)
 for d in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
   cp -n "/ucrt64/bin/$d" "$DIST/" 2>/dev/null || true
@@ -52,7 +56,7 @@ cp -n /ucrt64/share/qt6/plugins/platforms/qoffscreen.dll "$DIST/platforms/" 2>/d
 cd "$DIST" || exit 1
 for pass in 1 2 3 4 5; do
   before=$(ls -1 *.dll 2>/dev/null | wc -l)
-  for b in Navigator.exe *.dll platforms/*.dll styles/*.dll tls/*.dll; do
+  for b in Navigator.exe *.dll platforms/*.dll styles/*.dll tls/*.dll imageformats/*.dll; do
     [ -f "$b" ] && ldd "$b" 2>/dev/null
   done | grep -io '/ucrt64/bin/[^ ]*\.dll' | sort -u | while read -r f; do
     [ -f "$f" ] && cp -n "$f" .

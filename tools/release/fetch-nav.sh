@@ -12,9 +12,16 @@
 # older) are refused on purpose. Local testing against files you already hold:
 #   NAV_LOCAL_DIR=<dir with the assets> NAV_UNVERIFIED=1 fetch-nav.sh ...
 # NAV_UNVERIFIED skips the checksum and prints that it did; CI never sets it.
+#
+# NAV_SHA256 pins the asset's SHA-256 (release.yml holds one per platform, as
+# it does for the firmware SDK): the asset must match it as well as the
+# release's SHA256SUMS, so a replaced asset together with replaced sums is
+# refused too. NAV_REQUIRE_PIN=1 (CI) makes a missing pin an error.
 set -euo pipefail
 platform=${1:?platform linux|windows}; ver=${2:?nav version}; out=${3:?outdir}
 ver=${ver#v}
+if [ "${NAV_REQUIRE_PIN:-}" = 1 ] && [ -z "${NAV_SHA256:-}" ]; then
+  echo "::error::NAV_REQUIRE_PIN=1 but NAV_SHA256 is not set: pin the nav ${ver} ${platform} asset's SHA-256 in release.yml." >&2; exit 1; fi
 base="https://github.com/ragnar-vallhala/nav/releases/download/v${ver}"
 case "$platform" in
   linux)   asset="nav-${ver}-Linux.deb" ;;
@@ -35,6 +42,10 @@ if [ "${NAV_UNVERIFIED:-}" = 1 ]; then
   echo "WARNING: nav checksum NOT verified (NAV_UNVERIFIED=1, local use only)" >&2
 else
   (cd "$work" && grep -F " $asset" SHA256SUMS | sha256sum -c -)
+fi
+if [ -n "${NAV_SHA256:-}" ]; then
+  echo "${NAV_SHA256}  $asset" | (cd "$work" && sha256sum -c -) || {
+    echo "::error::$asset does not match the SHA-256 pinned in release.yml (${NAV_SHA256}). The release asset changed, or the pin is stale after a NAV_VERSION bump." >&2; exit 1; }
 fi
 rm -rf "$out"; mkdir -p "$out"
 if [ "$platform" = linux ]; then

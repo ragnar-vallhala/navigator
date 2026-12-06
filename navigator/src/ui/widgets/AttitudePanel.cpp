@@ -23,7 +23,8 @@
 #include <QVBoxLayout>
 
 AttitudePanel::AttitudePanel(QWidget *parent, bool docked)
-    : QGroupBox("Attitude", parent), m_docked(docked) {
+    : QGroupBox(parent), m_docked(docked) {
+  // No title of its own: the dock tab already says "Attitude".
   m_body = new QVBoxLayout(this);
 
   // Header: 2D / 3D segmented toggle at the top right (mockup .tt).
@@ -56,7 +57,7 @@ AttitudePanel::AttitudePanel(QWidget *parent, bool docked)
   // Firmware system-state pill — ABOVE the ADI (mockup .state-bar). Shows
   // ARMED / STANDBY / FAILSAFE as status packets arrive; starts muted so it
   // doesn't compete with the status-bar connection pill (FR-UX-05).
-  m_statusLabel = new QLabel("—", this);
+  m_statusLabel = new StatePill("—", this);
   m_statusLabel->setAlignment(Qt::AlignCenter);
   m_statusLabel->setStyleSheet(
       QString("font-size: 16px; font-weight: bold; color: %1; "
@@ -64,6 +65,7 @@ AttitudePanel::AttitudePanel(QWidget *parent, bool docked)
               "border-radius: 4px; padding: 4px; margin-bottom: 6px;")
           .arg(Theme::hex(Theme::kTextDim), Theme::hex(Theme::kBg),
                Theme::hex(Theme::kBorder)));
+  m_statusLabel->hide(); // nothing to say until a status packet arrives
   m_body->addWidget(m_statusLabel);
 
   m_stack = new QStackedWidget(this);
@@ -90,7 +92,7 @@ AttitudePanel::AttitudePanel(QWidget *parent, bool docked)
 
   // Flight-mode pill: STABILISE / ACRO + source (RC switch or GCS override),
   // driven by SYSTEM_ORIGIN_FLIGHT_MODE telemetry just like the state pill above.
-  m_flightModeLabel = new QLabel("—", this);
+  m_flightModeLabel = new StatePill("—", this);
   m_flightModeLabel->setAlignment(Qt::AlignCenter);
   m_flightModeLabel->setStyleSheet(
       QString("font-size: 13px; font-weight: bold; color: %1; "
@@ -98,5 +100,6 @@ AttitudePanel::AttitudePanel(QWidget *parent, bool docked)
               "border-radius: 4px; padding: 3px; margin-bottom: 8px;")
           .arg(Theme::hex(Theme::kTextDim), Theme::hex(Theme::kBg),
                Theme::hex(Theme::kBorder)));
+  m_flightModeLabel->hide();
   m_body->addWidget(m_flightModeLabel);
 }

@@ -412,12 +412,12 @@ float shadowMapFactor(vec3 wpos, vec3 nrm, vec3 lightDir) {
   if (u_dronebody > 0.5 && u_dronemap > 0.5) return 1.0;
   vec3 n = normalize(nrm);
   vec3 L = normalize(lightDir);
-  // The interpolated normal is smooth but the mesh is faceted: on a steep face
-  // they differ enough that a smooth-normal offset can push the lookup INTO the
-  // facet. Offset along the true facet normal (screen derivatives) instead.
+  // The interpolated normal is smooth but the mesh is faceted: the facet normal
+  // (screen derivatives) is used below for the high-sun fade; csmVisibility()
+  // derives it itself to offset its lookup and takes the smooth one.
   vec3 ng = normalize(cross(dFdx(wpos), dFdy(wpos)));
   if (dot(ng, n) < 0.0) ng = -ng;
-  float s = csmVisibility(wpos, ng, L, true);
+  float s = csmVisibility(wpos, n, L, true);
   float ndg = dot(ng, L);   // facet N.L
   float ndl = dot(n, L);    // smooth N.L
   // A surface turned away from the sun is self-shadowed by definition; whether
@@ -754,6 +754,7 @@ int SimRendererWidget::liveGlObjects() const {
   n += (prog_ ? 1 : 0) + (progLit_ ? 1 : 0) + (progLitEdge_ ? 1 : 0) + (progDepth_ ? 1 : 0) +
        (progSky_ ? 1 : 0);
   n += (shadowFbo_ ? 1 : 0) + (shadowTex_ ? 1 : 0);
+  n += postFx_ ? postFx_->liveObjects() : 0;
   n += terrainTex_.loaded() ? 6 : 0;
   if (veg_)
     n += veg_->liveObjects();
@@ -876,6 +877,10 @@ void SimRendererWidget::releaseGLResources(bool readBack) {
   if (water_)
     water_->releaseGL(); // bodies stay, GL objects rebuild on demand
   forEachMesh([](Mesh &m) { m.release(); });
+  if (postFx_)
+    postFx_->release();
+  postFx_.reset();
+  sceneFbo_ = 0;
   skyVao_.destroy();
   prog_.reset();
   progLit_.reset();
@@ -1141,6 +1146,15 @@ void SimRendererWidget::initResources() {
   }
   glLive_ = true;
   ++glInitCount_;
+  sceneFbo_ = 0;
+  postFx_.reset();
+  { // programs only; the targets are made on the first frame that uses them
+    auto pf = std::make_unique<PostFx>();
+    if (pf->init(context()))
+      postFx_ = std::move(pf);
+    else
+      qWarning("[SimRenderer] post-fx unavailable -> drawing straight to the window.");
+  }
   glClearColor(0.08f, 0.09f, 0.11f, 1.0f);
   glEnable(GL_DEPTH_TEST);
   glEnable(GL_LINE_SMOOTH);
@@ -1387,6 +1401,9 @@ void SimRendererWidget::paintGL() {
     while (glGetError() != GL_NO_ERROR) {
     } // not ours: whatever the framework left
   updateProjection();
+  // 3D scene -> offscreen float target (resolved onto the window below).
+  sceneFbo_ = (postFxOn_ && postFx_) ? postFx_->beginScene(fbW_, fbH_) : 0;
+  atmo_.hdrSun = sceneFbo_ != 0 && postFx_->floatTarget(); // an 8-bit target would clip it
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
   if (meshDirty_)
     uploadDroneMesh();
@@ -1471,7 +1488,9 @@ void SimRendererWidget::paintGL() {
       if (kv.second->vertex_count)
         drawLit(*kv.second, view, QMatrix4x4(), QVector3D(1.0f, 1.0f, 1.0f),
                 true);
-  if (showChunks && farMesh_.vertex_count) { // coarse ring beyond the window
+  // Coarse ring beyond the window, only where the eye is on its fine part.
+  if (showChunks && farMesh_.vertex_count && farRingDrawnForTest_ &&
+      farTerrain_.coversEye(camEye_.x(), camEye_.y())) {
     drawingFarRing_ = true;
     drawLit(farMesh_, view, QMatrix4x4(), QVector3D(1.0f, 1.0f, 1.0f), true);
     drawingFarRing_ = false;
@@ -1649,10 +1668,26 @@ void SimRendererWidget::paintGL() {
     // Body +X / north arrow: shown in both Vehicle and World modes.
     drawNorthIndicator(view);
   } // end if (!hideBody)
+  if (sceneFbo_) {
+    // Tone map + bloom + dither onto the window's own framebuffer, then the
+    // overlays draw on that, as before.
+    postFx_->resolve(context()->defaultFramebufferObject(), fbW_, fbH_);
+    sceneFbo_ = 0;
+    resetGlState();
+  }
   paintHud();
-  if (glErrorCheck_)
+  // Errors the SSR capture saw, raised before it. Taken every frame so the
+  // count cannot pile up while the check is off.
+  const int priorErrors = water_ ? water_->takePriorErrors() : 0;
+  if (glErrorCheck_) {
+    glErrors_ += priorErrors;
     while (glGetError() != GL_NO_ERROR)
       ++glErrors_;
+  }
+}
+
+unsigned int SimRendererWidget::sceneTarget() const {
+  return sceneFbo_ ? sceneFbo_ : context()->defaultFramebufferObject();
 }
 
 void SimRendererWidget::drawMesh(const Mesh &m, const QMatrix4x4 &mvp,
@@ -1736,7 +1771,7 @@ void SimRendererWidget::buildShadowMap() {
   shadowReady_ =
       glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
   glBindTexture(GL_TEXTURE_2D, 0);
-  glBindFramebuffer(GL_FRAMEBUFFER, context()->defaultFramebufferObject());
+  glBindFramebuffer(GL_FRAMEBUFFER, sceneTarget());
   shadowRebuild_ = false;
   if (!shadowReady_)
     qInfo("[SimRenderer] shadow FBO incomplete -> shadows disabled.");
@@ -1913,10 +1948,17 @@ void SimRendererWidget::renderShadowPass(bool showWorld, bool showChunks,
     };
     if (showWorld)
       drawDepth(worldMesh_);
-    if (showChunks)
+    if (showChunks) {
+      // The terrain, and only the terrain, goes into the map pushed away from
+      // the sun: see kTerrainPushM.
+      progDepth_->setUniformValue(
+          ud_push_, -2.0f * terrainShadowPushM(std::max(-sunDir_.z(), 0.0f)) /
+                        csm_.info[ci].y());
       for (auto &kv : worldChunks_)
         if (kv.second->vertex_count)
           drawDepth(*kv.second);
+      progDepth_->setUniformValue(ud_push_, 0.0f);
+    }
     // Helipad platforms cast shadows too (each has its own model transform).
     if (helipadDisk_.vertex_count)
       for (const QVector3D &pad : helipads_) {
@@ -1948,7 +1990,7 @@ void SimRendererWidget::renderShadowPass(bool showWorld, bool showChunks,
 #endif
   glDisable(GL_SCISSOR_TEST);
 
-  glBindFramebuffer(GL_FRAMEBUFFER, context()->defaultFramebufferObject());
+  glBindFramebuffer(GL_FRAMEBUFFER, sceneTarget());
   glViewport(0, 0, fbW_, fbH_);
   shadowOn_ = true;
 }
@@ -2484,6 +2526,11 @@ void SimRendererWidget::updateFarTerrain(bool showChunks) {
                                   hasWorldMesh_ ? horizonZ_ : 0.0f);
   if (!showChunks || !farTerrain_.active())
     return;
+  // A frame-comparing test freezes the animation to make consecutive frames
+  // identical; the ring is built on a worker thread and lands one frame later or
+  // three, depending on how fast the frames are, so such a test holds it back.
+  if (animFrozenForTest_)
+    return;
   FarTerrain::Window w;
   w.chunkM = procgen::kStreamChunkM;
   w.minCx = w.minCy = INT_MAX;
@@ -2578,7 +2625,7 @@ void SimRendererWidget::drawVegetation(const QMatrix4x4 &view) {
   f.fogHeight = atmo_.fogHeightM;
   f.shadowTex = shadowTex_;
   f.shadowOn = shadowOn_;
-  f.defaultFbo = int(context()->defaultFramebufferObject());
+  f.defaultFbo = int(sceneTarget());
   f.viewportW = fbW_;
   f.viewportH = fbH_;
   veg_->draw(f);
@@ -2653,7 +2700,7 @@ void SimRendererWidget::drawWater(const QMatrix4x4 &view) {
   f.time = floraTime_;
   f.ripples = ripples_.get();
   f.ssr = waterSsr_;
-  f.sceneFbo = context()->defaultFramebufferObject();
+  f.sceneFbo = sceneTarget();
   f.viewW = fbW_;
   f.viewH = fbH_;
   f.sunIntensity = litSunInt_;

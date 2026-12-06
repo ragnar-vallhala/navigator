@@ -57,13 +57,20 @@ env:
   # The build needs a tag that carries nav-<ver>-Linux.deb, nav-<ver>-win64.zip
   # and SHA256SUMS (nav PR #11 and later; v1.4.0 is the first). A tag from
   # before that layout makes the fetch step FAIL with an explanation: that is
-  # intended, an unverifiable binary is not bundled.
-  NAV_VERSION: '1.4.0'
+  # intended, an unverifiable binary is not bundled. fetch-nav.sh checks each
+  # asset against the release's own SHA256SUMS.
+  NAV_VERSION: '1.6.0'
+  # SHA-256 of that release's two assets, pinned like VAYU_SDK_SHA256 below:
+  # fetch-nav.sh also checks them against the release's own SHA256SUMS, but a
+  # replaced asset together with replaced sums would pass that alone. Bump
+  # both with NAV_VERSION (they are in the release's SHA256SUMS).
+  NAV_LINUX_SHA256: 514e8087e6241d971f804cdb00b8a39cc94df7bc5f8efb15d6213c391ab1debf
+  NAV_WIN64_SHA256: 183f248040e8714995410c97346e0aaa9c56d665d994ba4068511ed1397e0924
   # Firmware the SITL module comes from: keep equal to VAYU_FW_VERSION in ci.yml.
-  VAYU_FW_VERSION: v0.4.0
+  VAYU_FW_VERSION: v0.6.0
   # SHA-256 of that release's SDK tarball (see the qt-build action): a release
   # asset can be replaced under the same tag. Bump it with VAYU_FW_VERSION.
-  VAYU_SDK_SHA256: 3d4b103b16e7e0ed1f4d7d67977ba6b073ee35d9987c08ecf4c0d0f729b17873
+  VAYU_SDK_SHA256: 93d41d25e56495e3e8413db1d7579e9e9941b1ea0465c8e2eeb569bcfb4b019f
 
 jobs:
   meta:
@@ -130,6 +137,7 @@ jobs:
           packages: >-
             cmake ninja-build curl file desktop-file-utils
             qt6-base-dev qt6-base-private-dev qt6-base-dev-tools qt6-serialport-dev
+            qt6-image-formats-plugins
             libgl1-mesa-dev libassimp-dev libpulse-dev
             libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
             libxcb-render-util0 libxcb-shape0 libxcb-xkb1
@@ -172,6 +180,9 @@ jobs:
           grep -q 'NAVIGATOR_HAS_SITL' navigator/build-rel/compile_commands.json \
             || { echo "SITL is off -- the SDK was not picked up"; exit 1; }
       - name: Fetch nav (pinned, checksum verified)
+        env:
+          NAV_SHA256: ${{ env.NAV_LINUX_SHA256 }}
+          NAV_REQUIRE_PIN: '1'
         run: tools/release/fetch-nav.sh linux "$NAV_VERSION" "$RUNNER_TEMP/nav"
       - name: Build the AppImage
         env:
@@ -243,6 +254,7 @@ jobs:
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-qt6-base
             mingw-w64-ucrt-x86_64-qt6-serialport
+            mingw-w64-ucrt-x86_64-qt6-imageformats
             git curl unzip
       - name: Configure + build (Release, GCS-only)
         # As the windows job of ci.yml; SITL needs a POSIX host.
@@ -254,6 +266,9 @@ jobs:
       - name: Bundle Navigator.exe with its Qt and runtime DLLs
         run: bash tools/windows/deploy-navigator-msys.sh "$PWD/build-win"
       - name: Fetch nav (pinned, checksum verified)
+        env:
+          NAV_SHA256: ${{ env.NAV_WIN64_SHA256 }}
+          NAV_REQUIRE_PIN: '1'
         run: tools/release/fetch-nav.sh windows "$NAV_VERSION" "$PWD/nav-win"
       - name: Licences and third-party notices
         env:

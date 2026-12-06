@@ -45,6 +45,7 @@
 #include <QPointer>
 #include <QPoint>
 
+#include "PostFx.h"
 #include "VegetationRenderer.h"
 #include "WaterRenderer.h"
 
@@ -428,6 +429,11 @@ public:
   // Test hook: stop the wind / wave / cloud clock so two frames of the same
   // scene are identical and a feature toggle can be compared pixel for pixel.
   void freezeAnimationForTest(bool on) { animFrozenForTest_ = on; }
+  // Test hooks for the far terrain ring: how many vertices have landed on the GPU,
+  // and a switch that skips drawing it (the geometry stays), so a frame with the
+  // ring can be compared with the same frame without it.
+  int farRingVertexCountForTest() const { return farMesh_.vertex_count; }
+  void setFarRingDrawnForTest(bool on) { farRingDrawnForTest_ = on; }
   // Where the eye is now (NED): the free-roam camera, the onboard / belly
   // camera on the airframe, else the third-person orbit eye (kept above the
   // ground, see orbitEye()).
@@ -516,6 +522,14 @@ public:
   void resetGlResources();
   // Count GL errors (glGetError) at the end of every frame into glErrorCount().
   void setGlErrorCheck(bool on) { glErrorCheck_ = on; }
+  // Post-processing (tone map, bloom, dither): on unless NAV_POSTFX=0. Off draws
+  // the scene straight to the window, exactly as before the stage existed.
+  void setPostFxEnabled(bool on) {
+    postFxOn_ = on;
+    update();
+  }
+  bool postFxEnabled() const { return postFxOn_; }
+  PostFx *postFx() const { return postFx_.get(); } // tunables: exposure, dither, bloom
   int glErrorCount() const { return glErrors_; }
 
 protected:
@@ -719,6 +733,13 @@ private:
   int ud_lightmvp_ = -1;
   int ud_cover_ = -1;
   int ud_push_ = -1;
+  // Post-processing (PostFx.h): the scene renders into postFx_'s float target
+  // and resolves onto the window framebuffer; sceneFbo_ is 0 when it is off.
+  std::unique_ptr<PostFx> postFx_;
+  bool postFxOn_ = PostFx::enabledByEnv(); // NAV_POSTFX=0 starts with it off
+  unsigned int sceneFbo_ = 0;
+  // Where the 3D scene is drawn: the post-fx target, else the window itself.
+  unsigned int sceneTarget() const;
   unsigned int shadowFbo_ = 0;
   unsigned int shadowTex_ = 0;   // atlas: cascades side by side (ShadowCascades.h)
   ShadowQuality shadowQuality_ = ShadowQuality::High;
@@ -775,6 +796,7 @@ private:
   // the grass wind — kept general so it survives with grass compiled out.
   float floraTime_ = 0.0f;
   bool animFrozenForTest_ = false;
+  bool farRingDrawnForTest_ = true;
   QMatrix4x4 lastVegVp_; // proj * view of the last vegetation pass (tests)
 
 #ifdef VAYU_SIM_GRASS

@@ -34,6 +34,11 @@ endfunction()
 
 # ---- Start-command retry / ACK state machine (header only) -----------------
 navigator_test(tst_command_retrier tst_command_retrier.cpp)
+navigator_test(tst_tile_order tst_tile_order.cpp)
+navigator_test(tst_server_backoff tst_server_backoff.cpp)
+navigator_test(tst_retry_after tst_retry_after.cpp)
+navigator_test(tst_elide_lines tst_elide_lines.cpp)
+navigator_test(tst_esri_key tst_esri_key.cpp)
 target_include_directories(tst_command_retrier PRIVATE ${SRC}/ui/widgets)
 
 # ---- Time-sync estimator (NTP offset/delay, jitter filter, skew) ----------
@@ -513,6 +518,20 @@ target_include_directories(tst_dronemodel PRIVATE ${SRC}/vsim)
 navigator_test(tst_shadow_cascades tst_shadow_cascades.cpp)
 target_include_directories(tst_shadow_cascades PRIVATE ${SRC}/vsim)
 
+# ---- Far cascade shadow edge through the real csmVisibility() (GL) ----------
+# Needs a real GL platform (xcb on an Xvfb, LIBGL_ALWAYS_SOFTWARE=1); skips on
+# the offscreen platform ctest uses.
+find_package(Qt6 REQUIRED COMPONENTS OpenGL)
+navigator_test(tst_shadow_edge tst_shadow_edge.cpp)
+target_include_directories(tst_shadow_edge PRIVATE ${SRC}/vsim)
+target_link_libraries(tst_shadow_edge PRIVATE Qt6::OpenGL)
+
+# A faceted, steep, sun-facing slope must not shade itself (and a real caster
+# still must shade). Same GL needs as tst_shadow_edge.
+navigator_test(tst_shadow_facets tst_shadow_facets.cpp)
+target_include_directories(tst_shadow_facets PRIVATE ${SRC}/vsim)
+target_link_libraries(tst_shadow_facets PRIVATE Qt6::OpenGL)
+
 # ---- Vegetation assets load from the embedded resource (no GL) ----------------
 navigator_test(tst_vegetation_assets tst_vegetation_assets.cpp)
 target_include_directories(tst_vegetation_assets PRIVATE ${SRC}/vsim)
@@ -523,27 +542,31 @@ target_link_libraries(tst_vegetation_assets PRIVATE navigator_vegetation)
 # the offscreen platform ctest uses, which crashes QOpenGLWidget/QOpenGLWindow.
 if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
   find_package(Qt6 REQUIRED COMPONENTS OpenGL OpenGLWidgets)
-  navigator_test(tst_sim_gl_context
-      tst_sim_gl_context.cpp
-      ${SRC}/vsim/SimRendererWidget.cpp ${SRC}/vsim/SimRendererWidget.h
-      ${SRC}/vsim/FarTerrain.cpp ${SRC}/vsim/FarTerrain.h
-      ${SRC}/vsim/TerrainMaterial.cpp ${SRC}/vsim/TerrainTextures.h
-      ${CMAKE_SOURCE_DIR}/resources/resources.qrc
-      ${SRC}/vsim/procgen/Noise.cpp ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp
-      ${SRC}/vsim/procgen/GroundCover.cpp
-      ${SRC}/ui/widgets/SimHudWidget.cpp ${SRC}/ui/widgets/SimHudWidget.h
-      ${SRC}/core/Units.cpp
-      ${SRC}/vsim/DroneModel.cpp)
-  target_include_directories(tst_sim_gl_context PRIVATE ${SRC}/vsim ${SRC}/ui/widgets ${VAYU_SITL_SDK})
-  target_link_libraries(tst_sim_gl_context PRIVATE Qt6::OpenGL Qt6::OpenGLWidgets)
-  if(NAVIGATOR_SIM_GRASS) # same renderer configuration as the app
-    target_sources(tst_sim_gl_context PRIVATE ${SRC}/vsim/GpuGrass.cpp)
-    target_compile_definitions(tst_sim_gl_context PRIVATE VAYU_SIM_GRASS=1)
-  endif()
-  target_sources(tst_sim_gl_context PRIVATE ${SRC}/vsim/VegetationRenderer.cpp ${SRC}/vsim/WaterRenderer.cpp ${SRC}/vsim/WaterRipples.cpp
-      ${SRC}/vsim/procgen/Vegetation.cpp ${SRC}/vsim/procgen/Noise.cpp
-      ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp ${SRC}/vsim/procgen/GroundCover.cpp)
-  target_link_libraries(tst_sim_gl_context PRIVATE navigator_vegetation)
+  # tst_sim_postfx: tone map / bloom / dither of the same renderer (PostFx.h).
+  foreach(_t tst_sim_gl_context tst_sim_postfx tst_far_ring_sky)
+    navigator_test(${_t}
+        ${_t}.cpp
+        ${SRC}/vsim/SimRendererWidget.cpp ${SRC}/vsim/SimRendererWidget.h
+        ${SRC}/vsim/PostFx.cpp ${SRC}/vsim/PostFx.h
+        ${SRC}/vsim/FarTerrain.cpp ${SRC}/vsim/FarTerrain.h
+        ${SRC}/vsim/TerrainMaterial.cpp ${SRC}/vsim/TerrainTextures.h
+        ${CMAKE_SOURCE_DIR}/resources/resources.qrc
+        ${SRC}/vsim/procgen/Noise.cpp ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp
+        ${SRC}/vsim/procgen/GroundCover.cpp
+        ${SRC}/ui/widgets/SimHudWidget.cpp ${SRC}/ui/widgets/SimHudWidget.h
+        ${SRC}/core/Units.cpp
+        ${SRC}/vsim/DroneModel.cpp)
+    target_include_directories(${_t} PRIVATE ${SRC}/vsim ${SRC}/ui/widgets ${VAYU_SITL_SDK})
+    target_link_libraries(${_t} PRIVATE Qt6::OpenGL Qt6::OpenGLWidgets)
+    if(NAVIGATOR_SIM_GRASS) # same renderer configuration as the app
+      target_sources(${_t} PRIVATE ${SRC}/vsim/GpuGrass.cpp)
+      target_compile_definitions(${_t} PRIVATE VAYU_SIM_GRASS=1)
+    endif()
+    target_sources(${_t} PRIVATE ${SRC}/vsim/VegetationRenderer.cpp ${SRC}/vsim/WaterRenderer.cpp ${SRC}/vsim/WaterRipples.cpp
+        ${SRC}/vsim/procgen/Vegetation.cpp ${SRC}/vsim/procgen/Noise.cpp
+        ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp ${SRC}/vsim/procgen/GroundCover.cpp)
+    target_link_libraries(${_t} PRIVATE navigator_vegetation)
+  endforeach()
 
   # Colliders match the rendered size (no GL context needed).
   navigator_test(tst_vegetation_scale
@@ -561,6 +584,7 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
       tst_vegetation_render.cpp
       ${SRC}/vsim/FarTerrain.cpp ${SRC}/vsim/FarTerrain.h
       ${SRC}/vsim/SimRendererWidget.cpp ${SRC}/vsim/SimRendererWidget.h
+      ${SRC}/vsim/PostFx.cpp ${SRC}/vsim/PostFx.h
       ${SRC}/vsim/VegetationRenderer.cpp ${SRC}/vsim/WaterRenderer.cpp ${SRC}/vsim/WaterRipples.cpp
       ${SRC}/vsim/TerrainMaterial.cpp ${SRC}/vsim/TerrainTextures.h
       ${CMAKE_SOURCE_DIR}/resources/resources.qrc
@@ -810,12 +834,30 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
       ${SRC}/protocol/CommandCodec.cpp ${SRC}/protocol/CommandCodec.h
       ${SRC}/core/crc.cpp)
   target_include_directories(tst_sim_restart PRIVATE
-      ${SRC}/vsim ${SRC}/ui/widgets ${VAYU_SITL_SDK})
+      ${SRC}/vsim ${SRC}/ui/widgets ${SRC}/core ${VAYU_SITL_SDK})
   target_link_libraries(tst_sim_restart PRIVATE navlink_codec)
   if(WIN32)
     target_link_libraries(tst_sim_restart PRIVATE winmm)
   endif()
   set_tests_properties(tst_sim_restart PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;VAYU_SITL_MODULE=${CMAKE_BINARY_DIR}/libvayu_sitl${CMAKE_SHARED_MODULE_SUFFIX}"
+      TIMEOUT 120)
+
+  navigator_test(tst_sim_arm_refusal
+      tst_sim_arm_refusal.cpp
+      ${SRC}/vsim/SitlModule.cpp ${SRC}/vsim/SitlModule.h
+      ${SRC}/vsim/VfsDir.cpp ${SRC}/vsim/VfsDir.h
+      ${SRC}/vsim/SimWorker.cpp ${SRC}/vsim/SimWorker.h
+      ${SRC}/vsim/procgen/TreeColliderWindow.cpp
+      ${SRC}/protocol/CommandCodec.cpp ${SRC}/protocol/CommandCodec.h
+      ${SRC}/core/crc.cpp)
+  target_include_directories(tst_sim_arm_refusal PRIVATE
+      ${SRC}/vsim ${SRC}/ui/widgets ${SRC}/core ${VAYU_SITL_SDK})
+  target_link_libraries(tst_sim_arm_refusal PRIVATE navlink_codec)
+  if(WIN32)
+    target_link_libraries(tst_sim_arm_refusal PRIVATE winmm)
+  endif()
+  set_tests_properties(tst_sim_arm_refusal PROPERTIES
       ENVIRONMENT "QT_QPA_PLATFORM=offscreen;VAYU_SITL_MODULE=${CMAKE_BINARY_DIR}/libvayu_sitl${CMAKE_SHARED_MODULE_SUFFIX}"
       TIMEOUT 120)
 endif()
@@ -876,6 +918,31 @@ if(TARGET navigator_workspace)
         Qt6::OpenGLWidgets)
 endif()
 
+# ---- One title per panel: the dock tab says it, the panel does not repeat it
+if(TARGET navigator_workspace)
+    navigator_test(tst_panel_titles tst_panel_titles.cpp
+        ${SRC}/ui/widgets/AttitudePanel.cpp
+        ${SRC}/ui/widgets/AttitudeWidget.cpp
+        ${SRC}/ui/widgets/Drone3DWidget.cpp
+        ${SRC}/ui/widgets/ImuPanel.cpp
+        ${SRC}/ui/widgets/LogPanel.cpp
+        ${SRC}/ui/widgets/VGauge.cpp
+        ${SRC}/ui/widgets/RealTimeGraph.cpp
+        ${SRC}/core/Logger.cpp
+        ${SRC}/core/ui/Buttons.h
+        ${SRC}/core/Theme.cpp)
+    target_include_directories(tst_panel_titles PRIVATE ${SRC}/ui/widgets)
+    target_link_libraries(tst_panel_titles PRIVATE Qt6::OpenGLWidgets)
+endif()
+
+# ---- The IMU panel says why it has no data instead of five NA tiles --------
+navigator_test(tst_imu_no_data tst_imu_no_data.cpp
+    ${SRC}/ui/widgets/ImuPanel.cpp
+    ${SRC}/ui/widgets/VGauge.cpp
+    ${SRC}/ui/widgets/RealTimeGraph.cpp
+    ${SRC}/core/Theme.cpp)
+target_include_directories(tst_imu_no_data PRIVATE ${SRC}/ui/widgets)
+
 # ---- FAULT_STATUS: faults model, router decode, panel badge ---------------
 navigator_test(tst_faults
     tst_faults.cpp
@@ -917,6 +984,110 @@ navigator_test(tst_web_mercator
     tst_web_mercator.cpp
 )
 target_include_directories(tst_web_mercator PRIVATE ${SRC}/core)
+
+# ---- PMTiles v3 reader: header, tile ids, directories, lookup ---------------
+find_package(ZLIB REQUIRED)
+navigator_test(tst_pmtiles
+    tst_pmtiles.cpp
+    ${SRC}/core/PmTiles.cpp
+)
+target_include_directories(tst_pmtiles PRIVATE ${SRC}/core)
+target_link_libraries(tst_pmtiles PRIVATE ZLIB::ZLIB)
+
+# ---- PMTiles source: opens an archive over a RangeReader, serves tiles ------
+navigator_test(tst_pmtiles_source
+    tst_pmtiles_source.cpp
+    ${SRC}/core/PmTilesSource.cpp
+    ${SRC}/core/PmTiles.cpp
+)
+target_include_directories(tst_pmtiles_source PRIVATE ${SRC}/core)
+target_link_libraries(tst_pmtiles_source PRIVATE ZLIB::ZLIB)
+
+# ---- HTTP Range reader over a local test server ----------------------------
+navigator_test(tst_http_range_reader
+    tst_http_range_reader.cpp
+    ${SRC}/core/HttpRangeReader.cpp
+    ${SRC}/core/TileCache.cpp
+    ${SRC}/core/AsyncTileCache.cpp
+)
+target_include_directories(tst_http_range_reader PRIVATE ${SRC}/core)
+target_link_libraries(tst_http_range_reader PRIVATE Qt6::Network)
+
+# ---- Map panel tile retry: wait rules, and the widget against a flaky server -
+navigator_test(tst_map_tile_retry
+    tst_map_tile_retry.cpp
+    ${SRC}/ui/widgets/MapWidget.cpp
+    ${SRC}/core/HttpRangeReader.cpp
+    ${SRC}/core/TileCache.cpp
+    ${SRC}/core/AsyncTileCache.cpp
+    ${SRC}/core/PmTilesSource.cpp
+    ${SRC}/core/PmTiles.cpp
+)
+target_include_directories(tst_map_tile_retry PRIVATE ${SRC}/core)
+target_link_libraries(tst_map_tile_retry PRIVATE Qt6::Network ZLIB::ZLIB)
+
+navigator_test(tst_map_archive_down
+    tst_map_archive_down.cpp
+    ${SRC}/ui/widgets/MapWidget.cpp
+    ${SRC}/core/HttpRangeReader.cpp
+    ${SRC}/core/TileCache.cpp
+    ${SRC}/core/AsyncTileCache.cpp
+    ${SRC}/core/PmTilesSource.cpp
+    ${SRC}/core/PmTiles.cpp
+)
+target_include_directories(tst_map_archive_down PRIVATE ${SRC}/core)
+target_link_libraries(tst_map_archive_down PRIVATE Qt6::Network ZLIB::ZLIB)
+
+navigator_test(tst_map_tile_order
+    tst_map_tile_order.cpp
+    ${SRC}/ui/widgets/MapWidget.cpp
+    ${SRC}/core/HttpRangeReader.cpp
+    ${SRC}/core/TileCache.cpp
+    ${SRC}/core/AsyncTileCache.cpp
+    ${SRC}/core/PmTilesSource.cpp
+    ${SRC}/core/PmTiles.cpp
+)
+target_include_directories(tst_map_tile_order PRIVATE ${SRC}/core)
+target_link_libraries(tst_map_tile_order PRIVATE Qt6::Network ZLIB::ZLIB)
+
+navigator_test(tst_map_hybrid
+    tst_map_hybrid.cpp
+    ${SRC}/ui/widgets/MapWidget.cpp
+    ${SRC}/core/HttpRangeReader.cpp
+    ${SRC}/core/TileCache.cpp
+    ${SRC}/core/AsyncTileCache.cpp
+    ${SRC}/core/PmTilesSource.cpp
+    ${SRC}/core/PmTiles.cpp
+)
+target_include_directories(tst_map_hybrid PRIVATE ${SRC}/core)
+target_link_libraries(tst_map_hybrid PRIVATE Qt6::Network ZLIB::ZLIB)
+
+navigator_test(tst_map_start
+    tst_map_start.cpp
+    ${SRC}/ui/widgets/MapWidget.cpp
+    ${SRC}/core/HttpRangeReader.cpp
+    ${SRC}/core/TileCache.cpp
+    ${SRC}/core/AsyncTileCache.cpp
+    ${SRC}/core/PmTilesSource.cpp
+    ${SRC}/core/PmTiles.cpp
+)
+target_include_directories(tst_map_start PRIVATE ${SRC}/core)
+target_link_libraries(tst_map_start PRIVATE Qt6::Network ZLIB::ZLIB)
+
+# ---- Size-capped persistent tile bytes cache (own files, range responses) ---
+navigator_test(tst_tilecache
+    tst_tilecache.cpp
+    ${SRC}/core/TileCache.cpp
+)
+target_include_directories(tst_tilecache PRIVATE ${SRC}/core)
+
+# ---- The tile cache on its own thread -------------------------------------
+navigator_test(tst_asynctilecache
+    tst_asynctilecache.cpp
+    ${SRC}/core/TileCache.cpp
+    ${SRC}/core/AsyncTileCache.cpp
+)
+target_include_directories(tst_asynctilecache PRIVATE ${SRC}/core)
 
 # ---- GPS_RAW: decode through the router and the status text ----------------
 navigator_test(tst_gps_raw
@@ -1039,3 +1210,20 @@ if(TARGET Navigator AND TARGET navigator_workspace)
   target_link_libraries(tst_panel_real_min PRIVATE ${_pr_lib})
   set_tests_properties(tst_panel_real_min PROPERTIES TIMEOUT 120)
 endif()
+
+# ---- WebP decode: Qt's qwebp plugin must be installed ------------------------
+# The hillshade overlay is WebP. Fails on a build host without the Qt
+# image-formats plugins (Linux CI, Windows CI) before a release ships without.
+navigator_test(tst_webp_decode
+    tst_webp_decode.cpp
+    ${SRC}/core/PmTilesSource.cpp
+    ${SRC}/core/PmTiles.cpp
+)
+target_include_directories(tst_webp_decode PRIVATE ${SRC}/core)
+target_link_libraries(tst_webp_decode PRIVATE ZLIB::ZLIB)
+target_compile_definitions(tst_webp_decode PRIVATE
+    NAV_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+
+# ---- Shadow quality setting: default and save/load round-trip (no GL) -------
+navigator_test(tst_shadow_quality_setting tst_shadow_quality_setting.cpp)
+target_include_directories(tst_shadow_quality_setting PRIVATE ${SRC}/vsim)

@@ -82,6 +82,8 @@ public:
   static constexpr float kOverlapM = 24.0f; // ring starts this far inside the window
   static constexpr float kSkirtM = 12.0f;    // wall hanging below the ring's edge
   static constexpr float kSkirtGapM = 0.05f; // ...just outside the clip rectangle
+  // coversEye(): the finest ring's reach beyond the window
+  static constexpr float kEyeMarginM = 48.0f;
   static constexpr float kBlendM = 48.0f;  // ring heights: meshed surface -> raw field
 
   // The field to sample (null disables the ring and drops the geometry).
@@ -100,6 +102,18 @@ public:
   // The loaded window [x0, y0, x1, y1] (NED xy): the renderer discards the ring
   // inside it, where the chunks are drawn. Empty (x1 <= x0) when unbuilt.
   const float *clipRect() const { return clip_; }
+
+  // True when the ring is a sane thing to look through from (x, y): the eye is in
+  // the loaded window or within the finest ring's reach of it. The cell size
+  // doubles with distance from the window, so an eye far outside sits among
+  // 100-400 m cells, and in a hollow (a pond, a valley floor) the coarse
+  // triangles pass above it and fill the sky. The streamer keeps the window on
+  // the camera, so this only fails while the window is catching up.
+  bool coversEye(float x, float y) const {
+    return clip_[2] > clip_[0] && x > clip_[0] - kEyeMarginM &&
+           x < clip_[2] + kEyeMarginM && y > clip_[1] - kEyeMarginM &&
+           y < clip_[3] + kEyeMarginM;
+  }
 
   // NED z of the terrain under (x, y), i.e. the fog reference height; `fallback`
   // when there is no field.

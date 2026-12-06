@@ -46,6 +46,7 @@
 #include "core/GpsStatus.h"
 #include <QPointer>
 #include "Drone3DWidget.h"   // Added
+#include "NavState.h" // ArmTracker: what the vehicle did vs what the UI shows
 #include "TelemetryEngine.h" // owns DroneProtocol + the VehicleState store
 #include "TimeSyncEstimator.h" // NTP clock-sync filter for the time-sync handshake
 #include "ImuPanel.h"
@@ -67,6 +68,7 @@ namespace params {
 class ParamService;
 class ParamApplier;
 }
+class StatePill;
 class QToolBar;
 class DockShell;
 class QAction;
@@ -213,6 +215,7 @@ private:
   // battery alert above is only the fallback for an FC that never sends it.
   FailsafeStatusData m_lastFailsafe{};
   bool m_failsafeSeen = false;
+  failsafe::ArmRefusalAnnouncer m_armRefusal; // one announcement per change
   void announceFailsafe(const FailsafeStatusData &now, bool armed);
   void openBatteryCalibration();
   // XFER file upload (battery calibration). Only a real vehicle link is used:
@@ -269,8 +272,8 @@ private:
   QLabel *m_yawStd = nullptr;
 
   // ---- System-state pill on the attitude page (firmware state, not connection) ----
-  QLabel *m_statusLabel = nullptr;
-  QLabel *m_flightModeLabel =
+  StatePill *m_statusLabel = nullptr;
+  StatePill *m_flightModeLabel =
       nullptr; // STABILISE / ACRO pill (+ RC/GCS source)
 
   // ---- Back-end ----
@@ -317,7 +320,9 @@ private:
   static constexpr int kSyncFastMs = 400; // acquisition period until locked
 
   // ---- State ----
-  bool m_armed = false;
+  bool m_armed =
+      false; // the UI rule (navstate::armed): ARMED, IN_AIR, FAILSAFE
+  navstate::ArmTracker m_armTrack; // ARMED / IN_AIR reached, for events
   params::ParamService *m_params = nullptr; // the vehicle parameter service
 #ifdef NAVIGATOR_HAS_SITL
   params::ParamApplier *m_applier = nullptr; // the autotune Apply writes through it

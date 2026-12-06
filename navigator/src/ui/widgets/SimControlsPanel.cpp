@@ -18,6 +18,7 @@
 
 #include "FlowLayout.h"
 #include "SimPanelsCommon.h"
+#include "../../vsim/ShadowQualitySetting.h"
 #include "../../vsim/SimRendererWidget.h"
 #include "../../vsim/VegetationRenderer.h"
 
@@ -581,6 +582,31 @@ void SimulatorWidget::buildSimControls(QWidget *host) {
   wqRow->addWidget(wqCombo);
   wqRow->addStretch();
   sv->addLayout(wqRow);
+
+  auto *sqRow = new QHBoxLayout();
+  sqRow->addWidget(new QLabel(tr("Shadow quality:"), simBody));
+  auto *sqCombo = new QComboBox(simBody);
+  sqCombo->addItem(tr("High (cascaded)"),
+                   static_cast<int>(vsim::ShadowQuality::High));
+  sqCombo->addItem(tr("Low (near only)"),
+                   static_cast<int>(vsim::ShadowQuality::Low));
+  sqCombo->setCurrentIndex(
+      std::max(0, sqCombo->findData(
+                      static_cast<int>(vsim::loadShadowQuality(QSettings())))));
+  sqCombo->setToolTip(
+      tr("Sun shadows in the 3D views. High uses three shadow cascades that "
+         "reach about 800 m with soft seams; Low uses one small map over the "
+         "nearest 150 m and is much cheaper. Applies immediately."));
+  connect(sqCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+          [this, sqCombo] {
+            QSettings s;
+            vsim::saveShadowQuality(s, static_cast<vsim::ShadowQuality>(
+                                           sqCombo->currentData().toInt()));
+            applyShadowQuality();
+          });
+  sqRow->addWidget(sqCombo);
+  sqRow->addStretch();
+  sv->addLayout(sqRow);
   auto *treesChk = new QCheckBox(tr("Trees"), simBody);
   treesChk->setChecked(vsim::VegetationRenderer::treesEnabledByConfig());
   treesChk->setToolTip(

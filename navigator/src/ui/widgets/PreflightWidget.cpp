@@ -112,6 +112,7 @@ PreflightWidget::PreflightWidget(QWidget *parent) : QWidget(parent) {
   lay->addWidget(m_disabledBanner);
 
   auto *scroll = new QScrollArea(this);
+  m_scroll = scroll;
   scroll->setWidgetResizable(true);
   scroll->setFrameShape(QFrame::NoFrame);
   // Everything scrolls together: the check rows, then the (collapsed) settings.
@@ -152,12 +153,25 @@ void PreflightWidget::setChecks(const QVector<preflight::Check> &checks) {
           "border-radius: 4px; padding: 4px; }")
           .arg(bannerColour(m_verdict)));
 
+  // Same checks as before, only their values moved: update the rows where they
+  // are. Rebuilding them shrinks the scroll area for a moment and the view
+  // would snap back to the top, away from the settings below.
+  bool sameShape = checks.size() == m_rowWidgets.size();
+  for (int i = 0; sameShape && i < checks.size(); ++i)
+    sameShape = m_rowWidgets[i].id == checks[i].id;
+  if (sameShape) {
+    for (int i = 0; i < checks.size(); ++i)
+      fillRow(m_rowWidgets[i], checks[i]);
+    return;
+  }
+
   // Drop the old rows (everything but the trailing stretch) and build anew.
   while (m_rows->count() > 1) {
     QLayoutItem *it = m_rows->takeAt(0);
     delete it->widget();
     delete it;
   }
+  m_rowWidgets.clear();
   m_rowCount = 0;
   for (const preflight::Check &c : checks) {
     auto *row = new QWidget;
@@ -167,24 +181,30 @@ void PreflightWidget::setChecks(const QVector<preflight::Check> &checks) {
 
     auto *dot = new QFrame(row);
     dot->setFixedSize(12, 12);
-    dot->setStyleSheet(
-        QStringLiteral("QFrame { background: %1; border-radius: 6px; }")
-            .arg(QString::fromLatin1(colourFor(c.status))));
     h->addWidget(dot, 0, Qt::AlignTop);
 
     auto *text = new QLabel(row);
     text->setWordWrap(true);
     text->setTextFormat(Qt::RichText);
-    text->setText(
-        QStringLiteral("<b>%1</b>%2<br><span style=\"color:#9AA4B2\">%3</span>")
-            .arg(c.name.toHtmlEscaped(),
-                 c.required ? QString() : QObject::tr(" (optional)"),
-                 c.detail.toHtmlEscaped()));
-    text->setToolTip(c.detail);
     h->addWidget(text, 1);
 
+    const Row r{c.id, dot, text};
+    fillRow(r, c);
+    m_rowWidgets.push_back(r);
     m_rows->insertWidget(m_rowCount++, row);
   }
+}
+
+void PreflightWidget::fillRow(const Row &r, const preflight::Check &c) const {
+  r.dot->setStyleSheet(
+      QStringLiteral("QFrame { background: %1; border-radius: 6px; }")
+          .arg(QString::fromLatin1(colourFor(c.status))));
+  r.text->setText(
+      QStringLiteral("<b>%1</b>%2<br><span style=\"color:#9AA4B2\">%3</span>")
+          .arg(c.name.toHtmlEscaped(),
+               c.required ? QString() : QObject::tr(" (optional)"),
+               c.detail.toHtmlEscaped()));
+  r.text->setToolTip(c.detail);
 }
 
 void PreflightWidget::buildSettings(QVBoxLayout *lay) {

@@ -604,6 +604,38 @@ private slots:
     QVERIFY2(sameScene(low, capture(rig.r), &why), why);
   }
 
+  // The shadow quality setting reaches a live renderer: Low then High changes
+  // the frame, and going back to Low returns the same frame. SHADOWQ_DUMP=<dir>
+  // writes the frames as PNGs.
+  void shadowQualityAppliesToALiveRenderer() {
+    Rig rig;
+    QVERIFY(rig.showDocked());
+    QCOMPARE(rig.r->shadowQuality(), vsim::ShadowQuality::High); // the default
+    rig.r->setSun(18.0f, 250.0f); // low sun: long shadows from the obstacles
+    rig.r->setShadowQuality(vsim::ShadowQuality::Low);
+    const Views low = capture(rig.r);
+    rig.r->setShadowQuality(vsim::ShadowQuality::High);
+    const Views high = capture(rig.r);
+    QCOMPARE(rig.r->glErrorCount(), 0);
+    QCOMPARE(rig.r->shadowQuality(), vsim::ShadowQuality::High);
+    QVERIFY2(distinctColours(low.mesh) >= 40 &&
+                 distinctColours(high.mesh) >= 40,
+             "shadow frame is blank");
+    const QString dump = qEnvironmentVariable("SHADOWQ_DUMP");
+    if (!dump.isEmpty()) {
+      low.mesh.save(dump + "/low-mesh.png");
+      low.chunk.save(dump + "/low-chunk.png");
+      high.mesh.save(dump + "/high-mesh.png");
+      high.chunk.save(dump + "/high-chunk.png");
+    }
+    const float diff = meanDiff(signature(low.mesh), signature(high.mesh));
+    qInfo("shadow Low vs High meanDiff over the mesh: %.3f", double(diff));
+    QVERIFY2(diff > 1.0f, "High shadows look the same as Low: not applied");
+    rig.r->setShadowQuality(vsim::ShadowQuality::Low);
+    const char *why = nullptr;
+    QVERIFY2(sameScene(low, capture(rig.r), &why), why);
+  }
+
   // The polar grid of a water body: valid indices, deepest at the centre,
   // exactly the carved bowl's depth profile, nothing past the rim scale.
   void waterMeshFollowsTheBowl() {
@@ -816,6 +848,10 @@ private slots:
     QVERIFY(rig.r->waterRenderer()->ssrActive());
     QVERIFY(rig.r->waterRenderer()->sceneCaptures() >= 1);
     QVERIFY(!rig.r->waterRenderer()->ssrBroken());
+    // The capture's colour is float exactly when the post-fx scene target is: a blit out
+    // of a multisampled float source into RGBA8 is a GL error on strict drivers.
+    QCOMPARE(rig.r->waterRenderer()->sceneCaptureIsFloat(),
+             rig.r->postFxEnabled() && rig.r->postFx()->floatTarget());
     QCOMPARE(rig.r->glErrorCount(), 0);
     const qint64 withSsr = bandDiff(off2, on);
     QVERIFY2(withSsr > 1000, qPrintable(QString("ssr diff=%1").arg(withSsr)));

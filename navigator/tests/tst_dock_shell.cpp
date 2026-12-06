@@ -29,6 +29,7 @@
 #include <QLabel>
 #include <QMainWindow>
 #include <QScopeGuard>
+#include <QSet>
 #include <QMenu>
 #include <QMenuBar>
 #include <QSettings>
@@ -323,6 +324,25 @@ private slots:
 
   // Ctrl+1..6, 8 of the old View menu: each key is a built-in workspace, the
   // Workspaces menu hosts the shortcut, and pressing the key switches to it.
+  // The status bar says "Ctrl+1-9 navigate": the workspace keys and the two
+  // Tools entries MainWindow binds (Ctrl+7 Calibration, Ctrl+9 Gyro Notch)
+  // must cover all nine, with no key used twice.
+  void theStatusBarHintMatchesTheBoundKeys() {
+    QSet<int> digits = {7, 9}; // MainWindow's Calibration and Gyro Notch
+    for (const auto &w : DockShell::workspaceShortcuts()) {
+      QVERIFY(w.key.startsWith(QLatin1String("Ctrl+")));
+      bool ok = false;
+      const int d = w.key.mid(5).toInt(&ok);
+      QVERIFY2(ok, qPrintable(w.key));
+      QVERIFY2(!digits.contains(d), qPrintable(w.key)); // not twice
+      digits.insert(d);
+    }
+    QSet<int> all;
+    for (int d = 1; d <= 9; ++d)
+      all.insert(d);
+    QCOMPARE(digits, all);
+  }
+
   void shortcutsMapToTheOldViewOrder() {
     const QStringList order = {"Fly", "RC channels", "Motors", "Control loop",
                                "Packets", "Sim", "Kernel perf"};
@@ -363,6 +383,28 @@ private slots:
     // Ctrl+7 (Calibration) and Ctrl+9 stay outside the workspace keys.
     for (QAction *c : ws->actions())
       QVERIFY(c->shortcut() != QKeySequence("Ctrl+7") && c->shortcut() != QKeySequence("Ctrl+9"));
+  }
+
+  // Workspaces > Reset layout is the menu's only reset entry now; it must say
+  // so out loud (the window shows the "Layout reset" toast on this signal).
+  void workspacesResetLayoutEntryAnnouncesItself() {
+    Fixture f;
+    auto *bar = new QMenuBar; // owned by the window
+    f.win.setMenuBar(bar);
+    f.shell->addMenus(bar, nullptr);
+    QMenu *ws = menuNamed(bar, "&Workspaces");
+    QVERIFY(ws);
+    QAction *reset = nullptr;
+    for (QAction *c : ws->actions())
+      if (c->text() == "Reset &layout")
+        reset = c;
+    QVERIFY(reset);
+    QSignalSpy spy(f.shell, &DockShell::layoutReset);
+    reset->trigger();
+    QCOMPARE(spy.count(), 1);
+    // The direct call (the palette command) is the window's: no second toast.
+    f.shell->resetLayout();
+    QCOMPARE(spy.count(), 1);
   }
 
   // Without the simulator panel (no SITL build) Ctrl+6 is not bound.
@@ -434,7 +476,8 @@ private slots:
   }
 
   // A panel the new layout lacks is hidden, not destroyed, and comes back with
-  // its state; a floated panel is docked again by the next switch.
+  // its state; a floated panel comes back floating (the arrangement is kept),
+  // and Reset docks it again.
   void droppedPanelsAreHiddenAndComeBack() {
     Fixture f;
     auto *wm = f.shell->workspaces();
@@ -456,10 +499,14 @@ private slots:
     QVERIFY(!imu->isVisible());
     QVERIFY(wm->load("Fly"));
     QVERIFY(b->panelState("imu").visible);
-    QVERIFY(!b->panelState("imu").floating);
+    QVERIFY(b->panelState("imu").floating); // as it was arranged
     QCOMPARE(imu->property("keep").toInt(), 42);
-    QTest::qWait(30);
-    QVERIFY(imu->isVisible());
+    // A floating window restored from a remembered layout is shown a moment
+    // later (it is not before the event loop has run).
+    QTRY_VERIFY_WITH_TIMEOUT(imu->isVisible(), 3000);
+    wm->resetLayout();
+    QVERIFY(b->panelState("imu").visible);
+    QVERIFY(!b->panelState("imu").floating);
   }
 
   void switchNeverResizesTheWindow() {

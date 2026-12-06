@@ -129,6 +129,39 @@ private slots:
     QCOMPARE(FlightEventLog::countEvents(p), 8);
   }
 
+  // The arm event names the vehicle's state, and FAILSAFE is its own event:
+  // a log reader must be able to tell ARMED / IN_AIR from a vehicle that went
+  // STANDBY -> FAILSAFE without ever arming.
+  void armAndFailsafeNameTheState() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString p = dir.filePath("ev-2026-12-02_10-00-00.jsonl");
+    FlightEventLog log;
+    QVERIFY(log.open(p, header()));
+    QVERIFY(log.arm(1000, true, "ARMED"));
+    QVERIFY(log.failsafe(2000, "STANDBY", false));
+    QVERIFY(log.failsafe(3000, "IN_AIR", true));
+    QVERIFY(log.failsafe(4000, {}, false));
+    QVERIFY(log.arm(5000, false, "STANDBY"));
+    QVERIFY(log.arm(6000, true)); // no state known: null, never omitted
+    log.close();
+    const QList<QJsonObject> ev = FlightEventLog::readEvents(p);
+    QCOMPARE(ev.size(), 7);
+    QCOMPARE(ev[1]["kind"].toString(), QString("arm"));
+    QCOMPARE(ev[1]["armed"].toBool(), true);
+    QCOMPARE(ev[1]["nav_state"].toString(), QString("ARMED"));
+    QCOMPARE(ev[2]["kind"].toString(), QString("failsafe"));
+    QCOMPARE(ev[2]["from"].toString(), QString("STANDBY"));
+    QCOMPARE(ev[2]["while_armed"].toBool(), false);
+    QCOMPARE(ev[3]["from"].toString(), QString("IN_AIR"));
+    QCOMPARE(ev[3]["while_armed"].toBool(), true);
+    QVERIFY(ev[4]["from"].isNull());
+    QVERIFY(ev[4].contains("while_armed"));
+    QCOMPARE(ev[5]["armed"].toBool(), false);
+    QCOMPARE(ev[5]["nav_state"].toString(), QString("STANDBY"));
+    QVERIFY(ev[6].contains("nav_state"));
+    QVERIFY(ev[6]["nav_state"].isNull());
+  }
   void missingHeaderValuesAreNullNotOmitted() {
     QTemporaryDir dir;
     const QString p = dir.filePath("ev-x.jsonl");

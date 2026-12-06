@@ -40,7 +40,9 @@
 #include "CommandCodec.h"
 #include "CommandRetrier.h"
 #include "SimWorker.h"
+#include "SitlArmReady.h"
 #include "SitlModule.h"
+#include "SitlRcPty.h"
 
 #include "navlink_msgs.h"
 
@@ -88,41 +90,7 @@ void onUart2(void *, const uint8_t *data, size_t n) {
   navlink_parser_push(&g_parser, &g_handlers, data, n);
 }
 
-// ---- RC through a pty, the way RcBridge feeds the firmware ----------------
-class RcPty {
-public:
-  bool open(QString *slave) {
-    fd_ = ::posix_openpt(O_RDWR | O_NOCTTY);
-    if (fd_ < 0 || ::grantpt(fd_) != 0 || ::unlockpt(fd_) != 0)
-      return false;
-    *slave = QString::fromLocal8Bit(::ptsname(fd_));
-    th_ = std::thread([this] {
-      while (!stop_.load()) {
-        char buf[96];
-        const int n = std::snprintf(buf, sizeof buf, "%d,%d,%d,%d,%d,%d\n",
-                                    roll.load(), pitch.load(), thr.load(),
-                                    yaw.load(), arm.load(), ch6.load());
-        if (::write(fd_, buf, size_t(n)) < 0) { /* nobody reading yet */ }
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-      }
-    });
-    return true;
-  }
-  ~RcPty() {
-    stop_.store(true);
-    if (th_.joinable())
-      th_.join();
-    if (fd_ >= 0)
-      ::close(fd_);
-  }
-  std::atomic<int> roll{1500}, pitch{1500}, thr{1000}, yaw{1500}, arm{1000},
-      ch6{1500};
-
-private:
-  int fd_ = -1;
-  std::atomic<bool> stop_{false};
-  std::thread th_;
-};
+using sitltest::RcPty; // tests/SitlRcPty.h
 
 struct Sample {
   quint64 tick;
@@ -207,6 +175,7 @@ void TstSimRestart::initTestCase() {
   g_handlers = navlink_handlers_t{};
   g_handlers.on_command_ack = &onAck;
   g_handlers.on_time_sync = &onTimeSync;
+  g_handlers.on_failsafe_status = &sitltest::onFailsafeStatus;
   ready_ = true;
 }
 
@@ -399,7 +368,19 @@ void TstSimRestart::stopStartTwice() {
              qPrintable(tag + ": flight-mode command did not end ACK OK"));
 
     const int feeders = openersOf(slave_); // checked after the arm window
-    // ---- arm: switch up with the throttle low arms once and stays armed
+    // ---- arm: switch up with the throttle low arms once and stays armed.
+    // The FC decides an arm on the switch's UP EDGE only, and a refusal latches
+    // until the switch goes down and up again. The switch has been down since
+    // Start, so wait until the FC itself reports no refusal (preflight needs a
+    // still window and a baro sample first), then raise it. Not a fixed sleep:
+    // how long that takes depends on the engine and the machine.
+    {
+      qint64 waited = 0;
+      const QString why = sitltest::waitFcReadyToArm(20000, &waited);
+      QVERIFY2(why.isEmpty(), qPrintable(tag + ": " + why));
+      qInfo("%s: FC ready to arm after %lld ms", tag.constData(),
+            (long long)waited);
+    }
     rc_.arm.store(2000);
     QTest::qWait(500); // let the firmware take it
     const std::vector<Sample> armed = window(2.0);

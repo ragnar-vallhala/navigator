@@ -152,8 +152,15 @@ bool FlightEventLog::mode(qint64 tUs, const QString &from, const QString &to,
                    {"source", strOrNull(source)}});
 }
 
-bool FlightEventLog::arm(qint64 tUs, bool armed) {
-  return writeObj(tUs, "arm", {{"armed", armed}});
+bool FlightEventLog::arm(qint64 tUs, bool armed, const QString &navState) {
+  return writeObj(tUs, "arm",
+                  {{"armed", armed}, {"nav_state", strOrNull(navState)}});
+}
+
+bool FlightEventLog::failsafe(qint64 tUs, const QString &from,
+                              bool whileArmed) {
+  return writeObj(tUs, "failsafe",
+                  {{"from", strOrNull(from)}, {"while_armed", whileArmed}});
 }
 
 bool FlightEventLog::fault(qint64 tUs, const QString &id, bool active,

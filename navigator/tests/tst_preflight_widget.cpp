@@ -24,8 +24,13 @@
 #include "PreflightSettings.h"
 
 #include <QCheckBox>
+#include <QFile>
+#include <QFileInfo>
+#include <QRegularExpression>
 #include <QDoubleSpinBox>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QThread>
 
 extern "C" {
@@ -169,6 +174,8 @@ private slots:
   void theStandingLineShowsAndHides();
   void applyIsLockedWhileArmed();
   void theStatusBarLineStandsApartFromThePanel();
+  void theStatusBarNamesTheRealProtocolAndKeys();
+  void aScrolledViewStaysPutWhileValuesUpdate();
 };
 
 void TstPreflightWidget::showsTheDefaultLimitsBeforeAVehicleReports() {
@@ -326,6 +333,67 @@ void TstPreflightWidget::applyIsLockedWhileArmed() {
   p.w.setArmed(false);
   QVERIFY(p.w.applyButton()->isEnabled());
   QVERIFY(p.w.applyToolTip().isEmpty());
+}
+
+void TstPreflightWidget::aScrolledViewStaysPutWhileValuesUpdate() {
+  const auto make = [](double accel) {
+    QVector<preflight::Check> v;
+    for (int i = 0; i < 10; ++i) {
+      preflight::Check c;
+      c.id = QStringLiteral("c%1").arg(i);
+      c.name = QStringLiteral("Check %1").arg(i);
+      c.status = preflight::Status::Pass;
+      c.detail = QStringLiteral("value %1").arg(accel + i);
+      v.push_back(c);
+    }
+    return v;
+  };
+  PreflightWidget w;
+  w.setFixedSize(320, 220);
+  w.show();
+  w.setChecks(make(1.0));
+  QVERIFY(QTest::qWaitForWindowExposed(&w));
+  QScrollBar *bar = w.scrollArea()->verticalScrollBar();
+  QTRY_VERIFY(bar->maximum() > 0); // the list is taller than the window
+  bar->setValue(bar->maximum());
+  const int at = bar->value();
+  QVERIFY(at > 0);
+  // The live values change at the render rate: the view must not move.
+  for (int i = 0; i < 5; ++i) {
+    w.setChecks(make(2.0 + i));
+    QCOMPARE(bar->value(), at);
+    QCOMPARE(w.rowCount(), 10);
+  }
+  // A different set of checks is a rebuild, and still shows every row.
+  QVector<preflight::Check> fewer = make(1.0);
+  fewer.removeLast();
+  w.setChecks(fewer);
+  QCOMPARE(w.rowCount(), 9);
+}
+
+void TstPreflightWidget::theStatusBarNamesTheRealProtocolAndKeys() {
+  MainStatusBar bar;
+  const QString info = bar.info();
+  QCOMPARE(info, MainStatusBar::infoText().trimmed());
+  // The NavLink library release, read here from navlink/nav.toml itself: not
+  // the wire protocol byte (2) the codec calls NAVLINK_VERSION.
+  QFile toml(QFileInfo(QStringLiteral(__FILE__)).absolutePath() +
+             QStringLiteral("/../../navlink/nav.toml"));
+  QVERIFY2(toml.open(QIODevice::ReadOnly | QIODevice::Text),
+           qPrintable(toml.fileName()));
+  const QRegularExpressionMatch m =
+      QRegularExpression(
+          QStringLiteral("^version\\s*=\\s*\"(\\d+\\.\\d+\\.\\d+)\""),
+          QRegularExpression::MultilineOption)
+          .match(QString::fromUtf8(toml.readAll()));
+  QVERIFY(m.hasMatch());
+  QVERIFY2(info.contains(QStringLiteral("NavLink v%1 ").arg(m.captured(1))),
+           qPrintable(info));
+  QVERIFY2(
+      !info.contains(QStringLiteral("NavLink v%1 ").arg(int(NAVLINK_VERSION))),
+      qPrintable(info));
+  QVERIFY2(info.contains(QStringLiteral("Ctrl+1‑9")), qPrintable(info));
+  QVERIFY2(!info.contains(QStringLiteral("Ctrl+1‑8")), qPrintable(info));
 }
 
 void TstPreflightWidget::theStatusBarLineStandsApartFromThePanel() {

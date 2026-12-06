@@ -56,13 +56,27 @@ inline bool reopenDue(int &wait_ms, int step_ms, int period_ms) {
   return true;
 }
 
+// No link to report to the firmware. The fault-injected link loss always
+// counts. A selected input device that is missing or vanished counts only
+// while RC is enabled: with RC off nothing is read from it, so the sim sends
+// neutral frames (switch down) and the firmware leaves FAILSAFE.
+inline bool noSignalNow(bool linkLost, bool enabled, bool sourceLost,
+                        bool uartLost) {
+  return linkLost || (enabled && (sourceLost || uartLost));
+}
+
+// Neutral arm channel: switch down. The firmware leaves FAILSAFE only once it
+// sees frames with the arm switch low, so a sim with RC off must say "down"
+// (a mid value 1500 kept it in FAILSAFE for ever); it can never arm.
+constexpr int kNeutralArmUs = 1000;
+
 // Arm channel in us. `mapped` is the already-resolved mapped/disabled value.
 // Returns -1 while there is no link (no arm may be emitted at all).
 //  - link lost / source lost: never arm (no frame is sent).
 //  - RC disabled, or no input source (`hasSource` false: nothing selected, or
 //    UART selected but not connected): the override is ignored too; the frame
-//    stays neutral (arm 1500, throttle low) so neither "RC off" nor "no input
-//    device" can ever arm the vehicle.
+//    stays neutral (arm switch down, throttle low) so neither "RC off" nor "no
+//    input device" can ever arm the vehicle.
 //  - otherwise: override -1 = mapped, 0 = force disarm, 1 = force arm.
 inline int resolveArm(bool noSignal, bool enabled, bool hasSource,
                       int armOverride, int mapped) {

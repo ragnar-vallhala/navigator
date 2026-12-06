@@ -96,6 +96,40 @@ private slots:
     }
   }
 
+  // A denied ARM carries the vehicle's own reason; a code this build does not
+  // know is shown as such, with its number, never dropped.
+  void aDeniedArmSaysWhy() {
+    QCOMPARE(acktext::ackFailure(NAVLINK_MSGID_CMD_ARM, 2,
+                                 NAVLINK_ARM_REFUSAL_ESTIMATOR_DEGRADED),
+             QStringLiteral("ARM refused by the vehicle (denied): "
+                            "estimator degraded"));
+    QCOMPARE(acktext::ackFailure(NAVLINK_MSGID_CMD_ARM, 1,
+                                 NAVLINK_ARM_REFUSAL_THROTTLE_NOT_MIN),
+             QStringLiteral("ARM refused by the vehicle (temporarily "
+                            "rejected): throttle not at minimum"));
+    QCOMPARE(acktext::ackFailure(NAVLINK_MSGID_CMD_ARM, 2,
+                                 NAVLINK_ARM_REFUSAL_GPS_NOT_READY),
+             QStringLiteral("ARM refused by the vehicle (denied): "
+                            "GPS not ready"));
+    // A code far past the named ones is a reason a newer vehicle reports; this
+    // build has no words for it.
+    QCOMPARE(acktext::ackFailure(NAVLINK_MSGID_CMD_ARM, 2, 200),
+             QStringLiteral("ARM refused by the vehicle (denied): "
+                            "reason unknown (code 200)"));
+    // No reason known (none received, or the vehicle says none): as before.
+    QCOMPARE(
+        acktext::ackFailure(NAVLINK_MSGID_CMD_ARM, 2, NAVLINK_ARM_REFUSAL_NONE),
+        QStringLiteral("ARM refused by the vehicle (denied)"));
+    // The reason belongs to ARM only: not added to a DISARM or a mode change.
+    QCOMPARE(acktext::ackFailure(NAVLINK_MSGID_CMD_DISARM, 2,
+                                 NAVLINK_ARM_REFUSAL_NO_RC_SIGNAL),
+             QStringLiteral("DISARM refused by the vehicle (denied)"));
+    // And nothing to say when the ARM was accepted, whatever the reason was.
+    QVERIFY(acktext::ackFailure(NAVLINK_MSGID_CMD_ARM, 0,
+                                NAVLINK_ARM_REFUSAL_GPS_NOT_READY)
+                .isEmpty());
+  }
+
   void refusedCommandsSayWhy() {
     QCOMPARE(acktext::ackFailure(NAVLINK_MSGID_CMD_ARM, 2),
              QStringLiteral("ARM refused by the vehicle (denied)"));

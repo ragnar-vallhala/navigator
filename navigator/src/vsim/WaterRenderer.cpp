@@ -405,8 +405,19 @@ void WaterRenderer::bindRipples(const WaterRipples *r) {
 bool WaterRenderer::captureScene(unsigned srcFbo, int w, int h) {
   if (ssrBroken_ || w <= 0 || h <= 0)
     return false;
+  // An error raised before the capture is not the capture's: take it off the
+  // queue (it would otherwise be read back below as the capture's own, and the
+  // frame's error count would never see it) and hand it to takePriorErrors().
+  while (glGetError() != GL_NO_ERROR)
+    ++priorErrors_;
   glBindFramebuffer(GL_READ_FRAMEBUFFER, srcFbo);
-  if (!sceneFbo_ || w != sceneW_ || h != sceneH_) {
+  // The blit cannot convert formats when the source is multisampled, so the capture's
+  // colour has to be float exactly when the source's is (the post-fx scene target).
+  GLint ctype = 0;
+  glGetFramebufferAttachmentParameteriv(GL_READ_FRAMEBUFFER, srcFbo ? GL_COLOR_ATTACHMENT0 : GL_BACK,
+                                        GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE, &ctype);
+  const bool srcFloat = glGetError() == GL_NO_ERROR && ctype == GL_FLOAT;
+  if (!sceneFbo_ || w != sceneW_ || h != sceneH_ || srcFloat != sceneFloat_) {
     // Match the source's depth format (the default framebuffer names its
     // attachments GL_DEPTH / GL_STENCIL, an FBO GL_DEPTH_ATTACHMENT / ...).
     GLint ds = 0, ss = 0;
@@ -429,7 +440,9 @@ bool WaterRenderer::captureScene(unsigned srcFbo, int w, int h) {
     const bool packed = fmt == GL_DEPTH24_STENCIL8 || fmt == GL_DEPTH32F_STENCIL8;
     glGenTextures(1, &sceneColor_);
     glBindTexture(GL_TEXTURE_2D, sceneColor_);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, srcFloat ? GL_RGBA16F : GL_RGBA8, w, h, 0, GL_RGBA,
+                 srcFloat ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, nullptr);
+    sceneFloat_ = srcFloat;
     glGenTextures(1, &sceneDepth_);
     glBindTexture(GL_TEXTURE_2D, sceneDepth_);
     glTexImage2D(GL_TEXTURE_2D, 0, GLint(fmt), w, h, 0, packed ? GL_DEPTH_STENCIL : GL_DEPTH_COMPONENT,
@@ -483,6 +496,7 @@ void WaterRenderer::freeScene() {
     glDeleteTextures(1, &sceneDepth_);
   sceneFbo_ = sceneColor_ = sceneDepth_ = 0;
   sceneW_ = sceneH_ = 0;
+  sceneFloat_ = false;
 }
 
 void WaterRenderer::draw(const WaterFrame &f) {

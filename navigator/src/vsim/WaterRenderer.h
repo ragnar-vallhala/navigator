@@ -45,6 +45,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 class QOpenGLShaderProgram;
@@ -129,9 +130,13 @@ public:
   int rippleUploads() const { return rippleUploads_; }
   // Scene copies taken for reflections so far, and whether the last draw used
   // them (tests). A failed blit turns the feature off for good (sky only).
+  bool sceneCaptureIsFloat() const { return sceneFloat_; }
   int sceneCaptures() const { return sceneCaptures_; }
   bool ssrActive() const { return ssrActive_; }
   bool ssrBroken() const { return ssrBroken_; }
+  // GL errors found on the queue when a scene capture began (raised by earlier
+  // draws, not by the capture); returns them and resets the count.
+  int takePriorErrors() { return std::exchange(priorErrors_, 0); }
 
 private:
   void uploadMesh();
@@ -151,8 +156,10 @@ private:
   unsigned sceneFbo_ = 0, sceneColor_ = 0, sceneDepth_ = 0;
   int sceneW_ = 0, sceneH_ = 0;
   unsigned sceneDepthFmt_ = 0;
+  bool sceneFloat_ = false; // the capture colour is RGBA16F (the source's is float)
   int sceneCaptures_ = 0;
   bool ssrActive_ = false, ssrBroken_ = false;
+  int priorErrors_ = 0;
 };
 
 } // namespace vsim

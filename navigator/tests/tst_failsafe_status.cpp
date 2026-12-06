@@ -35,8 +35,11 @@ private slots:
   void armRefusalAloneIsNotAnAlarm();
   void unknownRefusalCodeIsStillARefusal();
   void everyKnownRefusalHasText();
+  void preflightRefusalsAreNamedAsTheFcNamesThem();
   void pilotTookOverAndUntrustedAreShown();
   void alarmFollowsLevelOrLanding();
+  void anArmRefusalIsAnnouncedOnceThenAgainOnlyWhenTheReasonChanges();
+  void noRefusalIsInEffectWhileArmedAndResetMakesTheNextNews();
   void fcOwnsTheBatteryAlertOnlyWithCells();
   void announceOnLevelUpOrLandingStart();
   void announceWhenANewLandingCauseJoins();
@@ -76,8 +79,7 @@ void TstFailsafeStatus::battLevelTexts() {
            QStringLiteral("Battery critical, landing"));
   FailsafeStatusData w{};
   w.battLevel = NAVLINK_BATT_LEVEL_WARN;
-  QCOMPARE(failsafe::statusLine(true, true, w),
-           QStringLiteral("Battery low"));
+  QCOMPARE(failsafe::statusLine(true, true, w), QStringLiteral("Battery low"));
 }
 
 void TstFailsafeStatus::unknownBattLevelIsNotOk() {
@@ -127,10 +129,9 @@ void TstFailsafeStatus::armRefusalShownOnlyWhileDisarmed() {
   s.armRefusal = NAVLINK_ARM_REFUSAL_THROTTLE_NOT_MIN;
   // Disarmed: the pilot needs the reason.
   QCOMPARE(failsafe::statusLine(true, false, s),
-           QStringLiteral("Arm refused: throttle not at minimum"));
+           QStringLiteral("Not ready to arm: throttle not at minimum"));
   // Armed or in flight the FC always reads THROTTLE_NOT_MIN: true, useless.
-  QCOMPARE(failsafe::statusLine(true, true, s),
-           QStringLiteral("Failsafe: OK"));
+  QCOMPARE(failsafe::statusLine(true, true, s), QStringLiteral("Failsafe: OK"));
 }
 
 void TstFailsafeStatus::armRefusalAloneIsNotAnAlarm() {
@@ -144,17 +145,45 @@ void TstFailsafeStatus::unknownRefusalCodeIsStillARefusal() {
   s.armRefusal = 200; // a reason a newer FC added at the end of the list
   const QString line = failsafe::statusLine(true, false, s);
   QVERIFY(line != QStringLiteral("Failsafe: OK"));
-  QVERIFY(line.contains(QStringLiteral("reason unknown")));
+  QVERIFY(line.contains(QStringLiteral("reason unknown (code 200)")));
 }
 
 void TstFailsafeStatus::everyKnownRefusalHasText() {
   for (uint8_t c = NAVLINK_ARM_REFUSAL_SWITCH_NOT_DOWN;
-       c <= NAVLINK_ARM_REFUSAL_BATTERY_LOW; ++c) {
+       c <= NAVLINK_ARM_REFUSAL_GPS_NOT_READY; ++c) {
     const QString t = failsafe::armRefusalText(c);
     QVERIFY2(!t.isEmpty(), qPrintable(QString::number(c)));
     QVERIFY2(!t.contains(QStringLiteral("unknown")), qPrintable(t));
   }
   QCOMPARE(failsafe::armRefusalText(NAVLINK_ARM_REFUSAL_NONE), QString());
+}
+
+void TstFailsafeStatus::preflightRefusalsAreNamedAsTheFcNamesThem() {
+  // vayu firmware arm_refusal_reason; shown on the status line while disarmed.
+  const struct {
+    uint8_t code;
+    const char *text;
+  } want[] = {
+      {NAVLINK_ARM_REFUSAL_NOT_LEVEL, "not level"},
+      {NAVLINK_ARM_REFUSAL_ACC_MAGNITUDE, "accelerometer reads off 1 g"},
+      {NAVLINK_ARM_REFUSAL_NOT_STILL, "not still"},
+      {NAVLINK_ARM_REFUSAL_NO_BARO, "no barometer reading"},
+      {NAVLINK_ARM_REFUSAL_GYRO_OFFSET, "gyro offset not learned"},
+      {NAVLINK_ARM_REFUSAL_PREFLIGHT_STARTING, "preflight checks starting"},
+      {NAVLINK_ARM_REFUSAL_GPS_NOT_READY, "GPS not ready"},
+  };
+  for (const auto &w : want) {
+    FailsafeStatusData s{};
+    s.armRefusal = w.code;
+    QCOMPARE(failsafe::armRefusalText(w.code), QString::fromLatin1(w.text));
+    QCOMPARE(failsafe::statusLine(true, false, s),
+             QStringLiteral("Not ready to arm: ") +
+                 QString::fromLatin1(w.text));
+    QVERIFY(!failsafe::isAlarm(s)); // a refusal alone is not an alarm
+  }
+  // A code far past the list is still a refusal, with no name.
+  QVERIFY(
+      failsafe::armRefusalText(200).contains(QStringLiteral("reason unknown")));
 }
 
 void TstFailsafeStatus::pilotTookOverAndUntrustedAreShown() {
@@ -240,6 +269,56 @@ void TstFailsafeStatus::doNotAnnounceTheSameOrAnEasingState() {
   FailsafeStatusData ref2{};
   ref2.armRefusal = NAVLINK_ARM_REFUSAL_NO_IMU_SAMPLES;
   QVERIFY(!failsafe::shouldAnnounce(ref, ref2));
+}
+
+// What MainWindow does at every FAILSAFE_STATUS message: a refusal that stays
+// (the switch stays up) is announced once, a changed reason again, a cleared
+// one never, and a new one after the clear is news again.
+void TstFailsafeStatus::
+    anArmRefusalIsAnnouncedOnceThenAgainOnlyWhenTheReasonChanges() {
+  using namespace failsafe;
+  const uint8_t seq[] = {
+      NAVLINK_ARM_REFUSAL_NONE,
+      NAVLINK_ARM_REFUSAL_SWITCH_NOT_DOWN, // starts: say it
+      NAVLINK_ARM_REFUSAL_SWITCH_NOT_DOWN, // 1 Hz, same: silent
+      NAVLINK_ARM_REFUSAL_SWITCH_NOT_DOWN,
+      NAVLINK_ARM_REFUSAL_THROTTLE_NOT_MIN, // reason changed: say it
+      NAVLINK_ARM_REFUSAL_THROTTLE_NOT_MIN,
+      NAVLINK_ARM_REFUSAL_NONE, // cleared: silent
+      NAVLINK_ARM_REFUSAL_NONE,
+      NAVLINK_ARM_REFUSAL_THROTTLE_NOT_MIN, // new one after a clear: say it
+  };
+  const QString expect[] = {
+      QString(),
+      QStringLiteral("Not ready to arm: arm switch not down"),
+      QString(),
+      QString(),
+      QStringLiteral("Not ready to arm: throttle not at minimum"),
+      QString(),
+      QString(),
+      QString(),
+      QStringLiteral("Not ready to arm: throttle not at minimum")};
+  ArmRefusalAnnouncer a;
+  for (size_t i = 0; i < sizeof seq; ++i) {
+    FailsafeStatusData s;
+    s.armRefusal = seq[i];
+    QCOMPARE(a.next(/*armed=*/false, s), expect[i]);
+  }
+}
+
+void TstFailsafeStatus::
+    noRefusalIsInEffectWhileArmedAndResetMakesTheNextNews() {
+  using namespace failsafe;
+  FailsafeStatusData s;
+  s.armRefusal = NAVLINK_ARM_REFUSAL_SWITCH_NOT_DOWN;
+  ArmRefusalAnnouncer a;
+  QVERIFY(a.next(true, s).isEmpty());   // armed: a refusal means nothing
+  QVERIFY(!a.next(false, s).isEmpty()); // disarmed with it: news
+  QVERIFY(a.next(false, s).isEmpty());  // same again: silent
+  a.reset();                            // messages stopped, then came back
+  QVERIFY(!a.next(false, s).isEmpty());
+  QVERIFY(a.next(true, s).isEmpty());   // armed again clears it
+  QVERIFY(!a.next(false, s).isEmpty()); // and disarming with it is news again
 }
 
 QTEST_MAIN(TstFailsafeStatus)

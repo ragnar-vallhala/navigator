@@ -27,9 +27,11 @@
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QFormLayout;
 class QListWidget;
 class QPushButton;
 class QSpinBox;
+class QTimer;
 class QVBoxLayout;
 
 // WorldEditorWidget — the "World" tab's environment + aerodynamics, plus a
@@ -61,6 +63,14 @@ public:
   // Control messages the engine did not recognise (pose proto v6). A non-zero
   // count after the GPS controls were used means a module older than the SDK.
   void setEngineIgnoredCount(uint32_t n);
+
+  // What to do with hand-placed obstacles when a preset would replace them.
+  enum class ObstacleChoice { Replace, Keep, Cancel };
+  // Asked before a preset pick replaces obstacles the user placed or edited.
+  // The default shows a dialog; a test sets its own answer.
+  void setObstacleAsker(std::function<ObstacleChoice(int count)> ask);
+  // Apply a pending terrain/seed edit now instead of waiting for the delay.
+  void flushPendingApply();
 
   // Procedural-world settings (biome, seed, size, field, flora, look, preset id)
   // as a compact JSON string, using the same keys as the .vworld export. Used
@@ -119,8 +129,37 @@ private:
   void buildWindSection(QVBoxLayout *root);
   void buildBaroSection(QVBoxLayout *root);
   void buildGpsSection(QVBoxLayout *root);
-  void buildProceduralSection(QVBoxLayout *root);
-  void buildProceduralTuningSection(QVBoxLayout *root);
+  void buildTerrainSection(QVBoxLayout *root);
+  void buildLooksSection(QVBoxLayout *root);
+  void buildPhysicsSection(QVBoxLayout *root);
+  // A terrain/seed edit reaches the world after a short pause, so dragging a
+  // knob does not rebuild the mesh on every step.
+  void scheduleApply();
+  // A spinbox bound to a float in cfg_. An edit marks the preset "(modified)"
+  // and schedules the live apply; it is refreshed from cfg_ by setConfig.
+  QDoubleSpinBox *addKnob(QFormLayout *form, const QString &label, double lo,
+                          double hi, int dec, double step, float *ref,
+                          const QString &suffix);
+  // Ask about obstacles, then apply preset `id` at the current seed. Records one
+  // undo step. False if cancelled or unknown.
+  bool pickPreset(const QString &id);
+  // Undo works on what the world last APPLIED, not on cfg_ (which already holds
+  // an edit that is still waiting for its pause).
+  void recordUndo();       // the last applied state becomes the undo step
+  void markApplied();      // cfg_ is now what the world shows
+  void noteObstacleEdit(); // placed/changed by hand: marks it, one undo step
+  void recomputeEditMarks(); // "edited" and "modified" from the config itself
+  // The picked preset as applyWorldPreset makes it (cached per id and seed):
+  // what "modified" and "edited obstacles" are measured against. Null for
+  // Custom and saved worlds.
+  const vsim::WorldConfig *presetRef();
+  bool terrainKnobsModified();
+  void updateKnobVisibility(); // Mountains does nothing on a dune world
+  bool obstaclesAreTheirs() const;
+  ObstacleChoice askAboutObstacles();
+  void undoLastChange();
+  void resetToPreset();
+  void refreshModifiedMark(); // "<preset> (modified)" + Reset
   void buildWorldMeshSection(QVBoxLayout *root);
   void buildObstacleSection(QVBoxLayout *root);
   void syncConfigToUi();
@@ -206,10 +245,27 @@ private:
 
   // Procedural world controls (Phase 0). Biome "None" = off (use imported
   // mesh); selecting a biome generates and takes precedence.
+  // "World source": Generated (procedural, data "endless") or Mesh file (data "").
   QComboBox *procBiome_ = nullptr;
   QString lastPreset_; // preset id/seed at the last apply or load
   quint32 lastPresetSeed_ = 0;
   QComboBox *procPreset_ = nullptr; // world preset (biome + terrain + obstacles)
+  QPushButton *resetBtn_ = nullptr; // back to the preset's own terrain
+  QPushButton *diceBtn_ = nullptr;  // new random seed
+  QPushButton *undoBtn_ = nullptr;  // one step back after a preset/seed change
+  QTimer *applyTimer_ = nullptr;
+  bool modified_ = false;      // a knob differs from the picked preset
+  bool obstaclesEdited_ = false; // the user placed or changed an obstacle
+  bool haveUndo_ = false;
+  bool pending_ = false; // an edit is waiting for its pause
+  vsim::WorldConfig presetRef_;
+  QString presetRefId_;
+  quint32 presetRefSeed_ = 0;
+  bool presetRefOk_ = false;
+  QDoubleSpinBox *mountainsSpin_ = nullptr;
+  vsim::WorldConfig undoCfg_;
+  vsim::WorldConfig applied_; // the config the world last applied
+  std::function<ObstacleChoice(int)> askObstacles_;
   QPushButton *savePresetBtn_ = nullptr;
   QPushButton *delPresetBtn_ = nullptr;
   int builtinPresetCount_ = 0; // procPreset_ entries before the user presets

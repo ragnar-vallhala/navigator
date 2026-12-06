@@ -106,6 +106,22 @@ inline bool fresh(qint64 lastMs, qint64 nowMs) {
   return lastMs != 0 && nowMs >= lastMs && (nowMs - lastMs) < kFreshMs;
 }
 
+// FAILSAFE_STATUS comes at 1 Hz (and at once on a change), so it needs a window
+// longer than the 1 s the fast feeds get: a window equal to the send period
+// flips every FC-derived line to "unknown" on any gap of a second (jitter, the
+// sim's pacing, one dropped frame). 3.5 periods rides out two missed frames.
+constexpr long long kFailsafeFreshMs = 3500;
+
+// True while the FC's last FAILSAFE_STATUS may still be believed: one arrived
+// within kFailsafeFreshMs AND the link is live, by the same 1 s ATT/IMU rule as
+// everything else. The longer window never keeps a dead link reading "checks
+// OK": a link that stops makes this false after about a second.
+inline bool failsafeFresh(const VehicleState &v, qint64 nowMs) {
+  const bool inWindow = v.lastFailsafeMs != 0 && nowMs >= v.lastFailsafeMs &&
+                        (nowMs - v.lastFailsafeMs) < kFailsafeFreshMs;
+  return inWindow && (fresh(v.lastAttMs, nowMs) || fresh(v.lastImuMs, nowMs));
+}
+
 inline Check make(const char *id, const QString &name, Status s,
                   const QString &detail, bool required = true) {
   return {QString::fromLatin1(id), name, s, detail, required};
@@ -196,7 +212,7 @@ inline Check checkBaro(const VehicleState &v, qint64 now) {
 
 inline Check checkBattery(const VehicleState &v, qint64 now) {
   const QString n = QStringLiteral("Battery");
-  const bool fsFresh = fresh(v.lastFailsafeMs, now);
+  const bool fsFresh = failsafeFresh(v, now);
   if (fsFresh && v.failsafe.cells > 0) {
     // The FC has a battery to judge: its level is the decision.
     const QString d =
@@ -262,7 +278,7 @@ inline Check checkGps(const VehicleState &v, qint64 now,
   const QString d = gpsstatus::statusLine(true, v.gps, v.failsafe.flags);
   if (!gpsstatus::hasPosition(v.gps))
     return make("gps", n, Status::Fail, d, false);
-  if (fresh(v.lastFailsafeMs, now) &&
+  if (failsafeFresh(v, now) &&
       (v.failsafe.flags & NAVLINK_FAILSAFE_FLAGS_GPS_UNTRUSTED))
     return make("gps", n, Status::Fail, d, false);
   if (v.gps.sats < lim.gpsMinSats ||
@@ -291,7 +307,7 @@ inline Check checkState(const VehicleState &v) {
 // The FC's own verdict on an arm request, the last word.
 inline Check checkArmRefusal(const VehicleState &v, qint64 now) {
   const QString n = QStringLiteral("FC arm permission");
-  if (!fresh(v.lastFailsafeMs, now))
+  if (!failsafeFresh(v, now))
     return make("fcarm", n, Status::Unknown,
                 QStringLiteral("no FC safety status (older firmware?)"));
   if (failsafe::isLanding(v.failsafe))

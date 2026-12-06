@@ -131,6 +131,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   // The dock host is the window: every page is a dock panel, laid out by the
   // workspace system (DockShell). There is no other layout.
   m_dock = new DockShell(this);
+  connect(m_dock, &DockShell::layoutReset, this,
+          [this] { Notify::info(this, tr("Layout reset")); });
   connect(m_dock, &DockShell::layoutProblem, this,
           [this](const QString &t) { Notify::warn(this, t); });
 
@@ -163,6 +165,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
                                                   now == SourceState::Fc);
             }
             refreshConnectionPill();
+            // The in-app sim has no transport and so no connection edge: the
+            // preflight settings are applicable there from the source state.
+            if (m_preflightWidget)
+              m_preflightWidget->setConnected(
+                  now == SourceState::Sim ||
+                  (now == SourceState::Fc && (m_serialOpen || m_udpOpen)));
             updateExportEnabled();
             refreshXferAvailability();
           });
@@ -285,7 +293,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   // A refused ARM / DISARM / flight-mode command is shown, not only logged.
   connect(proto, &DroneProtocol::commandAckReceived, this,
           [this](quint32 command, quint8 /*reqSeq*/, quint8 result) {
-            const QString why = acktext::ackFailure(command, result);
+            // The vehicle's latest reason an arm would be refused (from its
+            // FAILSAFE_STATUS, about 1 Hz), so a denied ARM says why.
+            const QString why = acktext::ackFailure(
+                command, result,
+                m_failsafeSeen ? m_lastFailsafe.armRefusal
+                               : uint8_t(NAVLINK_ARM_REFUSAL_NONE));
             if (why.isEmpty())
               return;
             m_logPanel->appendLog(QStringLiteral("[GCS] ") + why);
@@ -885,10 +898,6 @@ void MainWindow::buildMenuBar() {
     disarm->setIcon(ui::svgIcon(ui::Icon::Arm));
     flightMenu->addAction(disarm);
   }
-  flightMenu->addSeparator();
-  flightMenu->addAction(m_cmds->add(
-      "flight.runCalib", "&Run Calibration…", "Flight", QKeySequence(),
-      CmdContext::Always, [this] { showCalibration(); }));
 
   // ---- Tools ----
   QMenu *toolsMenu = menu->addMenu("&Tools");
@@ -957,9 +966,9 @@ void MainWindow::buildMenuBar() {
 
   // ---- Window ----
   QMenu *windowMenu = menu->addMenu("&Window");
-  windowMenu->addAction(m_cmds->add(
-      "window.resetLayout", "&Reset Layout", "Window", QKeySequence(),
-      CmdContext::Always, [this] { resetLayout(); }));
+  // Reset layout lives in Workspaces; the command stays for the palette.
+  m_cmds->add("window.resetLayout", "&Reset Layout", "Window", QKeySequence(),
+              CmdContext::Always, [this] { resetLayout(); });
   windowMenu->addAction(fullscreen);
   m_windowMenuAction = windowMenu->menuAction();
 
@@ -1590,6 +1599,8 @@ void MainWindow::setConnected(bool on) {
   CommandCodec::resetTarget(); // the next heartbeat picks the vehicle
   m_foreignSysid = -1;
   updateExportEnabled();
+  if (m_imuPanel)
+    m_imuPanel->setLinkUp(on);
 
   // Page-level gating: any page whose actions only make sense with a
   // live serial link is told to disable its action surface here.
@@ -1603,7 +1614,8 @@ void MainWindow::setConnected(bool on) {
   if (m_gyroNotchWidget)
     m_gyroNotchWidget->setConnected(on);
   if (m_preflightWidget)
-    m_preflightWidget->setConnected(on);
+    // The in-app sim has no transport, so a transport edge says nothing about it.
+    m_preflightWidget->setConnected(on || m_source.state() == SourceState::Sim);
 
   if (m_toolbar)
     m_toolbar->setConnected(on, m_currentPort);
@@ -1794,8 +1806,7 @@ void MainWindow::onUiTimer() {
       s.lastBatteryMs != 0 && (nowMs - s.lastBatteryMs) < kTelemetryStaleMs;
   // FAILSAFE_STATUS: what the FC itself decided. Fresh = one arrived recently;
   // never before the first (that reads "unknown", not OK).
-  const bool fsFresh =
-      s.lastFailsafeMs != 0 && (nowMs - s.lastFailsafeMs) < kTelemetryStaleMs;
+  const bool fsFresh = preflight::failsafeFresh(s, nowMs);
   if (m_batteryCalibDialog) {
     // Counts are evidence of the divider whether or not a pack is PRESENT.
     const uint8_t f = s.battery.flags;
@@ -1844,6 +1855,8 @@ void MainWindow::onUiTimer() {
   if (fsFresh) {
     if (m_source.state() != SourceState::Replay)
       announceFailsafe(s.failsafe, s.armed);
+    else
+      m_armRefusal.reset();
     m_lastFailsafe = s.failsafe;
     m_failsafeSeen = true;
     m_motorWidget->setFailsafe(
@@ -1852,6 +1865,7 @@ void MainWindow::onUiTimer() {
         failsafe::isAlarm(s.failsafe));
   } else {
     m_failsafeSeen = false;
+    m_armRefusal.reset(); // the next refusal is news
     m_motorWidget->setFailsafe(tr("unknown"), false);
   }
   // Preflight checklist: judged from the same snapshot. While replaying a log
@@ -1913,10 +1927,20 @@ void MainWindow::onUiTimer() {
 
   // Sparse pills + arm state — edge-guarded so we only restyle on change.
   if (feedActive) {
+    // What the vehicle did on this state change, as opposed to what the arm UI
+    // below shows: FAILSAFE counts as armed there (DISARM stays available), but
+    // STANDBY -> FAILSAFE never armed, so it is no arm event.
+    navstate::ArmEdges edges;
     if (!s.vehicleState.isEmpty() && s.vehicleState != m_lastPushedState) {
       const bool enteringFailsafe = s.vehicleState.contains("FAILSAFE") &&
                                     !m_lastPushedState.contains("FAILSAFE");
+      const QString leftState = m_lastPushedState;
       m_lastPushedState = s.vehicleState;
+      edges = m_armTrack.updateByName(s.vehicleState);
+#ifdef NAVIGATOR_HAS_SITL
+      if (edges.failsafe && m_simulatorWidget)
+        m_simulatorWidget->noteFailsafe(leftState, edges.failsafeWhileArmed);
+#endif
       applyVehicleStatePill(s.vehicleState);
       if (m_calibrationWidget)
         m_calibrationWidget->setVehicleState(s.vehicleState);
@@ -1925,24 +1949,31 @@ void MainWindow::onUiTimer() {
         Notify::error(this, tr("FAILSAFE"));
       }
     }
+    // The arm UI: buttons, locks, the faults panel. FAILSAFE counts as armed.
     if (s.armed != m_armed) {
       m_armed = s.armed;
       refreshXferAvailability();
-#ifdef NAVIGATOR_HAS_SITL
-      if (m_simulatorWidget)
-        m_simulatorWidget->noteArmed(m_armed);
-#endif
       if (m_faultsPanel)
         m_faultsPanel->setArmed(m_armed);
       if (m_toolbar)
         m_toolbar->setArmState(m_armed);
-      m_chime.play(m_armed ? ChimeAudio::Kind::Arm : ChimeAudio::Kind::Disarm);
+    }
+    // The vehicle actually armed (ARMED / IN_AIR reached) or disarmed after
+    // having armed: the toast, the chime, the home point and the event log.
+    // Independent of the UI flag above, which FAILSAFE -> ARMED leaves set.
+    if (edges.armed || edges.disarmed) {
+#ifdef NAVIGATOR_HAS_SITL
+      if (m_simulatorWidget)
+        m_simulatorWidget->noteArmed(edges.armed, s.vehicleState);
+#endif
+      m_chime.play(edges.armed ? ChimeAudio::Kind::Arm
+                               : ChimeAudio::Kind::Disarm);
       // Home is where the vehicle armed, if the receiver had a position then.
-      if (m_armed && m_mapWidget &&
+      if (edges.armed && m_mapWidget &&
           gpsstatus::isFresh(s.lastGpsMs, nowMs) &&
           gpsstatus::hasPosition(s.gps))
         m_mapWidget->setHome(s.gps.latE7 / 1e7, s.gps.lonE7 / 1e7);
-      if (m_armed)
+      if (edges.armed)
         Notify::ok(this, tr("Armed"));
       else
         Notify::info(this, tr("Disarmed"));
@@ -2392,9 +2423,15 @@ void MainWindow::announceBattery(const battery::AlertTracker::Result &r) {
 
 // The FC's safety decision, announced once per step up: a battery level above
 // the last one, or an automatic landing that was not there before. The first
-// message after a (re)connect counts against "nothing wrong". The arm-refusal
-// reason is left out here: it is for the status field, only while disarmed.
+// message after a (re)connect counts against "nothing wrong". The reason an arm
+// would be refused (while disarmed) gets one log line when it starts or
+// changes and nothing more until it clears; no toast, since nothing was
+// attempted. The status field shows it the whole time.
 void MainWindow::announceFailsafe(const FailsafeStatusData &now, bool armed) {
+  const QString notReady = m_armRefusal.next(armed, now);
+  if (!notReady.isEmpty())
+    m_logPanel->appendLog("[FC] " + notReady);
+
   const FailsafeStatusData before = m_failsafeSeen ? m_lastFailsafe
                                                    : FailsafeStatusData{};
   if (!failsafe::shouldAnnounce(before, now))

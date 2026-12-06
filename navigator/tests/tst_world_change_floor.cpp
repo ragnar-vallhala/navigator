@@ -1195,9 +1195,27 @@ private slots:
     QVERIFY2(std::hypot(at2.x() - pad.x(), at2.y() - pad.y()) < 1.0,
              "past 15 s the window is streamed somewhere other than the pad");
     QVERIFY(waitFor([&] { return !a_->shipBusy(); }, 120000));
-    const QVector3D p = a_->lastPos();
-    QVERIFY2(std::hypot(p.x() - pad.x(), p.y() - pad.y()) < 30.0,
-             "the vehicle was not put back on the pad");
+    // The pose follows the engine a moment after the ship is done, so wait for
+    // it to arrive (as the teleport above does) before judging where it is.
+    QVector3D p;
+    waitFor(
+        [&] {
+          p = a_->lastPos();
+          return std::hypot(p.x() - pad.x(), p.y() - pad.y()) < 30.0;
+        },
+        20000);
+    const double away = std::hypot(p.x() - pad.x(), p.y() - pad.y());
+    QVERIFY2(away < 30.0,
+             qPrintable(QStringLiteral("the vehicle was not put back on the "
+                                       "pad: pose (%1, %2, %3), pad (%4, %5), "
+                                       "%6 m away, ship %7")
+                            .arg(p.x())
+                            .arg(p.y())
+                            .arg(p.z())
+                            .arg(pad.x())
+                            .arg(pad.y())
+                            .arg(away)
+                            .arg(a_->shipBusy() ? "busy" : "idle")));
   }
 
   void farTeleportNeverFallsThrough_data() {

@@ -29,7 +29,8 @@
 
 #include <algorithm>
 
-LogPanel::LogPanel(QWidget *parent) : QGroupBox("Log", parent) {
+// No title of its own: the "Log" tab of the Logs panel already says it.
+LogPanel::LogPanel(QWidget *parent) : QGroupBox(parent) {
   auto *root = new QVBoxLayout(this);
 
   m_text = new QPlainTextEdit(this);

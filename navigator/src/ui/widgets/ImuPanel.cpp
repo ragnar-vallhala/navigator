@@ -65,18 +65,28 @@ ImuPanel::ImuPanel(QWidget *parent) : QWidget(parent) {
   // so on HiDPI/fractional scaling — where the label box rounds a pixel wider than
   // the 16px pixmap — the glyph would otherwise hug the left edge.
   icon->setAlignment(Qt::AlignCenter);
+  m_headerIcon = icon;
   headerRow->addWidget(icon);
-  // Sensor-agnostic by default; setSensor() appends the part name if telemetry
-  // ever reports it (don't hardcode a specific IMU).
-  m_header = new QLabel(tr("IMU Telemetry"), this);
+  // The dock tab already says "IMU", so the header shows only what the tab
+  // cannot: the part name, once telemetry reports it (never hardcode a
+  // specific IMU). Until then the row is hidden.
+  m_header = new QLabel(this);
+  m_header->setObjectName(QStringLiteral("imuHeader"));
   m_header->setStyleSheet(
       "color: #61AFEF; font-weight: bold; font-size: 13px;");
   headerRow->addWidget(m_header);
   headerRow->addStretch();
+  m_header->hide();
+  m_headerIcon->hide();
   root->addLayout(headerRow);
 
   // ---- Body: 2×2 graph grid (left) + temp/battery gauges (right) ----
-  auto *body = new QHBoxLayout();
+  // Everything below the header lives in m_content, which gives way to a
+  // one-line "no data" message until telemetry has arrived (see
+  // refreshNoData()), instead of five tiles that each say NA.
+  m_content = new QWidget(this);
+  auto *body = new QHBoxLayout(m_content);
+  body->setContentsMargins(0, 0, 0, 0);
   body->setSpacing(8);
 
   auto *leftCol = new QVBoxLayout();
@@ -175,7 +185,36 @@ ImuPanel::ImuPanel(QWidget *parent) : QWidget(parent) {
   gaugeWrap->setFixedWidth(116);
   body->addWidget(gaugeWrap);
 
-  root->addLayout(body, 1);
+  m_noData = new QLabel(this);
+  m_noData->setObjectName(QStringLiteral("imuNoData"));
+  m_noData->setAlignment(Qt::AlignCenter);
+  m_noData->setWordWrap(true);
+  m_noData->setStyleSheet("color: #8A92A6; font-size: 14px;");
+  root->addWidget(m_noData, 1);
+  root->addWidget(m_content, 1);
+  refreshNoData();
+}
+
+void ImuPanel::setLinkUp(bool up) {
+  m_linkUp = up;
+  refreshNoData();
+}
+
+// The message says why there is nothing to draw; it goes away for good (this
+// session) with the first telemetry, after which the graphs age out to NA as
+// before and keep their history.
+void ImuPanel::refreshNoData() {
+  m_noData->setText(m_linkUp ? tr("No IMU data yet: waiting for telemetry")
+                             : tr("No IMU data: not connected"));
+  m_noData->setVisible(!m_hasData);
+  m_content->setVisible(m_hasData);
+}
+
+void ImuPanel::noteData() {
+  if (m_hasData)
+    return;
+  m_hasData = true;
+  refreshNoData();
 }
 
 void ImuPanel::updateImu(const ImuData &data, bool available) {
@@ -185,6 +224,7 @@ void ImuPanel::updateImu(const ImuData &data, bool available) {
     m_tempGauge->setUnavailable();
     return;
   }
+  noteData();
 
   RealTimeGraph *graphs[3] = {m_accG, m_gyrG, m_magG};
   RollingStats *stats[3] = {m_accStats, m_gyrStats, m_magStats};
@@ -209,6 +249,7 @@ void ImuPanel::setBaroAltitude(float mslM, float aglM, bool available) {
   // height above the ground reference (computed by the caller).
   if (!available)
     return;
+  noteData();
   m_baroG->appendData(mslM, 0);
   m_baroG->appendData(aglM, 1);
 }
@@ -221,6 +262,7 @@ void ImuPanel::setVerticalState(float fusedAltM, float baroAltM,
   // we stop feeding and the traces age out to NA, matching the other graphs.
   if (!available)
     return;
+  noteData();
   m_vertG->appendData(fusedAltM, 0);
   m_vertG->appendData(baroAltM, 1);
   m_vertG->appendData(climbRateMs, 2);
@@ -236,8 +278,11 @@ void ImuPanel::setVerticalState(float fusedAltM, float baroAltM,
 }
 
 void ImuPanel::setSensor(const QString &name) {
-  if (m_header)
-    m_header->setText(QString("IMU — %1").arg(name));
+  if (!m_header)
+    return;
+  m_header->setText(name);
+  m_header->setVisible(!name.isEmpty());
+  m_headerIcon->setVisible(!name.isEmpty());
 }
 
 void ImuPanel::setBattery(double pct, const QString &detail) {

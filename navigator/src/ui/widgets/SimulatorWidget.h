@@ -267,9 +267,13 @@ public slots:
   // syncs the Acro checkbox without re-issuing a command, and shows the source
   // (RC switch vs GCS override).
   void setFlightModeStatus(quint8 mode, quint8 source);
-  // Armed state as the GCS sees it (edge from the telemetry snapshot); recorded
-  // in the run's flight event log. No-op while no run is logging.
-  void noteArmed(bool armed);
+  // The vehicle armed (ARMED / IN_AIR reached) or disarmed after having armed;
+  // recorded in the run's flight event log with the state name. No-op while no
+  // run is logging.
+  void noteArmed(bool armed, const QString &navState);
+  // The vehicle entered FAILSAFE (`from`: the state it left; `whileArmed`:
+  // whether it had armed). Recorded in the flight event log, not as an arm.
+  void noteFailsafe(const QString &from, bool whileArmed);
   // Free-text marker into the run's flight event log (no-op without a run).
   void addMarker(const QString &text);
 
@@ -315,6 +319,7 @@ private:
   void pushRatesToSim(); // read persisted rates → m_sim->sendRates
   void applyTerrainQuality(); // persisted/env terrain quality → the 3D views
   void applyWaterQuality();   // persisted/env water quality → the 3D views
+  void applyShadowQuality();  // persisted shadow quality → the 3D views
   void applyVegetationTrees(); // persisted/env trees on/off → the 3D views
   void applySurveyGrid();      // persisted survey grid on/off → the 3D views
   // The trunks near the drone as the engine's environment cylinders. Cheap to
@@ -464,7 +469,7 @@ private:
   class QTimer *m_retryTimer = nullptr;
   QElapsedTimer m_retryClock;
   void persistWorld(const vsim::WorldConfig &w);
-  vsim::WorldConfig restoreWorld();
+  vsim::WorldConfig restoreWorld(bool freshInstall = false);
   void persistWind(const vsim::WindConfig &w);
   vsim::WindConfig restoreWind();
   void persistBaro(const vsim::BaroErrConfig &b);

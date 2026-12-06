@@ -16,6 +16,18 @@ enable_language(C)
 # generated is committed; regenerated every configure so it can never drift.
 set(NAVLINK_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../navlink)
 set(NAVLINK_GEN ${CMAKE_CURRENT_BINARY_DIR}/navlink_gen)
+# The library release (navlink/nav.toml), shown in the status bar. NAVLINK_VERSION
+# in the codec is the wire protocol byte (2), not a release.
+file(STRINGS ${NAVLINK_DIR}/nav.toml NAVLINK_VERSION_LINE
+     REGEX "^version[ ]*=[ ]*\"[0-9]+\\.[0-9]+\\.[0-9]+\"")
+if(NAVLINK_VERSION_LINE MATCHES "\"([0-9]+\\.[0-9]+\\.[0-9]+)\"")
+  set(NAVLINK_RELEASE ${CMAKE_MATCH_1})
+else()
+  message(FATAL_ERROR "no version in ${NAVLINK_DIR}/nav.toml")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             ${NAVLINK_DIR}/nav.toml)
+add_compile_definitions(NAVIGATOR_NAVLINK_RELEASE="${NAVLINK_RELEASE}")
 execute_process(COMMAND ${CMAKE_COMMAND} -E make_directory ${NAVLINK_GEN})
 execute_process(
   COMMAND python3 ${NAVLINK_DIR}/generate.py --lang c --out ${NAVLINK_GEN}
@@ -63,6 +75,7 @@ find_package(Qt6 REQUIRED COMPONENTS
     OpenGLWidgets
     Concurrent
 )
+find_package(ZLIB REQUIRED)  # PMTiles directories are gzip
 
 # -------------------------------------------------------
 # Sources
@@ -100,6 +113,11 @@ set(GCS_SOURCES
     src/ui/widgets/NumbersPanel.cpp
     src/ui/widgets/LogsPanel.cpp
     src/core/FaultsModel.cpp
+    src/core/PmTiles.cpp
+    src/core/PmTilesSource.cpp
+    src/core/HttpRangeReader.cpp
+    src/core/TileCache.cpp
+    src/core/AsyncTileCache.cpp
     src/core/crc.cpp
     src/core/CommandRegistry.cpp
     src/core/ShortcutsManager.cpp
@@ -181,6 +199,12 @@ set(GCS_HEADERS
     src/ui/widgets/LogsPanel.h
     src/ui/widgets/HomePanelIds.h
     src/core/FaultsModel.h
+    src/core/PmTiles.h
+    src/core/PmTilesSource.h
+    src/core/RangeReader.h
+    src/core/HttpRangeReader.h
+    src/core/TileCache.h
+    src/core/AsyncTileCache.h
     src/core/Types.h
     src/core/crc.h
     src/core/Command.h
@@ -274,6 +298,7 @@ set(GCS_SITL_SOURCES
     src/vsim/SimPaths.cpp
     src/vsim/FlightEventLog.cpp
     src/vsim/SimRendererWidget.cpp
+    src/vsim/PostFx.cpp
     src/vsim/FarTerrain.cpp
     src/vsim/TerrainMaterial.cpp
     src/vsim/MeshLoader.cpp
@@ -328,6 +353,7 @@ set(GCS_SITL_HEADERS
     src/vsim/AirframePresets.h
     src/vsim/SimWorker.h
     src/vsim/SimRendererWidget.h
+    src/vsim/PostFx.h
     src/vsim/MeshLoader.h
     src/vsim/WorldMeshBuilder.h
     src/vsim/ProceduralWorld.h
@@ -438,6 +464,7 @@ target_include_directories(Navigator PRIVATE
 )
 
 target_link_libraries(Navigator PRIVATE
+    ZLIB::ZLIB      # PMTiles directories are gzip
     Qt6::Core
     Qt6::Widgets
     Qt6::SerialPort
