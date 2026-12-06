@@ -23,6 +23,7 @@
 #include <QCoreApplication>
 #include <QStandardPaths>
 #include <QtTest>
+#include <cmath>
 
 class TstMapStart : public QObject {
   Q_OBJECT
@@ -40,6 +41,21 @@ private slots:
     QVERIFY(maplayers::kStartLat > 32.5 && maplayers::kStartLat < 33.1);
     QVERIFY(maplayers::kStartLon > 74.6 && maplayers::kStartLon < 75.2);
     QVERIFY(maplayers::kStartZoom >= 14 && maplayers::kStartZoom <= 16);
+  }
+
+  // The start is on the campus itself, not near it: inside the outline OSM
+  // draws for IIT Jammu (way 1415473522) and close to its centre.
+  void theStartIsOnTheCampus() {
+    constexpr double kMinLat = 32.7960, kMaxLat = 32.8072;
+    constexpr double kMinLon = 74.8818, kMaxLon = 74.8989;
+    QVERIFY(maplayers::kStartLat > kMinLat && maplayers::kStartLat < kMaxLat);
+    QVERIFY(maplayers::kStartLon > kMinLon && maplayers::kStartLon < kMaxLon);
+    // Within 150 m of the centre OSM gives (32.80224 N, 74.89138 E).
+    const double dLatM = (maplayers::kStartLat - 32.80224) * 111320.0;
+    const double dLonM = (maplayers::kStartLon - 74.89138) * 111320.0 *
+                         std::cos(32.80224 * 3.14159265358979323846 / 180.0);
+    QVERIFY2(std::hypot(dLatM, dLonM) < 150.0,
+             qPrintable(QString::number(std::hypot(dLatM, dLonM))));
   }
 
   // A map that has not heard from a vehicle looks at the start, not the world.

@@ -212,7 +212,6 @@ QString MapWidget::attributionText() const {
 
 MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
   setMinimumSize(240, 180);
-  setMouseTracking(false);
   setFocusPolicy(Qt::StrongFocus);
 
   // Until a vehicle position arrives the map looks at IIT Jammu, not at the
