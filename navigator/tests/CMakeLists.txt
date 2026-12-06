@@ -918,6 +918,23 @@ if(TARGET navigator_workspace)
         Qt6::OpenGLWidgets)
 endif()
 
+# ---- One title per panel: the dock tab says it, the panel does not repeat it
+if(TARGET navigator_workspace)
+    navigator_test(tst_panel_titles tst_panel_titles.cpp
+        ${SRC}/ui/widgets/AttitudePanel.cpp
+        ${SRC}/ui/widgets/AttitudeWidget.cpp
+        ${SRC}/ui/widgets/Drone3DWidget.cpp
+        ${SRC}/ui/widgets/ImuPanel.cpp
+        ${SRC}/ui/widgets/LogPanel.cpp
+        ${SRC}/ui/widgets/VGauge.cpp
+        ${SRC}/ui/widgets/RealTimeGraph.cpp
+        ${SRC}/core/Logger.cpp
+        ${SRC}/core/ui/Buttons.h
+        ${SRC}/core/Theme.cpp)
+    target_include_directories(tst_panel_titles PRIVATE ${SRC}/ui/widgets)
+    target_link_libraries(tst_panel_titles PRIVATE Qt6::OpenGLWidgets)
+endif()
+
 # ---- FAULT_STATUS: faults model, router decode, panel badge ---------------
 navigator_test(tst_faults
     tst_faults.cpp

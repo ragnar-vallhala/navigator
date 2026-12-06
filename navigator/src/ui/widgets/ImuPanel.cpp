@@ -65,14 +65,19 @@ ImuPanel::ImuPanel(QWidget *parent) : QWidget(parent) {
   // so on HiDPI/fractional scaling — where the label box rounds a pixel wider than
   // the 16px pixmap — the glyph would otherwise hug the left edge.
   icon->setAlignment(Qt::AlignCenter);
+  m_headerIcon = icon;
   headerRow->addWidget(icon);
-  // Sensor-agnostic by default; setSensor() appends the part name if telemetry
-  // ever reports it (don't hardcode a specific IMU).
-  m_header = new QLabel(tr("IMU Telemetry"), this);
+  // The dock tab already says "IMU", so the header shows only what the tab
+  // cannot: the part name, once telemetry reports it (never hardcode a
+  // specific IMU). Until then the row is hidden.
+  m_header = new QLabel(this);
+  m_header->setObjectName(QStringLiteral("imuHeader"));
   m_header->setStyleSheet(
       "color: #61AFEF; font-weight: bold; font-size: 13px;");
   headerRow->addWidget(m_header);
   headerRow->addStretch();
+  m_header->hide();
+  m_headerIcon->hide();
   root->addLayout(headerRow);
 
   // ---- Body: 2×2 graph grid (left) + temp/battery gauges (right) ----
@@ -236,8 +241,11 @@ void ImuPanel::setVerticalState(float fusedAltM, float baroAltM,
 }
 
 void ImuPanel::setSensor(const QString &name) {
-  if (m_header)
-    m_header->setText(QString("IMU — %1").arg(name));
+  if (!m_header)
+    return;
+  m_header->setText(name);
+  m_header->setVisible(!name.isEmpty());
+  m_headerIcon->setVisible(!name.isEmpty());
 }
 
 void ImuPanel::setBattery(double pct, const QString &detail) {
