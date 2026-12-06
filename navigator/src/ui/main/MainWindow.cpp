@@ -1857,6 +1857,8 @@ void MainWindow::onUiTimer() {
   if (fsFresh) {
     if (m_source.state() != SourceState::Replay)
       announceFailsafe(s.failsafe, s.armed);
+    else
+      m_armRefusal.reset();
     m_lastFailsafe = s.failsafe;
     m_failsafeSeen = true;
     m_motorWidget->setFailsafe(
@@ -1865,6 +1867,7 @@ void MainWindow::onUiTimer() {
         failsafe::isAlarm(s.failsafe));
   } else {
     m_failsafeSeen = false;
+    m_armRefusal.reset(); // the next refusal is news
     m_motorWidget->setFailsafe(tr("unknown"), false);
   }
   // Preflight checklist: judged from the same snapshot. While replaying a log
@@ -2422,9 +2425,17 @@ void MainWindow::announceBattery(const battery::AlertTracker::Result &r) {
 
 // The FC's safety decision, announced once per step up: a battery level above
 // the last one, or an automatic landing that was not there before. The first
-// message after a (re)connect counts against "nothing wrong". The arm-refusal
-// reason is left out here: it is for the status field, only while disarmed.
+// message after a (re)connect counts against "nothing wrong". An arm refusal
+// (while disarmed) gets its own single line and notification when it starts or
+// its reason changes, and nothing more until it clears; the status field shows
+// it the whole time.
 void MainWindow::announceFailsafe(const FailsafeStatusData &now, bool armed) {
+  const QString refused = m_armRefusal.next(armed, now);
+  if (!refused.isEmpty()) {
+    m_logPanel->appendLog("[FC] " + refused);
+    Notify::warn(this, refused);
+  }
+
   const FailsafeStatusData before = m_failsafeSeen ? m_lastFailsafe
                                                    : FailsafeStatusData{};
   if (!failsafe::shouldAnnounce(before, now))
