@@ -226,6 +226,37 @@ private slots:
     QCOMPARE(srv.conditional, 1); // answered 304, no body re-sent
   }
 
+  // The tiles of one archive version never change, so a cached range is not
+  // asked for again, however short a life the server gives it; the head (which
+  // says which version is current) still is.
+  void aRangeOfAKnownVersionStaysFreshWhateverTheServerSays() {
+    Server srv;
+    srv.body = pattern(5000);
+    srv.cacheControl = "max-age=0"; // stale at once, by the server's word
+    QTemporaryDir t;
+    AsyncTileCache cache(t.path(), 1 << 20);
+    QNetworkAccessManager nam;
+    HttpRangeReader rd(&nam, &cache, srv.url(), "test");
+    Got h, g;
+    rd.readHead(into(h));
+    QTRY_VERIFY(h.done);
+    QVERIFY(h.r.ok);
+    rd.read(100, 20, into(g));
+    QTRY_VERIFY(g.done);
+    QVERIFY(g.r.ok);
+    QCOMPARE(srv.requests, 2); // the head and the range
+    Got g2;
+    rd.read(100, 20, into(g2));
+    QTRY_VERIFY(g2.done);
+    QCOMPARE(g2.r.data, srv.body.mid(100, 20));
+    QCOMPARE(srv.requests, 2); // the range came from the cache
+    Got h2;
+    rd.readHead(into(h2));
+    QTRY_VERIFY(h2.done);
+    QCOMPARE(srv.requests, 3); // the head was asked about again
+    QCOMPARE(srv.conditional, 1);
+  }
+
   void noStoreIsNotKept() {
     Server srv;
     srv.body = pattern(5000);
