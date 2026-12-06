@@ -217,7 +217,14 @@ void HttpRangeReader::network(const QString &key, quint64 offset,
     const QByteArray newEtag = rep->rawHeader("ETag");
     const CacheControl cc = parseCacheControl(rep->rawHeader("Cache-Control"));
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    const qint64 expires = expiryFor(cc, now, kFallbackFreshSec);
+    // A range read after the head is keyed by the archive's version (its
+    // ETag), so it can never be another version's bytes: it stays fresh for as
+    // long as the cache keeps it (0 = no expiry), whatever the server's
+    // Cache-Control says. The head says which version is current, so it keeps
+    // the server's lifetime and a replaced archive is still noticed.
+    const bool keyedByVersion = !head && !self->m_archiveEtag.isEmpty();
+    const qint64 expires =
+        keyedByVersion ? 0 : expiryFor(cc, now, kFallbackFreshSec);
     if (st == 304 && !stale.isEmpty()) {
       if (self->m_cache)
         self->m_cache->refresh(key, now, expires);
