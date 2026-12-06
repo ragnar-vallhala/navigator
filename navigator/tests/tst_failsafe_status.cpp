@@ -146,13 +146,11 @@ void TstFailsafeStatus::unknownRefusalCodeIsStillARefusal() {
   const QString line = failsafe::statusLine(true, false, s);
   QVERIFY(line != QStringLiteral("Failsafe: OK"));
   QVERIFY(line.contains(QStringLiteral("reason unknown (code 200)")));
-  QCOMPARE(failsafe::armRefusalText(14),
-           QStringLiteral("reason unknown (code 14)"));
 }
 
 void TstFailsafeStatus::everyKnownRefusalHasText() {
   for (uint8_t c = NAVLINK_ARM_REFUSAL_SWITCH_NOT_DOWN;
-       c <= NAVLINK_ARM_REFUSAL_PREFLIGHT_STARTING; ++c) {
+       c <= NAVLINK_ARM_REFUSAL_GPS_NOT_READY; ++c) {
     const QString t = failsafe::armRefusalText(c);
     QVERIFY2(!t.isEmpty(), qPrintable(QString::number(c)));
     QVERIFY2(!t.contains(QStringLiteral("unknown")), qPrintable(t));
@@ -172,6 +170,7 @@ void TstFailsafeStatus::preflightRefusalsAreNamedAsTheFcNamesThem() {
       {NAVLINK_ARM_REFUSAL_NO_BARO, "no barometer reading"},
       {NAVLINK_ARM_REFUSAL_GYRO_OFFSET, "gyro offset not learned"},
       {NAVLINK_ARM_REFUSAL_PREFLIGHT_STARTING, "preflight checks starting"},
+      {NAVLINK_ARM_REFUSAL_GPS_NOT_READY, "GPS not ready"},
   };
   for (const auto &w : want) {
     FailsafeStatusData s{};
@@ -182,9 +181,9 @@ void TstFailsafeStatus::preflightRefusalsAreNamedAsTheFcNamesThem() {
                  QString::fromLatin1(w.text));
     QVERIFY(!failsafe::isAlarm(s)); // a refusal alone is not an alarm
   }
-  // The first code past the list is still a refusal, with no name.
-  QVERIFY(failsafe::armRefusalText(NAVLINK_ARM_REFUSAL_PREFLIGHT_STARTING + 1)
-              .contains(QStringLiteral("reason unknown")));
+  // A code far past the list is still a refusal, with no name.
+  QVERIFY(
+      failsafe::armRefusalText(200).contains(QStringLiteral("reason unknown")));
 }
 
 void TstFailsafeStatus::pilotTookOverAndUntrustedAreShown() {
