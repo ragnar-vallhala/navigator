@@ -37,6 +37,8 @@ public:
   bool honourRange = true;
   bool badContentRange = false, multipart = false;
   int requests = 0, conditional = 0;
+  int failStatus = 0;        // answer every request with this status
+  QByteArray failRetryAfter; // and this Retry-After value, when not empty
   QByteArray lastRange, lastIfRange;
   qint64 writtenAtClose = -1; // bytes the server got out before the client left
   qint64 written = 0;
@@ -80,7 +82,12 @@ private:
     lastRange = range;
     lastIfRange = ifr;
     QByteArray head, out;
-    if (!inm.isEmpty() && inm == etag) {
+    if (failStatus != 0) {
+      head = "HTTP/1.1 " + QByteArray::number(failStatus) + " Error\r\n" +
+             (failRetryAfter.isEmpty()
+                  ? QByteArray()
+                  : "Retry-After: " + failRetryAfter + "\r\n");
+    } else if (!inm.isEmpty() && inm == etag) {
       ++conditional;
       head = "HTTP/1.1 304 Not Modified\r\nETag: " + etag +
              "\r\nCache-Control: " + cacheControl + "\r\n";
@@ -386,6 +393,42 @@ private slots:
     rd.read(0, 100, into(i));
     QTRY_VERIFY(i.done);
     QVERIFY(!i.r.ok);
+  }
+
+  // A 429 or 503 says how long to leave the server alone: the read fails and
+  // carries that wait (capped), so the map can hold the host. Other statuses and
+  // a header that is not a number of seconds carry none.
+  void aRetryAfterIsCarriedOnTheFailure() {
+    struct Case {
+      int status;
+      const char *header;
+      qint64 wantMs;
+    };
+    const Case cases[] = {
+        {429, "7", 7000},       // rate limited, with a wait
+        {503, "30", 30000},     // busy, with a wait
+        {503, "99999", 300000}, // an absurd wait is capped
+        {503, "", 0},           // no header: the usual wait applies
+        {503, "soon", 0},       // not a number of seconds
+        {404, "7", 0},          // not a status that asks for a wait
+    };
+    for (const Case &c : cases) {
+      Server srv;
+      srv.body = pattern(4096);
+      srv.failStatus = c.status;
+      srv.failRetryAfter = c.header;
+      QNetworkAccessManager nam;
+      HttpRangeReader rd(&nam, nullptr, srv.url(), "test");
+      Got g;
+      rd.read(0, 100, into(g));
+      QTRY_VERIFY_WITH_TIMEOUT(g.done, 10000);
+      QVERIFY(!g.r.ok);
+      QVERIFY2(g.r.retryAfterMs == c.wantMs,
+               qPrintable(QStringLiteral("%1 '%2': %3")
+                              .arg(c.status)
+                              .arg(QString::fromLatin1(c.header))
+                              .arg(g.r.retryAfterMs)));
+    }
   }
 
   void anUnreachableServerFailsWithoutACache() {

@@ -196,9 +196,13 @@ void PmTilesSource::start(const Pending &in) {
 
 // The answers that need no network are queued, so a caller asking for a tile
 // is never re-entered from inside its own request.
-void PmTilesSource::tileError(const Pending &p, const QString &why) {
+void PmTilesSource::tileError(const Pending &p, const QString &why,
+                              qint64 retryAfterMs) {
   QMetaObject::invokeMethod(
-      this, [this, p, why] { emit tileFailed(p.z, p.x, p.y, why); },
+      this,
+      [this, p, why, retryAfterMs] {
+        emit tileFailed(p.z, p.x, p.y, why, retryAfterMs);
+      },
       Qt::QueuedConnection);
 }
 
@@ -286,8 +290,10 @@ void PmTilesSource::loadLeaf(const Pending &p, quint64 offset, quint32 length,
         }
         std::optional<pmtiles::Directory> dir;
         QString why;
+        qint64 hold = 0;
         if (!r.ok) {
           why = r.error.isEmpty() ? tr("could not read a directory") : r.error;
+          hold = r.retryAfterMs;
         } else {
           const auto plain =
               pmtiles::decompress(r.data, m_header.internalCompression);
@@ -302,7 +308,7 @@ void PmTilesSource::loadLeaf(const Pending &p, quint64 offset, quint32 length,
           if (dir)
             resolve(w.p, *dir, w.depth);
           else
-            tileError(w.p, why);
+            tileError(w.p, why, hold);
         }
       });
 }
@@ -316,9 +322,11 @@ void PmTilesSource::fetchTile(const Pending &p, const pmtiles::Lookup &lk) {
                    if (reopenIfChanged(r))
                      return tileError(p, r.error);
                    if (!r.ok)
-                     return tileError(p, r.error.isEmpty()
-                                             ? tr("could not read a tile")
-                                             : r.error);
+                     return tileError(p,
+                                      r.error.isEmpty()
+                                          ? tr("could not read a tile")
+                                          : r.error,
+                                      r.retryAfterMs);
                    const auto plain =
                        pmtiles::decompress(r.data, m_header.tileCompression);
                    if (!plain || plain->isEmpty() ||

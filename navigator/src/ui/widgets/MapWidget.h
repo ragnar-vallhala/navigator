@@ -164,7 +164,8 @@ private:
   void ensureArchiveCache();
   void onArchiveTile(int layer, int z, int x, int y, const QByteArray &bytes);
   void onArchiveMissing(int layer, int z, int x, int y);
-  void onArchiveFailed(int layer, int z, int x, int y, const QString &why);
+  void onArchiveFailed(int layer, int z, int x, int y, const QString &why,
+                       qint64 retryAfterMs);
   // A tile failed: it may be asked for again after a wait (see TileRetry.h),
   // and the map repaints by itself then, so a hole fills in without any input.
   // `permanent`: asking again cannot help (not there, not an image).

@@ -81,7 +81,10 @@ signals:
   void openFailed(const QString &why);
   void tileReady(int z, int x, int y, const QByteArray &bytes);
   void tileMissing(int z, int x, int y); // the archive has no such tile
-  void tileFailed(int z, int x, int y, const QString &why);
+  // retryAfterMs: the server asked for that long a wait (429/503 Retry-After);
+  // 0 = no such request.
+  void tileFailed(int z, int x, int y, const QString &why,
+                  qint64 retryAfterMs = 0);
 
 private:
   enum class State { Idle, Opening, Open, Failed };
@@ -97,7 +100,7 @@ private:
   void resolve(const Pending &p, const pmtiles::Directory &dir, int depth);
   void loadLeaf(const Pending &p, quint64 offset, quint32 length, int depth);
   void fetchTile(const Pending &p, const pmtiles::Lookup &lk);
-  void tileError(const Pending &p, const QString &why);
+  void tileError(const Pending &p, const QString &why, qint64 retryAfterMs = 0);
   void tileGone(const Pending &p); // not in the archive
   // A read said the archive was replaced: forget everything read from the old
   // one and open again on the next request. True if it did.

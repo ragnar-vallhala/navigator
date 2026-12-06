@@ -722,8 +722,9 @@ PmTilesSource *MapWidget::sourceFor(int layer, int z) {
       src, &PmTilesSource::tileMissing, this,
       [this, layer](int z, int x, int y) { onArchiveMissing(layer, z, x, y); });
   connect(src, &PmTilesSource::tileFailed, this,
-          [this, layer](int z, int x, int y, const QString &why) {
-            onArchiveFailed(layer, z, x, y, why);
+          [this, layer](int z, int x, int y, const QString &why,
+                        qint64 retryAfterMs) {
+            onArchiveFailed(layer, z, x, y, why, retryAfterMs);
           });
   m_sources.insert(key, src);
   return src;
@@ -780,7 +781,7 @@ void MapWidget::onArchiveMissing(int layer, int z, int x, int y) {
 }
 
 void MapWidget::onArchiveFailed(int layer, int z, int x, int y,
-                                const QString &why) {
+                                const QString &why, qint64 retryAfterMs) {
   --m_activeArchive;
   const quint64 k = keyOf(layer, z, x, y);
   m_inFlight.remove(k);
@@ -791,6 +792,13 @@ void MapWidget::onArchiveFailed(int layer, int z, int x, int y,
     m_lastError = scrub(why);
   }
   noteFailure(k, /*permanent=*/false); // a dropped connection, a busy server
+  // The server asked for a wait (429/503 Retry-After): the whole server is left
+  // alone that long, as for a tile request that gets the same answer.
+  if (retryAfterMs > 0) {
+    m_servers.hold(hostOf(layer),
+                   QDateTime::currentMSecsSinceEpoch() + retryAfterMs);
+    armRetry();
+  }
   noteServerFailure(layer);
   pump();
   update();
