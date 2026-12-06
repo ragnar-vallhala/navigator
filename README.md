@@ -37,8 +37,10 @@ CMake finds `vayu-sitl-sdk/include` from there with no flags. At runtime:
 
   - the app loads `lib/libvayu_sitl.so`, found beside the executable or via
     `$VAYU_SITL_MODULE`
-  - the headless SDK and the autotuner spawn `bin/vayu_sitl_rtos`, found via
-    `$VAYU_SITL_RTOS_BIN`
+  - the in-app autotuner spawns `bin/vayu_sitl_rtos`, found via
+    `$VAYU_SITL_RTOS` or beside the executable (`vayu_sitl_rtos`, `lib/`,
+    `../lib/`; the AppImage carries it in `usr/lib/`); the headless SDK
+    (Python) finds it via `$VAYU_SITL_RTOS_BIN`
 
 Without the SDK the GCS still builds and runs; the simulator reports itself
 unavailable and says where it looked.

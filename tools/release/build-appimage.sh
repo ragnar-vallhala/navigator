@@ -10,7 +10,8 @@
 #
 # Required environment:
 #   BUILD_DIR   CMake build dir holding Navigator (Release, SITL ON)
-#   SDK_DIR     unpacked vayu-sitl-sdk (has lib/libvayu_sitl.so)
+#   SDK_DIR     unpacked vayu-sitl-sdk (has lib/libvayu_sitl.so and
+#               bin/vayu_sitl_rtos, the autotune backend; usr/lib/ in the image)
 #   VERSION     e.g. 0.3.0 or 0.3.0-beta.1 (no leading v)
 #   CHANNEL     stable | beta
 #   OUT_DIR     where navigator-<version>-<channel>-linux-x86_64.AppImage goes
@@ -25,6 +26,17 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 : "${BUILD_DIR:?}" "${SDK_DIR:?}" "${VERSION:?}" "${CHANNEL:?}" "${OUT_DIR:?}" "${NAV_DIR:?}"
 TOOLS_DIR=${TOOLS_DIR:-$OUT_DIR/.tools}; WORK_DIR=${WORK_DIR:-$OUT_DIR/.work}
 FLASH_TOOLS=${FLASH_TOOLS:-"st-flash openocd avrdude"}
+# The inputs, checked before anything is downloaded or built. vayu_sitl_rtos
+# is the in-app autotuner's backend (autotune/BackendLocator finds it beside
+# the executable or in ../lib); an image without it cannot autotune.
+[ -x "$BUILD_DIR/Navigator" ] \
+  || { echo "$BUILD_DIR/Navigator is not an executable file" >&2; exit 1; }
+[ -f "$SDK_DIR/lib/libvayu_sitl.so" ] \
+  || { echo "$SDK_DIR/lib/libvayu_sitl.so is missing" >&2; exit 1; }
+[ -x "$SDK_DIR/bin/vayu_sitl_rtos" ] \
+  || { echo "$SDK_DIR/bin/vayu_sitl_rtos is missing or not executable: the" \
+            "autotuner needs it in the image (usr/lib/vayu_sitl_rtos)" >&2
+       exit 1; }
 mkdir -p "$OUT_DIR" "$TOOLS_DIR" "$WORK_DIR"
 export APPIMAGE_EXTRACT_AND_RUN=1   # no FUSE on CI runners
 export NO_STRIP=1                   # linuxdeploy's bundled strip chokes on newer .relr sections
@@ -47,9 +59,10 @@ fetch appimagetool-x86_64.AppImage \
 
 AD="$WORK_DIR/AppDir"
 rm -rf "$AD"; mkdir -p "$AD/usr/bin" "$AD/usr/lib" "$AD/usr/share/doc/navigator"
-test -x "$BUILD_DIR/Navigator"; test -f "$SDK_DIR/lib/libvayu_sitl.so"
 cp "$BUILD_DIR/Navigator" "$AD/usr/bin/Navigator"
 cp "$SDK_DIR/lib/libvayu_sitl.so" "$AD/usr/lib/libvayu_sitl.so"
+cp "$SDK_DIR/bin/vayu_sitl_rtos" "$AD/usr/lib/vayu_sitl_rtos"
+chmod 755 "$AD/usr/lib/vayu_sitl_rtos"
 cp "$NAV_DIR/bin/nav" "$AD/usr/bin/nav"; cp -r "$NAV_DIR/share/nav" "$AD/usr/share/nav"
 echo "$VERSION $CHANNEL" > "$AD/usr/share/doc/navigator/VERSION"
 
@@ -87,6 +100,13 @@ PATH="$TOOLS_DIR:$PATH" "$TOOLS_DIR/linuxdeploy-x86_64.AppImage" \
 # (package qt6-image-formats-plugins). Fail the build if it did not get bundled.
 if ! find "$AD/usr" -name 'libqwebp.so' | grep -q .; then
   echo "libqwebp.so is not in the AppDir: install qt6-image-formats-plugins" >&2
+  exit 1
+fi
+
+# The autotune backend must have survived linuxdeploy, next to libvayu_sitl.so
+# where BackendLocator looks (<appDir>/../lib).
+if [ ! -x "$AD/usr/lib/vayu_sitl_rtos" ]; then
+  echo "vayu_sitl_rtos is not in the AppDir's usr/lib" >&2
   exit 1
 fi
 
