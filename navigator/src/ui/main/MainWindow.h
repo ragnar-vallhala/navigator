@@ -68,6 +68,7 @@ namespace params {
 class ParamService;
 class ParamApplier;
 }
+class StatePill;
 class QToolBar;
 class DockShell;
 class QAction;
@@ -270,8 +271,8 @@ private:
   QLabel *m_yawStd = nullptr;
 
   // ---- System-state pill on the attitude page (firmware state, not connection) ----
-  QLabel *m_statusLabel = nullptr;
-  QLabel *m_flightModeLabel =
+  StatePill *m_statusLabel = nullptr;
+  StatePill *m_flightModeLabel =
       nullptr; // STABILISE / ACRO pill (+ RC/GCS source)
 
   // ---- Back-end ----
