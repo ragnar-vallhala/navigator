@@ -68,12 +68,14 @@ inline const char *sourceUrlFor(const Layer &l, int z) {
 }
 
 // Where the map opens until a vehicle position is known: the IIT Jammu campus
-// (Jagti, NH-44, Nagrota). The institute's coordinates, 32 deg 48' 13" N
-// 74 deg 53' 45" E, are those of its Wikipedia article (infobox), not
-// surveyed here: they are the institute, not a point of the campus. Zoom 15
-// shows about 5 km across, the campus and the roads around it.
-constexpr double kStartLat = 32.8037;
-constexpr double kStartLon = 74.8959;
+// (Jagti, NH-44, Nagrota). The point is the centre of the campus as
+// OpenStreetMap maps it (way 1415473522, "Indian Institute of Technology
+// Jammu", amenity=university; the centre OSM's own search gives for it), so
+// the first view is the campus and the roads around it. Its outline spans
+// 32.7960 to 32.8072 N and 74.8818 to 74.8989 E (kCampusBox in the tests).
+// Zoom 15 shows about 5 km across.
+constexpr double kStartLat = 32.8022;
+constexpr double kStartLon = 74.8914;
 constexpr int kStartZoom = 15;
 
 // The map may be zoomed this many levels past a layer's deepest tiles: the
