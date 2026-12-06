@@ -149,11 +149,17 @@ QString WorkspaceManager::editGroup(const QString &name) const {
   return kEdit + '/' + QString::fromLatin1(name.toUtf8().toHex());
 }
 
-// What a built-in is made of now. Empty for a name that is not a built-in
-// (saved workspaces do not remember edits).
+// What a workspace is made of now: a built-in's definition, or the layout a
+// saved workspace was saved with (saving it again makes an arrangement of the
+// old one stale). Empty for a name that is neither.
 QByteArray WorkspaceManager::baseFingerprint(const QString &name) const {
   if (const Builtin *b = builtin(name))
     return fingerprintOf(b->spec);
+  Stored s;
+  if (userNames().contains(name) && readStored(userGroup(name), s) &&
+      !s.state.isEmpty())
+    return "U:" +
+           QCryptographicHash::hash(s.state, QCryptographicHash::Sha1).toHex();
   return {};
 }
 
@@ -319,6 +325,7 @@ bool WorkspaceManager::saveCurrentAs(const QString &name) {
   s.state = m_backend->saveState();
   s.geometry = m_host ? m_host->saveGeometry() : QByteArray();
   writeStored(userGroup(name), s);
+  dropEdit(name); // what was saved now is the arrangement: none is remembered
   m_edited = false;
   setCurrent(name);
   emit workspacesChanged();
@@ -355,7 +362,8 @@ bool WorkspaceManager::load(const QString &name) {
                       : hasUnknownPanel(s.state)    ? tr("unknown panel")
                                                     : QString();
   if (bad.isEmpty()) {
-    if (m_backend->restoreState(s.state)) {
+    // The arrangement remembered for this workspace, else what was saved.
+    if (applyEdit(name) || m_backend->restoreState(s.state)) {
       // Only move/resize the window once the layout is known good, so a
       // corrupt state does not leave it displaced before the fallback.
       if (m_host && !s.geometry.isEmpty() && !m_host->isMaximized() &&
@@ -395,6 +403,7 @@ bool WorkspaceManager::remove(const QString &name) {
   QSettings q;
   q.remove(userGroup(name));
   q.sync();
+  dropEdit(name); // its remembered arrangement goes with it
   if (m_current == name)
     setCurrent(QString());
   emit workspacesChanged();
@@ -411,7 +420,17 @@ bool WorkspaceManager::rename(const QString &from, const QString &to) {
   if (!readStored(userGroup(from), s))
     return false;
   s.name = to;
+  // The remembered arrangement moves with the name (its base is the saved
+  // layout, which a rename does not change).
+  Stored e;
+  const bool hasEdit = readStored(editGroup(from), e);
   writeStored(userGroup(to), s);
+  dropEdit(to);
+  dropEdit(from);
+  if (hasEdit) {
+    e.name = to;
+    writeStored(editGroup(to), e);
+  }
   QSettings q;
   q.remove(userGroup(from));
   q.sync();
@@ -432,12 +451,27 @@ void WorkspaceManager::resetLayout() {
     WorkspaceManager *w;
     ~After() { w->markChanged(); }
   } after{this};
+  // Reset is the one way back to the definition: what was arranged in this
+  // workspace is dropped. For a saved workspace the definition is the layout it
+  // was saved with (which is never rewritten by edits, only by Save as).
+  if (!m_current.isEmpty() && !isBuiltin(m_current) &&
+      userNames().contains(m_current)) {
+    dropEdit(m_current);
+    Stored s;
+    if (readStored(userGroup(m_current), s) && s.format == kFormat &&
+        s.backend == m_backend->tag() && !s.state.isEmpty() &&
+        !hasUnknownPanel(s.state) && m_backend->restoreState(s.state)) {
+      m_edited = false;
+      clampToScreens();
+      return;
+    }
+  }
   const Builtin *b = builtin(m_current);
   if (!b && !m_builtins.empty())
     b = &m_builtins.front();
-  // Reset is the one way back to the definition: what was arranged in this
-  // built-in is dropped. From a saved workspace the default built-in is only
-  // put on screen: its remembered arrangement is another workspace's, not lost.
+  // A built-in's arrangement is dropped. If a saved workspace could not be
+  // restored, the default built-in is only put on screen: its remembered
+  // arrangement is another workspace's, not lost.
   if (b && b->name == m_current)
     dropEdit(b->name);
   if (b) {
@@ -477,7 +511,7 @@ bool WorkspaceManager::restoreLast() {
         m_host->restoreGeometry(s.geometry);
       // Keep the name only if it still exists, so the menu tick is honest.
       setCurrent(exists(s.name) ? s.name : QString());
-      m_edited = isBuiltin(s.name); // what was on screen is that built-in's now
+      m_edited = !m_current.isEmpty(); // what was on screen is that workspace's
       m_lastBlob = s.state;
       m_dirty = false;
       clampToScreens();
