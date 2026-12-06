@@ -1195,7 +1195,15 @@ private slots:
     QVERIFY2(std::hypot(at2.x() - pad.x(), at2.y() - pad.y()) < 1.0,
              "past 15 s the window is streamed somewhere other than the pad");
     QVERIFY(waitFor([&] { return !a_->shipBusy(); }, 120000));
-    const QVector3D p = a_->lastPos();
+    // The pose follows the engine a moment after the ship is done, so wait for
+    // it to arrive (as the teleport above does) before judging where it is.
+    QVector3D p;
+    waitFor(
+        [&] {
+          p = a_->lastPos();
+          return std::hypot(p.x() - pad.x(), p.y() - pad.y()) < 30.0;
+        },
+        20000);
     QVERIFY2(std::hypot(p.x() - pad.x(), p.y() - pad.y()) < 30.0,
              "the vehicle was not put back on the pad");
   }
