@@ -323,9 +323,10 @@ private slots:
     QVERIFY(b->panelState("e").visible);
     f.wm->load("Sim");
     f.wm->saveCurrentAs("Mine");
-    f.wm->resetLayout(); // a user one resets to the default
-    QCOMPARE(f.wm->currentName(), QString("Fly"));
-    QVERIFY(b->panelState("a").visible);
+    b->hidePanel("e");
+    f.wm->resetLayout(); // a saved one resets to how it was saved
+    QCOMPARE(f.wm->currentName(), QString("Mine"));
+    QVERIFY(b->panelState("e").visible);
     // a window with nothing applied yet: reset still produces a layout
     Fixture g;
     g.wm->resetLayout();
@@ -633,7 +634,8 @@ private slots:
   }
 
   // The active user view is what the menu ticks after a restart, and the edit
-  // is in the last slot while the saved view itself is untouched.
+  // is in the last slot while the saved view itself is untouched: only Reset
+  // brings the saved form back.
   void editedUserViewIsRestoredButNotOverwritten() {
     QByteArray mine;
     {
@@ -651,8 +653,12 @@ private slots:
     QVERIFY(g.wm->restoreLast());
     QCOMPARE(g.wm->currentName(), QString("Mine"));
     QVERIFY(!g.wm->backend()->panelState("c").visible); // as edited
-    QVERIFY(g.wm->load("Mine")); // the saved definition is still the original
+    QCOMPARE(storedState("Mine"), mine);
+    QVERIFY(g.wm->load("Mine")); // the arrangement is remembered for it
+    QVERIFY(!g.wm->backend()->panelState("c").visible);
+    g.wm->resetLayout(); // the saved definition is still the original
     QVERIFY(g.wm->backend()->panelState("c").visible);
+    QCOMPARE(storedState("Mine"), mine);
   }
 
   // (b) switching right after an edit still records it.
@@ -813,8 +819,8 @@ private slots:
     QVERIFY(wm->backend()->panelState("e").visible);
   }
 
-  // Reset from a saved workspace puts the default built-in on screen but does
-  // not delete the arrangement another built-in remembers.
+  // Reset from a saved workspace brings back how it was saved and does not
+  // delete the arrangement a built-in remembers.
   void resetFromASavedWorkspaceKeepsABuiltinsArrangement() {
     Fixture f;
     auto *b = f.wm->backend();
@@ -824,22 +830,123 @@ private slots:
     QVERIFY(f.wm->load("Fly"));
     b->hidePanel("c"); // Fly, arranged
     QVERIFY(f.wm->load("Mine"));
-    f.wm->resetLayout(); // from a saved workspace: the default (Fly) form
-    QCOMPARE(f.wm->currentName(), QString("Fly"));
-    QVERIFY(b->panelState("c").visible);
+    b->hidePanel("a");
+    f.wm->resetLayout(); // from a saved workspace: as it was saved
+    QCOMPARE(f.wm->currentName(), QString("Mine"));
+    QVERIFY(b->panelState("a").visible);
     QVERIFY(f.wm->load("Sim"));
     QVERIFY(f.wm->load("Fly"));
     QVERIFY(!b->panelState("c").visible); // Fly's arrangement is still there
   }
 
-  // Saved workspaces are as they were: loading gives the saved layout.
-  void aSavedWorkspaceStillLoadsAsSaved() {
+  // A saved workspace keeps the arrangement it was given when you switch away
+  // and back; what was saved is not rewritten.
+  void aSavedWorkspaceKeepsItsArrangementWhenYouComeBack() {
+    Fixture f;
+    auto *b = f.wm->backend();
+    f.wm->setLastDelay(60000);
+    QVERIFY(f.wm->load("Fly"));
+    QVERIFY(f.wm->saveCurrentAs("Mine"));
+    const QByteArray saved = storedState("Mine");
+    b->hidePanel("c");
+    b->floatPanel("a");
+    QVERIFY(f.wm->load("Sim"));
+    QVERIFY(f.wm->load("Mine"));
+    QVERIFY(!b->panelState("c").visible);
+    QVERIFY(b->panelState("a").floating);
+    QCOMPARE(storedState("Mine"), saved);
+    QCOMPARE(f.wm->currentName(), QString("Mine"));
+  }
+
+  // Reset returns a saved workspace to how it was saved, and stays there.
+  void resetReturnsASavedWorkspaceToHowItWasSaved() {
+    Fixture f;
+    auto *b = f.wm->backend();
+    f.wm->setLastDelay(60000);
+    QVERIFY(f.wm->load("Fly"));
+    QVERIFY(f.wm->saveCurrentAs("Mine"));
+    const QByteArray saved = storedState("Mine");
+    b->hidePanel("c");
+    QVERIFY(f.wm->load("Sim"));
+    QVERIFY(f.wm->load("Mine"));
+    QVERIFY(!b->panelState("c").visible);
+    f.wm->resetLayout();
+    QCOMPARE(f.wm->currentName(), QString("Mine"));
+    QVERIFY(b->panelState("c").visible);
+    QVERIFY(f.wm->load("Sim"));
+    QVERIFY(f.wm->load("Mine"));
+    QVERIFY(b->panelState("c").visible); // the remembered copy is gone
+    QCOMPARE(storedState("Mine"), saved);
+  }
+
+  void aSavedArrangementSurvivesARestart() {
+    {
+      Fixture f;
+      f.wm->setLastDelay(60000);
+      QVERIFY(f.wm->load("Fly"));
+      QVERIFY(f.wm->saveCurrentAs("Mine"));
+      f.wm->backend()->hidePanel("c");
+      QVERIFY(f.wm->load("Sim"));
+    }
+    Fixture g;
+    QVERIFY(g.wm->load("Mine"));
+    QVERIFY(!g.wm->backend()->panelState("c").visible);
+  }
+
+  // Saving again under the same name makes what is on screen the definition:
+  // an older arrangement of it is not used.
+  void savingAgainReplacesTheRememberedArrangement() {
     Fixture f;
     auto *b = f.wm->backend();
     f.wm->setLastDelay(60000);
     QVERIFY(f.wm->load("Fly"));
     QVERIFY(f.wm->saveCurrentAs("Mine"));
     b->hidePanel("c");
+    QVERIFY(f.wm->load("Sim"));
+    QVERIFY(f.wm->load("Mine")); // c hidden, remembered
+    b->showPanel("c");
+    b->hidePanel("a");
+    QVERIFY(f.wm->saveCurrentAs("Mine")); // now a hidden, c shown, is the saved
+    QVERIFY(f.wm->load("Sim"));
+    QVERIFY(f.wm->load("Mine"));
+    QVERIFY(b->panelState("c").visible);
+    QVERIFY(!b->panelState("a").visible);
+  }
+
+  void renamingASavedWorkspaceKeepsItsArrangement() {
+    Fixture f;
+    auto *b = f.wm->backend();
+    f.wm->setLastDelay(60000);
+    QVERIFY(f.wm->load("Fly"));
+    QVERIFY(f.wm->saveCurrentAs("Mine"));
+    b->hidePanel("c");
+    QVERIFY(f.wm->load("Sim"));
+    QVERIFY(f.wm->rename("Mine", "Theirs"));
+    QVERIFY(f.wm->load("Theirs"));
+    QVERIFY(!b->panelState("c").visible);
+    f.wm->resetLayout();
+    QVERIFY(b->panelState("c").visible);
+  }
+
+  void deletingASavedWorkspaceDropsItsArrangement() {
+    Fixture f;
+    auto *b = f.wm->backend();
+    f.wm->setLastDelay(60000);
+    QVERIFY(f.wm->load("Fly"));
+    QVERIFY(f.wm->saveCurrentAs("Mine"));
+    b->hidePanel("c");
+    QVERIFY(f.wm->load("Sim"));
+    QVERIFY(f.wm->remove("Mine"));
+    // Nothing of it is kept.
+    QSettings q;
+    q.beginGroup("workspaces/edit");
+    for (const QString &g : q.childGroups())
+      QVERIFY2(q.value(g + "/name").toString() != "Mine",
+               "a remembered arrangement of a deleted workspace is kept");
+    q.endGroup();
+    // A workspace saved later under the same name does not inherit it.
+    QVERIFY(f.wm->load("Fly"));
+    QVERIFY(f.wm->saveCurrentAs("Mine"));
     QVERIFY(f.wm->load("Sim"));
     QVERIFY(f.wm->load("Mine"));
     QVERIFY(b->panelState("c").visible);
