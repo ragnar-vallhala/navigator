@@ -2,6 +2,7 @@
 // the GLSL text and the photo textures.
 #pragma once
 
+#include "TerrainMacro.h"
 #include "TerrainMaterial.h"
 #include "TerrainSets.h"
 
@@ -34,6 +35,8 @@ public:
 
   bool load(QOpenGLExtraFunctions *gl, TextureSet set = TextureSet::Default);
   TextureSet set() const { return set_; } // of the loaded images
+  // The world's macro look; applied at the next bind(). Needs no GL context.
+  void setMacro(const MacroLook &m) { macro_ = m; }
   bool loaded() const { return tex_[0] != 0; }
   // contextCurrent: the owning context is current, so the objects can be
   // deleted; otherwise they are just forgotten (the context took them).
@@ -44,6 +47,7 @@ public:
 private:
   GLuint tex_[6] = {};
   TextureSet set_ = TextureSet::Default;
+  MacroLook macro_;
 };
 
 } // namespace vsim::terrain

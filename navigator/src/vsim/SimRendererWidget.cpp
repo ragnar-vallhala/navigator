@@ -2519,6 +2519,9 @@ void SimRendererWidget::setTerrainField(
     std::shared_ptr<const procgen::TerrainField> f) {
   terrainSet_ = f ? vsim::terrain::textureSetForPalette(f->params().palette)
                   : vsim::terrain::TextureSet::Default;
+  terrainTex_.setMacro(
+      f ? vsim::terrain::macroLookForPalette(f->params().palette)
+        : vsim::terrain::MacroLook{});
   waterField_ = f;
   waterCentre_ = QVector2D(1e9f, 1e9f); // rebuild the body list
   if (water_)
