@@ -535,6 +535,13 @@ target_include_directories(tst_dronemodel PRIVATE ${SRC}/vsim)
 navigator_test(tst_shadow_cascades tst_shadow_cascades.cpp)
 target_include_directories(tst_shadow_cascades PRIVATE ${SRC}/vsim)
 
+# ---- Near-ground detail of the terrain material (fade rule, shader text) ----
+find_package(Qt6 REQUIRED COMPONENTS OpenGL)
+navigator_test(tst_terrain_detail tst_terrain_detail.cpp ${SRC}/vsim/TerrainMaterial.cpp
+    ${CMAKE_SOURCE_DIR}/resources/resources.qrc)
+target_include_directories(tst_terrain_detail PRIVATE ${SRC}/vsim)
+target_link_libraries(tst_terrain_detail PRIVATE Qt6::OpenGL)
+
 # ---- Far cascade shadow edge through the real csmVisibility() (GL) ----------
 # Needs a real GL platform (xcb on an Xvfb, LIBGL_ALWAYS_SOFTWARE=1); skips on
 # the offscreen platform ctest uses.
@@ -560,7 +567,7 @@ target_link_libraries(tst_vegetation_assets PRIVATE navigator_vegetation)
 if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
   find_package(Qt6 REQUIRED COMPONENTS OpenGL OpenGLWidgets)
   # tst_sim_postfx: tone map / bloom / dither of the same renderer (PostFx.h).
-  foreach(_t tst_sim_gl_context tst_sim_postfx tst_far_ring_sky)
+  foreach(_t tst_sim_gl_context tst_sim_postfx tst_far_ring_sky tst_terrain_shots)
     navigator_test(${_t}
         ${_t}.cpp
         ${SRC}/vsim/SimRendererWidget.cpp ${SRC}/vsim/SimRendererWidget.h
@@ -584,6 +591,16 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
         ${SRC}/vsim/procgen/TerrainField.cpp ${SRC}/vsim/procgen/WaterField.cpp ${SRC}/vsim/procgen/GroundCover.cpp)
     target_link_libraries(${_t} PRIVATE navigator_vegetation)
   endforeach()
+
+  # tst_terrain_shots: terrain screenshots and frame times of every field
+  # preset, written to $TERRAIN_SHOTS_OUT (it skips without that). Needs the
+  # same real GL platform as the tests above; not a check of the look.
+  target_sources(tst_terrain_shots PRIVATE
+      ${SRC}/vsim/ChunkStreamer.cpp ${SRC}/vsim/MeshLoader.cpp
+      ${SRC}/vsim/procgen/WorldPresets.cpp ${SRC}/vsim/procgen/Helipads.cpp
+      ${SRC}/vsim/procgen/TerrainGen.cpp ${SRC}/vsim/procgen/Flora.cpp)
+  find_package(assimp REQUIRED) # ChunkStreamer pulls in the mesh loader
+  target_link_libraries(tst_terrain_shots PRIVATE assimp::assimp)
 
   # Colliders match the rendered size (no GL context needed).
   navigator_test(tst_vegetation_scale
