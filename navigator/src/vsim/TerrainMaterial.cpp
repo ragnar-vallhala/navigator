@@ -22,13 +22,6 @@ constexpr int kTexCount = 6;
 constexpr GLenum kMaxAnisotropyExt = 0x84FE;      // GL_TEXTURE_MAX_ANISOTROPY(_EXT)
 constexpr GLenum kMaxAnisotropyLimitExt = 0x84FF; // GL_MAX_TEXTURE_MAX_ANISOTROPY(_EXT)
 
-// grass, rock, dirt; diffuse then normal map. Poly Haven, CC0, see
-// resources/terrain/LICENSES.md.
-constexpr const char *kFiles[kTexCount] = {
-    ":/terrain/grass_path_2_diff_1k.jpg",   ":/terrain/rocky_trail_02_diff_1k.jpg",
-    ":/terrain/brown_mud_03_diff_1k.jpg",   ":/terrain/grass_path_2_nor_gl_1k.jpg",
-    ":/terrain/rocky_trail_02_nor_gl_1k.jpg", ":/terrain/brown_mud_03_nor_gl_1k.jpg"};
-
 // The anti-tiling and splat GLSL. %1..%5 are the splat constants.
 const char *kGlslTemplate = R"GLSL(
 // ---- Terrain material (TerrainMaterial.cpp) --------------------------------
@@ -179,11 +172,23 @@ QByteArray terrainMaterialGLSL() {
   return s.toLatin1();
 }
 
+namespace {
+QString g_overrideDir; // set once by a tool before the first load
+constexpr const char *kOverrideNames[kTexCount] = {
+    "grass_diff.jpg", "rock_diff.jpg", "dirt_diff.jpg",
+    "grass_nor.jpg",  "rock_nor.jpg",  "dirt_nor.jpg"};
+} // namespace
+
+void TerrainTextures::setOverrideDir(const QString &dir) {
+  g_overrideDir = dir;
+}
+
 TerrainTextures::~TerrainTextures() = default;
 
-bool TerrainTextures::load(QOpenGLExtraFunctions *gl) {
+bool TerrainTextures::load(QOpenGLExtraFunctions *gl, TextureSet set) {
   if (loaded())
     return true;
+  const char *const *kFiles = textureSetFiles(set);
   GLuint t[kTexCount] = {};
   // Anisotropic filtering is an extension (core only from GL 4.6, absent on
   // some GLES): ask for it only when the context has it, up to 8x.
@@ -196,9 +201,13 @@ bool TerrainTextures::load(QOpenGLExtraFunctions *gl) {
     aniso = std::min(8.0f, maxAniso);
   }
   for (int i = 0; i < kTexCount; ++i) {
-    QImage img(QString::fromLatin1(kFiles[i]));
+    const QString path = g_overrideDir.isEmpty()
+                             ? QString::fromLatin1(kFiles[i])
+                             : g_overrideDir + QLatin1Char('/') +
+                                   QString::fromLatin1(kOverrideNames[i]);
+    QImage img(path);
     if (img.isNull()) {
-      qWarning("[TerrainMaterial] missing resource %s", kFiles[i]);
+      qWarning("[TerrainMaterial] missing resource %s", qPrintable(path));
       gl->glDeleteTextures(i, t);
       return false;
     }
@@ -218,6 +227,7 @@ bool TerrainTextures::load(QOpenGLExtraFunctions *gl) {
   gl->glBindTexture(GL_TEXTURE_2D, 0);
   for (int i = 0; i < kTexCount; ++i)
     tex_[i] = t[i];
+  set_ = set;
   return true;
 }
 

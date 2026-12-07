@@ -2053,8 +2053,12 @@ void SimRendererWidget::drawLit(const Mesh &m, const QMatrix4x4 &view,
   if (m.vertex_count == 0)
     return;
   // The textures upload on first use; a missing resource leaves the plain look.
-  const bool mat = terrain && terrainQuality() == vsim::terrain::Quality::High &&
-                   (terrainTex_.loaded() || terrainTex_.load(this));
+  // A world of another biome swaps the photo set (the old one is freed first).
+  if (terrain && terrainTex_.loaded() && terrainTex_.set() != terrainSet_)
+    terrainTex_.release(this, true);
+  const bool mat =
+      terrain && terrainQuality() == vsim::terrain::Quality::High &&
+      (terrainTex_.loaded() || terrainTex_.load(this, terrainSet_));
   // High ground that carries the border-track data takes the per-pixel build;
   // everything else (Low, other meshes) the one without those interpolants.
   const bool edge = mat && m.trackData && progLitEdge_ && progLitEdge_->isLinked();
@@ -2510,6 +2514,8 @@ void SimRendererWidget::clearWorldChunks() {
 
 void SimRendererWidget::setTerrainField(
     std::shared_ptr<const procgen::TerrainField> f) {
+  terrainSet_ = f ? vsim::terrain::textureSetForPalette(f->params().palette)
+                  : vsim::terrain::TextureSet::Default;
   waterField_ = f;
   waterCentre_ = QVector2D(1e9f, 1e9f); // rebuild the body list
   if (water_)

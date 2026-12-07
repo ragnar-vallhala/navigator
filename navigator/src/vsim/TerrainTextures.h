@@ -3,6 +3,7 @@
 #pragma once
 
 #include "TerrainMaterial.h"
+#include "TerrainSets.h"
 
 #include <QByteArray>
 #include <QOpenGLShaderProgram>
@@ -25,7 +26,14 @@ public:
   TerrainTextures(const TerrainTextures &) = delete;
   TerrainTextures &operator=(const TerrainTextures &) = delete;
 
-  bool load(QOpenGLExtraFunctions *gl);
+  // Test and comparison tools only: read the six images from this directory
+  // (grass_diff.jpg, rock_diff.jpg, dirt_diff.jpg, grass_nor.jpg, rock_nor.jpg,
+  // dirt_nor.jpg) instead of the built-in set. Empty = the built-in set. Must
+  // be set before the first load().
+  static void setOverrideDir(const QString &dir);
+
+  bool load(QOpenGLExtraFunctions *gl, TextureSet set = TextureSet::Default);
+  TextureSet set() const { return set_; } // of the loaded images
   bool loaded() const { return tex_[0] != 0; }
   // contextCurrent: the owning context is current, so the objects can be
   // deleted; otherwise they are just forgotten (the context took them).
@@ -35,6 +43,7 @@ public:
 
 private:
   GLuint tex_[6] = {};
+  TextureSet set_ = TextureSet::Default;
 };
 
 } // namespace vsim::terrain

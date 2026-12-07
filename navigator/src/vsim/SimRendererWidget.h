@@ -721,6 +721,8 @@ private:
   quint64 shadowCacheDroneVer_[kMaxCascades] = {0, 0, 0};
   bool gridOn_ = surveyGridByConfig();
   vsim::terrain::TerrainTextures terrainTex_;
+  vsim::terrain::TextureSet terrainSet_ =
+      vsim::terrain::TextureSet::Default; // of the field
   vsim::terrain::Quality terrainQuality_ = vsim::terrain::Quality::High;
   vsim::terrain::Quality terrainDefault_ = vsim::terrain::Quality::High;
   bool terrainQualitySet_ = false; // false: use terrainDefault_ (from GL_RENDERER)
