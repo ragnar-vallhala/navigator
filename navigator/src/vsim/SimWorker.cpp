@@ -23,6 +23,7 @@
 #include "vsim_proto.h"
 
 #include <QByteArray>
+#include <QRegularExpression>
 
 #include <cerrno>
 #include <cmath>
@@ -92,8 +93,19 @@ SimSnapshot SimWorker::snapshot() const {
   return last_snap_;
 }
 
-bool SimWorker::claimSerialRcStart(std::atomic<bool> &gate) {
-  return !gate.exchange(true, std::memory_order_acq_rel);
+bool SimWorker::moduleRestartsRcFeeder(const QString &buildId) {
+  static const QRegularExpression re(
+      QStringLiteral("^v(\\d+)\\.(\\d+)\\.(\\d+)"));
+  const QRegularExpressionMatch m = re.match(buildId);
+  if (!m.hasMatch())
+    return false;
+  const int ver[3] = {m.captured(1).toInt(), m.captured(2).toInt(),
+                      m.captured(3).toInt()};
+  const int need[3] = {0, 7, 1};
+  for (int i = 0; i < 3; ++i)
+    if (ver[i] != need[i])
+      return ver[i] > need[i];
+  return true;
 }
 
 void SimWorker::sendReset(uint32_t seed) {
@@ -581,26 +593,19 @@ void SimWorker::runEngine() {
   }
   emit logLine("rtos engine: loaded " + SitlModule::instance().path() + " [" +
                SitlModule::instance().buildId() + "]");
-  // RC from the RcBridge pty / remote transmitter. The engine's feeder is a
-  // detached thread that never exits, and enable_serial_rc() starts a NEW one
-  // every call: after Stop -> Start two feeders read the one pty, each taking
-  // whatever bytes it wins, so frames reach the firmware torn and the arm
-  // switch flickers. Ask for it once per process, like boot().
-  // (The gate is per process, not per module: fine while a module is never
-  // unloaded and a second one is never loaded in the same process.)
-  static std::atomic<bool> serialRcStarted{false};
-  static QString feederPty; // the pty the one feeder opened
-  const QString rcPath = qEnvironmentVariable("VAYU_UART_RC_PATH");
-  if (claimSerialRcStart(serialRcStarted)) {
-    feederPty = rcPath;
+  // RC from the RcBridge pty / remote transmitter. enable_serial_rc() is asked
+  // for on every Start: the engine keeps ONE feeder, a new call retires the
+  // previous reader and re-reads VAYU_UART_RC_PATH. Needs SDK v0.7.1 or later:
+  // v0.4.0 added a reader per call (the arm switch flickered) and v0.5.0 to
+  // v0.7.0 joined the old reader on this thread while it waited for the
+  // stopped engine, so the second Start never came online. An older module
+  // is asked once per process, as before.
+  static std::atomic<bool> oldModuleFeederStarted{false};
+  if (moduleRestartsRcFeeder(SitlModule::instance().buildId()) ||
+      !oldModuleFeederStarted.exchange(true, std::memory_order_acq_rel)) {
     sitl()->enable_serial_rc();
-    emit logLine("rtos engine: RC feeder reads " + feederPty);
-  } else if (rcPath != feederPty) {
-    // The feeder keeps the pty it opened first; a bridge that moved to a new
-    // path leaves RC silently not reaching the firmware.
-    emit logLine("rtos engine: WARNING: RC bridge pty is now " + rcPath +
-                 " but the engine's feeder still reads " + feederPty +
-                 "; RC will not reach the firmware until the app restarts");
+    emit logLine("rtos engine: RC feeder reads " +
+                 qEnvironmentVariable("VAYU_UART_RC_PATH"));
   }
   sitl()->run_begin();
   // Hard-contact limit: the engine's own default is off, so without this a

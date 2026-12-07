@@ -67,10 +67,10 @@ env:
   NAV_LINUX_SHA256: 514e8087e6241d971f804cdb00b8a39cc94df7bc5f8efb15d6213c391ab1debf
   NAV_WIN64_SHA256: 183f248040e8714995410c97346e0aaa9c56d665d994ba4068511ed1397e0924
   # Firmware the SITL module comes from: keep equal to VAYU_FW_VERSION in ci.yml.
-  VAYU_FW_VERSION: v0.7.0
+  VAYU_FW_VERSION: v0.7.1
   # SHA-256 of that release's SDK tarball (see the qt-build action): a release
   # asset can be replaced under the same tag. Bump it with VAYU_FW_VERSION.
-  VAYU_SDK_SHA256: 3b02bc0f9bda2ff892157dee7280ad1d6794e3f3dae38578e98cb1605313ad30
+  VAYU_SDK_SHA256: 220a103af927db5e3d5f36950109c9abee755a49ed6fc3b0a79c5ea303eed0d9
 
 jobs:
   meta:
