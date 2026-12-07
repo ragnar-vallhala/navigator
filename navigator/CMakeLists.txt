@@ -156,6 +156,7 @@ set(GCS_SOURCES
     src/ui/widgets/Drone3DWidget.cpp
     src/ui/widgets/ControlLoopPlot.cpp
     src/ui/widgets/GyroNotchWidget.cpp
+    src/ui/widgets/FailsafePanel.cpp
     src/ui/widgets/MapWidget.cpp
     src/ui/widgets/PreflightWidget.cpp
     src/ui/widgets/CollapsibleSection.cpp

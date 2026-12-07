@@ -54,6 +54,7 @@ const std::vector<DockShell::PanelInfo> &DockShell::panelInfos() {
       {dockpanel::kMotors, QObject::tr("Motors"), "flight"},
       {dockpanel::kMap, QObject::tr("Map"), "flight"},
       {dockpanel::kPreflight, QObject::tr("Preflight"), "flight"},
+      {dockpanel::kFailsafes, QObject::tr("Failsafes"), "flight"},
       {dockpanel::kControlLoop, QObject::tr("Control loop"), "tuning"},
       {dockpanel::kGyroNotch, QObject::tr("Gyro notch"), "tuning"},
       {dockpanel::kParams, QObject::tr("Parameters"), "tuning"},
@@ -102,15 +103,19 @@ std::vector<WorkspaceManager::Builtin> DockShell::builtins() {
   const auto H = Qt::Horizontal, V = Qt::Vertical;
   std::vector<WorkspaceManager::Builtin> b;
   // Fly is the default workspace (first).
-  b.push_back({"Fly",
-               {LayoutNode::split(
-                   H,
-                   {LayoutNode::split(V,
-                                     {T({dockpanel::kView3d}),
-                                      T({dockpanel::kImu, dockpanel::kPreflight}, dockpanel::kImu)},
-                                     {1, 1}),
-                    LayoutNode::split(V, {T({dockpanel::kMap}), T({dockpanel::kLogs})}, {3, 1})},
-                   {2, 5})}});
+  b.push_back(
+      {"Fly",
+       {LayoutNode::split(
+           H,
+           {LayoutNode::split(V,
+                              {T({dockpanel::kView3d}),
+                               T({dockpanel::kImu, dockpanel::kPreflight,
+                                  dockpanel::kFailsafes},
+                                 dockpanel::kImu)},
+                              {1, 1}),
+            LayoutNode::split(V, {T({dockpanel::kMap}), T({dockpanel::kLogs})},
+                              {3, 1})},
+           {2, 5})}});
   b.push_back({"Tune",
                {LayoutNode::split(
                    H,

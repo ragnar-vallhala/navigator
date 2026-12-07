@@ -156,6 +156,18 @@ target_include_directories(tst_params_panel PRIVATE ${SRC}/params ${SRC}/protoco
 target_link_libraries(tst_params_panel PRIVATE navlink_codec)
 target_sources(tst_params_panel PRIVATE ${PARAMS_CATALOG_QRC})
 
+navigator_test(tst_failsafe_panel
+    tst_failsafe_panel.cpp
+    ${SRC}/ui/widgets/FailsafePanel.cpp
+    ${SRC}/params/ParamService.cpp
+    ${SRC}/params/ParamClient.cpp
+    ${SRC}/params/ParamCatalog.cpp
+    ${SRC}/params/ParamCodec.cpp
+)
+target_include_directories(tst_failsafe_panel PRIVATE ${SRC}/params ${SRC}/protocol ${SRC}/ui/widgets ${SRC}/core)
+target_link_libraries(tst_failsafe_panel PRIVATE navlink_codec)
+target_sources(tst_failsafe_panel PRIVATE ${PARAMS_CATALOG_QRC})
+
 navigator_test(tst_gyro_notch_widget
     tst_gyro_notch_widget.cpp
     ${SRC}/ui/widgets/GyroNotchWidget.cpp
