@@ -1,5 +1,7 @@
 #include "TerrainTextures.h"
 
+#include "TerrainDetail.h"
+
 #include "procgen/EdgeTrack.h"
 
 #include <QImage>
@@ -97,6 +99,8 @@ vec2 tmNrm(sampler2D t, vec2 p, vec2 dx, vec2 dy, float dist) {
 }
 float tmLuma(vec3 c) { return dot(c, vec3(0.30, 0.59, 0.11)); }
 
+//@TERRAIN_DETAIL@
+
 // Surface albedo and normal of the ground at world xy p, `dist` from the eye.
 // vcol is the mesh's cell colour (GroundCover); base and n are updated.
 void terrainMaterial(vec3 vcol, vec2 p, float dist, inout vec3 base, inout vec3 n) {
@@ -143,6 +147,7 @@ void terrainMaterial(vec3 vcol, vec2 p, float dist, inout vec3 base, inout vec3 
   vec2 n1 = rockW > 0.001 ? tmNrm(u_n1, p, dx, dy, dist) : vec2(0.0);
   vec2 n2 = dirtW > 0.001 ? tmNrm(u_n2, p, dx, dy, dist) : vec2(0.0);
   vec2 nm = mix(mix(n0, n2, dirtW), n1, rockW);
+  tmDetail(p, dx, dy, dist, rockW, dirtW, base, nm);
   n = normalize(n + vec3(nm.x, nm.y, 0.0) * 1.1);
 }
 )GLSL";
@@ -151,6 +156,7 @@ void terrainMaterial(vec3 vcol, vec2 p, float dist, inout vec3 base, inout vec3 
 
 QByteArray terrainMaterialGLSL() {
   QString s = QString::fromLatin1(kGlslTemplate);
+  s.replace(QStringLiteral("//@TERRAIN_DETAIL@"), terrainDetailGLSL());
   auto f = [](float v) { return QString::number(static_cast<double>(v), 'f', 4); };
   // Highest index first: "%1" is a prefix of "%10".
   s.replace(QStringLiteral("%10"), f(kSnowSat1))
