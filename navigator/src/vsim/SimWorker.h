@@ -113,10 +113,16 @@ public:
     telemetry_user_ = user;
   }
 
-  // The engine's serial RC feeder thread can be started once per process (it
-  // is detached and never ends), so only the first Start may ask for it: true
-  // for the first caller on `gate`, false afterwards. Exposed for the test.
-  static bool claimSerialRcStart(std::atomic<bool> &gate);
+  // Whether the engine module with this build id ("v0.7.1 2026-12-07") keeps ONE
+  // RC feeder when enable_serial_rc() is called again and restarts it without
+  // blocking: SDK v0.7.1 or later. Anything older, or an id that does not start
+  // with vMAJOR.MINOR.PATCH, is taken as not. Exposed for the test.
+  static bool moduleRestartsRcFeeder(const QString &buildId);
+  // For a module that keeps the feeder it opened on the first Start: the log
+  // warning when the RC bridge pty is now `rcPath` but the feeder still reads
+  // `feederPty`; empty when they are the same. Exposed for the test.
+  static QString staleFeederWarning(const QString &rcPath,
+                                    const QString &feederPty);
 
   // Snapshot getter for pull-style consumers.
   SimSnapshot snapshot() const;

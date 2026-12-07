@@ -31,7 +31,8 @@
 //     feeders split the byte stream between them, so the arm switch
 //     flickered the firmware between armed and disarmed;
 //   - holding the arm switch up arms once and stays armed.
-// Plus a pure check of the once-per-process gate that keeps the feeder single.
+// The app asks the engine for its RC feeder on every Start (SimWorker has no
+// once-per-process gate): the engine's one-feeder rule is what holds here.
 //
 // Wall-clock paced (about 40 s). The engine part skips, saying why, when no
 // engine module can be loaded; set VAYU_VFS_DIR / VSIM_FIFO_SUFFIX to private
@@ -127,7 +128,8 @@ class TstSimRestart : public QObject {
 private slots:
   void initTestCase();
   void cleanupTestCase();
-  void serialRcStartsOncePerProcess();
+  void moduleVersionDecidesTheFeederRule();
+  void oldModuleWarnsWhenTheBridgePtyMoves();
   void stopStartTwice();
 
 private:
@@ -149,11 +151,30 @@ private:
   }
 };
 
-void TstSimRestart::serialRcStartsOncePerProcess() {
-  std::atomic<bool> gate{false};
-  QVERIFY(vsim::SimWorker::claimSerialRcStart(gate));  // first Start
-  QVERIFY(!vsim::SimWorker::claimSerialRcStart(gate)); // Stop -> Start
-  QVERIFY(!vsim::SimWorker::claimSerialRcStart(gate)); // and again
+void TstSimRestart::moduleVersionDecidesTheFeederRule() {
+  using vsim::SimWorker;
+  QVERIFY(SimWorker::moduleRestartsRcFeeder("v0.7.1 2026-12-07"));
+  QVERIFY(SimWorker::moduleRestartsRcFeeder("v0.7.1"));
+  QVERIFY(SimWorker::moduleRestartsRcFeeder("v0.7.2 2027-01-01"));
+  QVERIFY(SimWorker::moduleRestartsRcFeeder("v0.10.0 2027-03-01"));
+  QVERIFY(SimWorker::moduleRestartsRcFeeder("v1.0.0"));
+  QVERIFY(!SimWorker::moduleRestartsRcFeeder("v0.7.0 2026-12-07"));
+  QVERIFY(!SimWorker::moduleRestartsRcFeeder("v0.6.9"));
+  QVERIFY(!SimWorker::moduleRestartsRcFeeder("v0.4.0 2026-11-20"));
+  QVERIFY(!SimWorker::moduleRestartsRcFeeder("firmware-v0.3.0"));
+  QVERIFY(!SimWorker::moduleRestartsRcFeeder("dev"));
+  QVERIFY(!SimWorker::moduleRestartsRcFeeder(QString()));
+}
+
+void TstSimRestart::oldModuleWarnsWhenTheBridgePtyMoves() {
+  using vsim::SimWorker;
+  QVERIFY(SimWorker::staleFeederWarning("/dev/pts/7", "/dev/pts/7").isEmpty());
+  QVERIFY(SimWorker::staleFeederWarning(QString(), QString()).isEmpty());
+  const QString w = SimWorker::staleFeederWarning("/dev/pts/9", "/dev/pts/7");
+  QVERIFY(w.contains("WARNING"));
+  QVERIFY(w.contains("/dev/pts/9")); // where the bridge is now
+  QVERIFY(w.contains("/dev/pts/7")); // where the feeder still reads
+  QVERIFY(w.contains("until the app restarts"));
 }
 
 void TstSimRestart::initTestCase() {
