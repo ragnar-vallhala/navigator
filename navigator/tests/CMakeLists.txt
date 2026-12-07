@@ -62,6 +62,11 @@ navigator_test(tst_failsafe_status tst_failsafe_status.cpp)
 target_include_directories(tst_failsafe_status PRIVATE ${SRC}/core)
 target_link_libraries(tst_failsafe_status PRIVATE navlink_codec)
 
+# ---- Configurable failsafe actions: table vs catalog, allowed masks, caution order ----
+navigator_test(tst_failsafe_actions tst_failsafe_actions.cpp)
+target_include_directories(tst_failsafe_actions PRIVATE ${SRC}/core)
+target_link_libraries(tst_failsafe_actions PRIVATE navlink_codec)
+
 # ---- Preflight checks: silence is unknown, FC refusal is the last word ----
 navigator_test(tst_preflight tst_preflight.cpp)
 target_include_directories(tst_preflight PRIVATE ${SRC}/core)
