@@ -84,7 +84,9 @@ jobs:
   # run fails this job; it never counts as clean.
   format:
     name: clang-format (changed lines)
-    runs-on: ubuntu-latest
+    # Pinned, not -latest: on the 26.04 image apt sometimes lists only the
+    # amd64v3 packages and cannot install clang-format-18.
+    runs-on: ubuntu-24.04
     if: github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v5
