@@ -1,6 +1,7 @@
 #include "TerrainTextures.h"
 
 #include "TerrainDetail.h"
+#include "TerrainMacro.h"
 #include "TerrainPbr.h"
 
 #include "procgen/EdgeTrack.h"
@@ -33,6 +34,7 @@ uniform sampler2D u_n0;   // grass, rock, dirt normal (GL convention)
 uniform sampler2D u_n1;
 uniform sampler2D u_n2;
 uniform float u_matq;     // 1 = textured terrain (High), 0 = the plain look
+uniform vec3 u_macro;     // macro look: brightness, hue drift, wavelength (TerrainMacro.h)
 
 float tmHash(vec2 p) { p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
 float tmNoise(vec2 p) {
@@ -135,8 +137,10 @@ void terrainMaterial(vec3 vcol, vec2 p, float dist, inout vec3 base, inout vec3 
   vec3 alb = mix(grass, own, own_k);
   // Macro variation, 50 to 200 m: brightness and a warm/cool drift, so large
   // fields never read as one repeated swatch.
-  float mA = tmNoise(p / 190.0 + 17.3) - 0.5, mB = tmNoise(p / 67.0 + 41.7) - 0.5;
-  alb *= (1.0 + 0.55 * mA + 0.35 * mB) * vec3(1.0 + 0.20 * mA, 1.0 + 0.05 * mB, 1.0 - 0.22 * mA);
+  float mA = tmNoise(p / (190.0 * u_macro.z) + 17.3) - 0.5;
+  float mB = tmNoise(p / (67.0 * u_macro.z) + 41.7) - 0.5;
+  alb *= (1.0 + u_macro.x * (0.55 * mA + 0.35 * mB)) *
+         vec3(1.0 + u_macro.y * 0.20 * mA, 1.0 + u_macro.y * 0.05 * mB, 1.0 - u_macro.y * 0.22 * mA);
   base = alb;
   vec2 n0 = useG ? tmNrm(u_n0, p, dx, dy, dist) : vec2(0.0);
   vec2 n1 = rockW > 0.001 ? tmNrm(u_n1, p, dx, dy, dist) : vec2(0.0);
@@ -249,6 +253,7 @@ void TerrainTextures::bind(QOpenGLExtraFunctions *gl, QOpenGLShaderProgram *prog
     gl->glBindTexture(GL_TEXTURE_2D, tex_[i]);
     prog->setUniformValue(kNames[i], kFirstUnit + i);
   }
+  prog->setUniformValue("u_macro", macro_.bright, macro_.drift, macro_.scale);
   gl->glActiveTexture(GL_TEXTURE0);
 }
 

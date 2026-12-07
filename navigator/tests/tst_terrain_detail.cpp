@@ -5,6 +5,7 @@
 // GL context (tst_sim_gl_context links it for real).
 
 #include "TerrainDetail.h"
+#include "TerrainMacro.h"
 #include "TerrainPbr.h"
 #include "TerrainTextures.h"
 
@@ -56,6 +57,35 @@ private slots:
     QVERIFY(g.indexOf("n = normalize(n + vec3(nm.x") <
             g.indexOf("tmPbr(n, rockW"));
     QVERIFY(g.contains(QString::number(double(kSpecMax), 'f', 4)));
+  }
+
+  void everyPaletteHasASaneMacroLookAndTheDefaultIsUnchanged() {
+    using namespace vsim::procgen;
+    const MacroLook d = macroLookForPalette(kPalEndless);
+    QCOMPARE(d.bright, 1.0f); // the pre-table look
+    QCOMPARE(d.drift, 1.0f);
+    QCOMPARE(d.scale, 1.0f);
+    for (int p = kPalEndless; p <= kPalRacing; ++p) {
+      const MacroLook m = macroLookForPalette(p);
+      QVERIFY2(m.bright > 0.2f && m.bright < 2.0f,
+               "brightness swing out of range");
+      QVERIFY2(m.drift >= 0.0f && m.drift < 2.0f, "hue drift out of range");
+      QVERIFY2(m.scale > 0.3f && m.scale < 3.0f, "wavelength out of range");
+    }
+    // Worlds differ: a desert is broader and more drifting than a lawn.
+    QVERIFY(macroLookForPalette(kPalDesert).scale >
+            macroLookForPalette(kPalYard).scale);
+    QVERIFY(macroLookForPalette(kPalDesert).drift >
+            macroLookForPalette(kPalAlpine).drift);
+    // An unknown palette falls back to the default look.
+    QCOMPARE(macroLookForPalette(99).scale, 1.0f);
+  }
+
+  void macroUniformIsDeclaredAndUsedByTheMaterial() {
+    const QString g = QString::fromLatin1(terrainMaterialGLSL());
+    QVERIFY(g.contains("uniform vec3 u_macro;"));
+    QVERIFY(g.contains("190.0 * u_macro.z"));
+    QVERIFY(g.contains("u_macro.x * (0.55 * mA + 0.35 * mB)"));
   }
 
   void specularRules() {
