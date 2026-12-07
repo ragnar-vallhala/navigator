@@ -5,6 +5,7 @@
 // GL context (tst_sim_gl_context links it for real).
 
 #include "TerrainDetail.h"
+#include "TerrainPbr.h"
 #include "TerrainTextures.h"
 
 #include <QtTest>
@@ -41,6 +42,41 @@ private slots:
     QVERIFY(g.indexOf("void tmDetail(") < g.indexOf("void terrainMaterial("));
     // The numbers made it in: scale and fade are the header's, not a default.
     QVERIFY(g.contains(QString::number(double(kDetailScaleM), 'f', 4)));
+  }
+
+  void pbrShaderTextHasTheFunctionAndIsCalledAfterTheNormalIsFinal() {
+    const QString g = QString::fromLatin1(terrainMaterialGLSL());
+    QVERIFY(g.contains("void tmPbr("));
+    QVERIFY(g.contains("float g_tmSpec = 0.0;"));
+    QVERIFY(!g.contains("@TERRAIN_PBR@"));
+    QVERIFY2(!g.contains(QRegularExpression("%[0-9]")),
+             "an unreplaced %N in the shader");
+    // Defined before use, and called after the detail normal is applied.
+    QVERIFY(g.indexOf("void tmPbr(") < g.indexOf("void terrainMaterial("));
+    QVERIFY(g.indexOf("n = normalize(n + vec3(nm.x") <
+            g.indexOf("tmPbr(n, rockW"));
+    QVERIFY(g.contains(QString::number(double(kSpecMax), 'f', 4)));
+  }
+
+  void specularRules() {
+    // Nothing at or below the horizon, whatever the half vector.
+    QCOMPARE(terrainSpecular(0.0f, 1.0f, 1.0f, 0.3f), 0.0f);
+    QCOMPARE(terrainSpecular(-0.4f, 1.0f, 1.0f, 0.3f), 0.0f);
+    // Never above the cap, even for a mirror-like surface looked at head on.
+    QVERIFY(terrainSpecular(1.0f, 1.0f, 1.0f, 0.05f) <= kSpecMax + 1e-6f);
+    // Peaks at the mirror direction and falls away from it.
+    const float peak = terrainSpecular(0.8f, 1.0f, 0.4f, 0.35f);
+    QVERIFY(peak > terrainSpecular(0.8f, 0.9f, 0.4f, 0.35f));
+    QVERIFY(terrainSpecular(0.8f, 0.9f, 0.4f, 0.35f) >
+            terrainSpecular(0.8f, 0.5f, 0.4f, 0.35f));
+    // Glancing views reflect more (Fresnel).
+    QVERIFY(terrainSpecular(0.8f, 0.99f, 0.1f, 0.5f) >
+            terrainSpecular(0.8f, 0.99f, 0.9f, 0.5f));
+    // Snow glints narrower and stronger than matte grass at the mirror angle.
+    QVERIFY(terrainSpecular(0.8f, 1.0f, 0.4f, kRoughSnow) >
+            terrainSpecular(0.8f, 1.0f, 0.4f, kRoughGrass));
+    // Matte ground, off the mirror direction, adds essentially nothing.
+    QVERIFY(terrainSpecular(0.8f, 0.8f, 0.4f, kRoughGrass) < 0.01f);
   }
 
   void aWorldTakesThePhotoSetOfItsBiome() {
