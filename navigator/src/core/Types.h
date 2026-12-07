@@ -79,6 +79,10 @@ struct FailsafeStatusData {
   // vehicle (0 = every check runs; an older FC that has no such field also
   // reads 0, which is why it is the inverse of PRE_CHK_EN).
   uint16_t chkOff = 0;
+  // NAVLINK_FAILSAFE_ACTION_* the vehicle is running now, after any fallback
+  // (FAILSAFE_STATUS.land_action). 0 = none, which is also what an older FC
+  // that has no such field reads: never taken to mean "warn only" while landing.
+  uint8_t landAction = 0;
 };
 
 // -----------------------------------------------------------

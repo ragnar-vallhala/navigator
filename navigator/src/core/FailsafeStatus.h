@@ -29,6 +29,7 @@
 //   * A refusal code this build does not know is "reason unknown (code N)",
 //     never "OK": the list can grow at the end.
 
+#include "FailsafeActions.h"
 #include "Types.h"
 #include "navlink_msgs.h" // NAVLINK_BATT_LEVEL_*, NAVLINK_LANDING_CAUSE_*, ...
 
@@ -190,8 +191,10 @@ inline QString statusLine(bool fresh, bool armed, const FailsafeStatusData &s) {
   QStringList parts;
   if (isLanding(s)) {
     const QString why = landCauseText(s.landCause);
-    parts << (why.isEmpty() ? QStringLiteral("Landing")
-                            : QStringLiteral("Landing: ") + why);
+    // " as <action>": what the vehicle is actually doing after any fallback.
+    const QString as = fsLandingSuffix(true, s.landAction);
+    parts << (why.isEmpty() ? QStringLiteral("Landing") + as
+                            : QStringLiteral("Landing: ") + why + as);
   }
   if (s.battLevel != NAVLINK_BATT_LEVEL_OK)
     parts << battLevelText(s.battLevel);

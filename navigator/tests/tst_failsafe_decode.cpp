@@ -28,13 +28,15 @@ extern "C" {
 
 namespace {
 QByteArray failsafeFrame(uint8_t level, uint8_t cause, uint8_t flags,
-                         uint8_t refusal, uint8_t cells) {
+                         uint8_t refusal, uint8_t cells,
+                         uint8_t landAction = 0) {
   navlink_failsafe_status_t m{};
   m.batt_level = level;
   m.land_cause = cause;
   m.flags = flags;
   m.arm_refusal = refusal;
   m.cells = cells;
+  m.land_action = landAction;
   uint8_t buf[NAVLINK_MAX_FRAME];
   const size_t n = navlink_failsafe_status_encode(buf, &m, 0, 1, 1);
   return QByteArray(reinterpret_cast<const char *>(buf), int(n));
@@ -45,6 +47,7 @@ class TstFailsafeDecode : public QObject {
   Q_OBJECT
 private slots:
   void everyFieldArrives();
+  void landActionDefaultsToNoneAndAnUnknownValueArrivesAsIs();
   void onlyItsOwnCallbackFires();
   void noHandlerIsHarmless();
   void twoFramesGiveTwoCallbacks();
@@ -58,11 +61,11 @@ void TstFailsafeDecode::everyFieldArrives() {
     ++calls;
     got = d;
   };
-  r.feed(failsafeFrame(NAVLINK_BATT_LEVEL_LAND,
-                       NAVLINK_LANDING_CAUSE_BATT | NAVLINK_LANDING_CAUSE_RC_LOSS,
-                       NAVLINK_FAILSAFE_FLAGS_LANDING |
-                           NAVLINK_FAILSAFE_FLAGS_PILOT_TOOK_OVER,
-                       NAVLINK_ARM_REFUSAL_BATTERY_LOW, 4));
+  r.feed(failsafeFrame(
+      NAVLINK_BATT_LEVEL_LAND,
+      NAVLINK_LANDING_CAUSE_BATT | NAVLINK_LANDING_CAUSE_RC_LOSS,
+      NAVLINK_FAILSAFE_FLAGS_LANDING | NAVLINK_FAILSAFE_FLAGS_PILOT_TOOK_OVER,
+      NAVLINK_ARM_REFUSAL_BATTERY_LOW, 4, NAVLINK_FAILSAFE_ACTION_RTL_LAND));
   QCOMPARE(calls, 1);
   QCOMPARE(int(got.battLevel), int(NAVLINK_BATT_LEVEL_LAND));
   QCOMPARE(int(got.landCause), int(NAVLINK_LANDING_CAUSE_BATT |
@@ -71,6 +74,18 @@ void TstFailsafeDecode::everyFieldArrives() {
                                NAVLINK_FAILSAFE_FLAGS_PILOT_TOOK_OVER));
   QCOMPARE(int(got.armRefusal), int(NAVLINK_ARM_REFUSAL_BATTERY_LOW));
   QCOMPARE(int(got.cells), 4);
+  QCOMPARE(int(got.landAction), int(NAVLINK_FAILSAFE_ACTION_RTL_LAND));
+}
+
+void TstFailsafeDecode::landActionDefaultsToNoneAndAnUnknownValueArrivesAsIs() {
+  NavlinkRouter r;
+  QVector<int> got;
+  r.onFailsafeStatus = [&](const FailsafeStatusData &d) {
+    got.append(d.landAction);
+  };
+  r.feed(failsafeFrame(0, 0, 0, 0, 3));     // field not set: 0
+  r.feed(failsafeFrame(0, 0, 0, 0, 3, 77)); // a newer firmware's action
+  QCOMPARE(got, (QVector<int>{0, 77}));
 }
 
 void TstFailsafeDecode::onlyItsOwnCallbackFires() {

@@ -30,6 +30,7 @@ private slots:
   void battLevelTexts();
   void unknownBattLevelIsNotOk();
   void everyLandingCauseIsNamed();
+  void aLandingSaysWhatTheVehicleIsActuallyDoing();
   void landingFlagWithoutCauseStillSaysLanding();
   void armRefusalShownOnlyWhileDisarmed();
   void armRefusalAloneIsNotAnAlarm();
@@ -111,6 +112,36 @@ void TstFailsafeStatus::everyLandingCauseIsNamed() {
   s.flags = NAVLINK_FAILSAFE_FLAGS_LANDING;
   QCOMPARE(failsafe::statusLine(true, true, s),
            QStringLiteral("Landing: RC link lost"));
+}
+
+void TstFailsafeStatus::aLandingSaysWhatTheVehicleIsActuallyDoing() {
+  FailsafeStatusData s;
+  s.landCause = NAVLINK_LANDING_CAUSE_RC_LOSS;
+  s.flags = NAVLINK_FAILSAFE_FLAGS_LANDING;
+  // An older flight controller (no field) reads 0: nothing is added.
+  QCOMPARE(failsafe::statusLine(true, true, s),
+           QStringLiteral("Landing: RC link lost"));
+  s.landAction = NAVLINK_FAILSAFE_ACTION_RTL_LAND;
+  QCOMPARE(failsafe::statusLine(true, true, s),
+           QStringLiteral("Landing: RC link lost as Return and land"));
+  // After a fallback the line says what runs, not what was chosen.
+  s.landAction = NAVLINK_FAILSAFE_ACTION_LAND;
+  QCOMPARE(failsafe::statusLine(true, true, s),
+           QStringLiteral("Landing: RC link lost as Land here"));
+  // An action this build does not know is named, never hidden.
+  s.landAction = 77;
+  QCOMPARE(failsafe::statusLine(true, true, s),
+           QStringLiteral("Landing: RC link lost as unknown action 77"));
+  // Without a cause bit the flag alone still reads as a landing.
+  s.landCause = 0;
+  s.landAction = NAVLINK_FAILSAFE_ACTION_LAND;
+  QCOMPARE(failsafe::statusLine(true, true, s),
+           QStringLiteral("Landing as Land here"));
+  // Not landing: the field says nothing on the line.
+  FailsafeStatusData idle;
+  idle.landAction = NAVLINK_FAILSAFE_ACTION_RTL_LAND;
+  QCOMPARE(failsafe::statusLine(true, true, idle),
+           QStringLiteral("Failsafe: OK"));
 }
 
 void TstFailsafeStatus::landingFlagWithoutCauseStillSaysLanding() {
