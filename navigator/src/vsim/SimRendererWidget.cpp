@@ -277,6 +277,9 @@ void main() {
   // Shaded faces and cast shadows get a sky-tinted fill (never near-black).
   vec3 lit  = base * (ambient + shadowFill() * u_ambstr * (1.0 - clamp(sunTerm, 0.0, 1.0)) +
                       sunCol * 0.95 * sunTerm);
+  // Terrain sun specular (TerrainPbr.h): as shadowed as the diffuse sun term;
+  // 0 for everything but the textured ground.
+  lit += sunCol * (sunTerm * g_tmSpec);
   if (u_bands > 0.5) {
     // A survey pole is a thin vertical marker seen against bright snow and
     // rock, often from its sun-shaded side or in a terrain shadow; with only
