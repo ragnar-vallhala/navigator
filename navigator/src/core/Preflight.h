@@ -333,9 +333,18 @@ inline Check switchedOff(const Check &c) {
 
 // `chkOff` is FAILSAFE_STATUS.chk_off: the NAVLINK_PREFLIGHT_CHECK_* bits the
 // vehicle has switched off. Only the switchable ones count (see kSwitchable).
+// A stored failsafe setting that is less safe than the default: a warning, not
+// a block (the pilot may have chosen it on purpose), and only when there is one
+// to call out. `lessSafe` are the phrases of failsafe::fsBannerLines.
+inline Check checkFailsafeSettings(const QStringList &lessSafe) {
+  return make("failsafe", QStringLiteral("Failsafe settings"), Status::Warn,
+              lessSafe.join(QStringLiteral("; ")), false);
+}
+
 inline QVector<Check> evaluate(const VehicleState &v, qint64 nowMs,
                                const Limits &lim = Limits{},
-                               uint16_t chkOff = 0) {
+                               uint16_t chkOff = 0,
+                               const QStringList &lessSafe = QStringList{}) {
   QVector<Check> c = {checkLink(v, nowMs),       checkState(v),
                       checkImu(v, nowMs, lim),   checkLevel(v, nowMs, lim),
                       checkStill(v, nowMs, lim), checkBaro(v, nowMs),
@@ -354,6 +363,8 @@ inline QVector<Check> evaluate(const VehicleState &v, qint64 nowMs,
     for (const auto &b : kBits)
       if ((off & b.bit) && ch.id == QLatin1String(b.id))
         ch = switchedOff(ch);
+  if (!lessSafe.isEmpty())
+    c.append(checkFailsafeSettings(lessSafe));
   return c;
 }
 

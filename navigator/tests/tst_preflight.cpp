@@ -55,6 +55,24 @@ Status statusOf(const VehicleState &v, const char *id) {
 class TstPreflight : public QObject {
   Q_OBJECT
 private slots:
+  void aLessSafeFailsafeSettingWarnsButNeverBlocks() {
+    const int n = evaluate(healthy(), kNow).size();
+    QCOMPARE(evaluate(healthy(), kNow, Limits{}, 0, QStringList{}).size(), n);
+    const QVector<Check> c =
+        evaluate(healthy(), kNow, Limits{}, 0,
+                 {"RC link lost: Hold, then land instead of Return and land"});
+    QCOMPARE(c.size(), n + 1);
+    const Check &k = c.last();
+    QCOMPARE(k.id, QStringLiteral("failsafe"));
+    QCOMPARE(k.status, Status::Warn);
+    QVERIFY(!k.required);
+    QVERIFY(k.detail.contains("RC link lost"));
+    QCOMPARE(verdict(c), Verdict::Caution); // not "Not ready"
+    // A craft that is not ready stays not ready, and is not made ready by it.
+    QCOMPARE(verdict(evaluate(VehicleState{}, kNow, Limits{}, 0, {"x"})),
+             Verdict::NotReady);
+  }
+
   void healthyCraftIsReady() {
     const QVector<Check> c = evaluate(healthy(), kNow);
     QCOMPARE(verdict(c), Verdict::Ready);

@@ -110,6 +110,18 @@ inline QStringList fsBannerLines(const FsSettings &s) {
   return fsLessSafeSettings(chosen, known);
 }
 
+// The short line for the status bar: how many settings are less safe than the
+// default. Empty when none (nothing to say).
+inline QString fsStandingLine(const QStringList &lessSafe) {
+  const int n = int(lessSafe.size());
+  if (n == 0)
+    return QString();
+  return n == 1
+             ? QStringLiteral("1 failsafe setting less safe than the default")
+             : QStringLiteral("%1 failsafe settings less safe than the default")
+                   .arg(n);
+}
+
 // Why a row's drop-down is not usable, empty when it is. `armed`: the vehicle
 // is armed or in flight (every FS_ACT_* is locked then).
 inline QString fsRowLockedReason(const FsRow &r, bool armed) {

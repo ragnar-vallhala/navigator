@@ -667,9 +667,8 @@ void MainWindow::setupDockHost() {
   m_dock->addPanel(dockpanel::kPerf, m_perfWidget);
   m_dock->addPanel(dockpanel::kMap, m_mapWidget);
   m_dock->addPanel(dockpanel::kPreflight, m_preflightWidget);
-  m_dock->addPanel(
-      dockpanel::kFailsafes,
-      new FailsafePanel(new ParamServiceFailsafeSource(m_params, this), this));
+  m_fsSource = new ParamServiceFailsafeSource(m_params, this);
+  m_dock->addPanel(dockpanel::kFailsafes, new FailsafePanel(m_fsSource, this));
   m_dock->addPanel(dockpanel::kParams, new params::ParamsPanel(m_params, this));
 #ifdef NAVIGATOR_HAS_SITL
   m_dock->addPanel(dockpanel::kSim, m_simulatorWidget); // the whole page
@@ -1894,8 +1893,18 @@ void MainWindow::onUiTimer() {
     const QString line = preflight::standingLine(fsFresh, linkLive, chkOff);
     m_preflightWidget->setDisabledLine(line);
     m_preflightWidget->setArmed(s.armed);
-    m_statusBar->setChecksLine(line);
-    m_preflightWidget->setChecks(preflight::evaluate(s, nowMs, limits, chkOff));
+    // Failsafe settings read from the vehicle that are less safe than the
+    // default: a standing line (with the disabled checks) and a preflight warning.
+    const QStringList lessSafe =
+        failsafe::fsBannerLines(failsafe::fsReadSettings(
+            [this](const QString &id) { return m_fsSource->value(id); }));
+    const QString fsLine = failsafe::fsStandingLine(lessSafe);
+    m_statusBar->setChecksLine(line.isEmpty() ? fsLine
+                               : fsLine.isEmpty()
+                                   ? line
+                                   : line + QStringLiteral(" | ") + fsLine);
+    m_preflightWidget->setChecks(
+        preflight::evaluate(s, nowMs, limits, chkOff, lessSafe));
   }
   // GPS_RAW: the receiver's fix and satellites; "no GPS" until one arrives, and
   // the FC's own GPS_UNTRUSTED verdict (from FAILSAFE_STATUS) is added to it.

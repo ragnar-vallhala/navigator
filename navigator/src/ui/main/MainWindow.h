@@ -239,6 +239,8 @@ private:
   PerfWidget *m_perfWidget = nullptr;
   MapWidget *m_mapWidget = nullptr;
   PreflightWidget *m_preflightWidget = nullptr;
+  ParamServiceFailsafeSource *m_fsSource =
+      nullptr; // failsafe settings, read-only here
 #ifdef NAVIGATOR_HAS_SITL
   SimulatorWidget *m_simulatorWidget = nullptr;
 #endif
