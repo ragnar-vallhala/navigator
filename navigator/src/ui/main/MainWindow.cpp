@@ -667,6 +667,9 @@ void MainWindow::setupDockHost() {
   m_dock->addPanel(dockpanel::kPerf, m_perfWidget);
   m_dock->addPanel(dockpanel::kMap, m_mapWidget);
   m_dock->addPanel(dockpanel::kPreflight, m_preflightWidget);
+  m_dock->addPanel(
+      dockpanel::kFailsafes,
+      new FailsafePanel(new ParamServiceFailsafeSource(m_params, this), this));
   m_dock->addPanel(dockpanel::kParams, new params::ParamsPanel(m_params, this));
 #ifdef NAVIGATOR_HAS_SITL
   m_dock->addPanel(dockpanel::kSim, m_simulatorWidget); // the whole page

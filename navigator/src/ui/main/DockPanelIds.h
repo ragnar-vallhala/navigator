@@ -32,6 +32,7 @@ inline constexpr const char *kGyroNotch = "gyro_notch";
 inline constexpr const char *kPerf = "perf";
 inline constexpr const char *kMap = "map"; // flight map (OSM tiles)
 inline constexpr const char *kPreflight = "preflight"; // preflight checklist
+inline constexpr const char *kFailsafes = "failsafes"; // failsafe actions
 inline constexpr const char *kSim = "sim"; // the whole simulator page
 inline constexpr const char *kParams = "params";
 inline constexpr const char *kSettings = "settings";

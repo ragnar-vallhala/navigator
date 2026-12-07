@@ -30,6 +30,7 @@
 #include "../widgets/GyroNotchWidget.h"
 #include "../../audio/ChimeAudio.h"
 #include "../widgets/MapWidget.h"
+#include "../widgets/FailsafePanel.h"
 #include "../widgets/PreflightWidget.h"
 #include "../widgets/PerfWidget.h"
 #include "AttitudeWidget.h"
