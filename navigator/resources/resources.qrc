@@ -8,6 +8,25 @@
     <file>terrain/rocky_trail_02_nor_gl_1k.jpg</file>
     <file>terrain/brown_mud_03_diff_1k.jpg</file>
     <file>terrain/brown_mud_03_nor_gl_1k.jpg</file>
+    <file>terrain/LICENSES.md</file>
+    <file>terrain/gravelly_sand_diff_1k.jpg</file>
+    <file>terrain/gravelly_sand_nor_gl_1k.jpg</file>
+    <file>terrain/sandstone_cracks_diff_1k.jpg</file>
+    <file>terrain/sandstone_cracks_nor_gl_1k.jpg</file>
+    <file>terrain/red_dirt_mud_01_diff_1k.jpg</file>
+    <file>terrain/red_dirt_mud_01_nor_gl_1k.jpg</file>
+    <file>terrain/rock_ground_diff_1k.jpg</file>
+    <file>terrain/rock_ground_nor_gl_1k.jpg</file>
+    <file>terrain/gray_rocks_diff_1k.jpg</file>
+    <file>terrain/gray_rocks_nor_gl_1k.jpg</file>
+    <file>terrain/dirt_aerial_03_diff_1k.jpg</file>
+    <file>terrain/dirt_aerial_03_nor_gl_1k.jpg</file>
+    <file>terrain/leaves_forest_ground_diff_1k.jpg</file>
+    <file>terrain/leaves_forest_ground_nor_gl_1k.jpg</file>
+    <file>terrain/mossy_rock_diff_1k.jpg</file>
+    <file>terrain/mossy_rock_nor_gl_1k.jpg</file>
+    <file>terrain/forest_ground_05_diff_1k.jpg</file>
+    <file>terrain/forest_ground_05_nor_gl_1k.jpg</file>
     <!-- Add icons and assets here as project grows -->
     <!-- <file>icons/drone.svg</file> -->
 </qresource>

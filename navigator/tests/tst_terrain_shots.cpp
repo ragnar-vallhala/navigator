@@ -37,6 +37,10 @@ class TstTerrainShots : public QObject {
 private slots:
   void everyPresetFromTwoHeights() {
     const QString out = qEnvironmentVariable("TERRAIN_SHOTS_OUT");
+    // A candidate texture set to compare (TerrainTextures::setOverrideDir).
+    const QString texDir = qEnvironmentVariable("TERRAIN_SHOTS_TEXDIR");
+    if (!texDir.isEmpty())
+      vsim::terrain::TerrainTextures::setOverrideDir(texDir);
     if (out.isEmpty())
       QSKIP("TERRAIN_SHOTS_OUT is not set");
     if (QGuiApplication::platformName() == QLatin1String("offscreen"))
@@ -75,6 +79,9 @@ private slots:
 
     for (const char *id : {"meadow", "hills", "alpine", "flat", "desert",
                            "forest", "racing", "yard"}) {
+      const QString only = qEnvironmentVariable("TERRAIN_SHOTS_ONLY");
+      if (!only.isEmpty() && only != QLatin1String(id))
+        continue;
       PresetData d;
       if (!vsim::procgen::buildWorldPreset(id, 1u, d))
         continue;

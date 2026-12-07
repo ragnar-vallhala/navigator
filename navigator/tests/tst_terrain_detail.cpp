@@ -42,6 +42,46 @@ private slots:
     // The numbers made it in: scale and fade are the header's, not a default.
     QVERIFY(g.contains(QString::number(double(kDetailScaleM), 'f', 4)));
   }
+
+  void aWorldTakesThePhotoSetOfItsBiome() {
+    using namespace vsim::procgen;
+    QCOMPARE(textureSetForPalette(kPalDesert), TextureSet::Desert);
+    QCOMPARE(textureSetForPalette(kPalAlpine), TextureSet::Alpine);
+    QCOMPARE(textureSetForPalette(kPalForest), TextureSet::Forest);
+    for (int pal :
+         {int(kPalEndless), int(kPalPasture), int(kPalYard), int(kPalMeadow),
+          int(kPalHills), int(kPalFlat), int(kPalRacing)})
+      QCOMPARE(textureSetForPalette(pal), TextureSet::Default);
+  }
+
+  void everySetHasSixDistinctShippedImagesAndALicenceRow() {
+    QFile lic(":/terrain/LICENSES.md");
+    QVERIFY2(lic.open(QIODevice::ReadOnly),
+             "LICENSES.md is not in the resources");
+    const QString licText = QString::fromUtf8(lic.readAll());
+    QSet<QString> all;
+    for (int i = 0; i < int(TextureSet::Count); ++i) {
+      const char *const *f = textureSetFiles(TextureSet(i));
+      QSet<QString> mine;
+      for (int k = 0; k < 6; ++k) {
+        const QString path = QString::fromLatin1(f[k]);
+        QImage img(path);
+        QVERIFY2(!img.isNull(), qPrintable(path));
+        QCOMPARE(img.size(), QSize(1024, 1024));
+        mine.insert(path);
+        all.insert(path);
+        // "<id>_diff_1k.jpg" / "<id>_nor_gl_1k.jpg": the licence names the asset.
+        const QString base = QFileInfo(path).fileName();
+        const QString id =
+            base.left(base.indexOf(k < 3 ? "_diff_1k" : "_nor_gl_1k"));
+        QVERIFY2(licText.contains("polyhaven.com/a/" + id), qPrintable(id));
+      }
+      QCOMPARE(mine.size(), 6);
+    }
+    QVERIFY(licText.contains("CC0"));
+    QCOMPARE(all.size(),
+             6 * int(TextureSet::Count)); // no file shared between sets
+  }
 };
 
 QTEST_MAIN(TstTerrainDetail)
