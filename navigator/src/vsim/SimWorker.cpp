@@ -108,6 +108,15 @@ bool SimWorker::moduleRestartsRcFeeder(const QString &buildId) {
   return true;
 }
 
+QString SimWorker::staleFeederWarning(const QString &rcPath,
+                                      const QString &feederPty) {
+  if (rcPath == feederPty)
+    return QString();
+  return "rtos engine: WARNING: RC bridge pty is now " + rcPath +
+         " but the engine's feeder still reads " + feederPty +
+         "; RC will not reach the firmware until the app restarts";
+}
+
 void SimWorker::sendReset(uint32_t seed) {
   sendResetPose(0.0f, 0.0f, -0.05f, seed);
 }
@@ -601,11 +610,21 @@ void SimWorker::runEngine() {
   // stopped engine, so the second Start never came online. An older module
   // is asked once per process, as before.
   static std::atomic<bool> oldModuleFeederStarted{false};
-  if (moduleRestartsRcFeeder(SitlModule::instance().buildId()) ||
-      !oldModuleFeederStarted.exchange(true, std::memory_order_acq_rel)) {
+  static QString feederPty; // the pty an older module's one feeder opened
+  const QString rcPath = qEnvironmentVariable("VAYU_UART_RC_PATH");
+  if (moduleRestartsRcFeeder(SitlModule::instance().buildId())) {
     sitl()->enable_serial_rc();
-    emit logLine("rtos engine: RC feeder reads " +
-                 qEnvironmentVariable("VAYU_UART_RC_PATH"));
+    emit logLine("rtos engine: RC feeder reads " + rcPath);
+  } else if (!oldModuleFeederStarted.exchange(true,
+                                              std::memory_order_acq_rel)) {
+    feederPty = rcPath;
+    sitl()->enable_serial_rc();
+    emit logLine("rtos engine: RC feeder reads " + feederPty);
+  } else if (const QString w = staleFeederWarning(rcPath, feederPty);
+             !w.isEmpty()) {
+    // The older module's feeder keeps the pty it opened first; a bridge that
+    // moved to a new path leaves RC silently not reaching the firmware.
+    emit logLine(w);
   }
   sitl()->run_begin();
   // Hard-contact limit: the engine's own default is off, so without this a

@@ -129,6 +129,7 @@ private slots:
   void initTestCase();
   void cleanupTestCase();
   void moduleVersionDecidesTheFeederRule();
+  void oldModuleWarnsWhenTheBridgePtyMoves();
   void stopStartTwice();
 
 private:
@@ -163,6 +164,17 @@ void TstSimRestart::moduleVersionDecidesTheFeederRule() {
   QVERIFY(!SimWorker::moduleRestartsRcFeeder("firmware-v0.3.0"));
   QVERIFY(!SimWorker::moduleRestartsRcFeeder("dev"));
   QVERIFY(!SimWorker::moduleRestartsRcFeeder(QString()));
+}
+
+void TstSimRestart::oldModuleWarnsWhenTheBridgePtyMoves() {
+  using vsim::SimWorker;
+  QVERIFY(SimWorker::staleFeederWarning("/dev/pts/7", "/dev/pts/7").isEmpty());
+  QVERIFY(SimWorker::staleFeederWarning(QString(), QString()).isEmpty());
+  const QString w = SimWorker::staleFeederWarning("/dev/pts/9", "/dev/pts/7");
+  QVERIFY(w.contains("WARNING"));
+  QVERIFY(w.contains("/dev/pts/9")); // where the bridge is now
+  QVERIFY(w.contains("/dev/pts/7")); // where the feeder still reads
+  QVERIFY(w.contains("until the app restarts"));
 }
 
 void TstSimRestart::initTestCase() {

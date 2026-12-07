@@ -118,6 +118,11 @@ public:
   // blocking: SDK v0.7.1 or later. Anything older, or an id that does not start
   // with vMAJOR.MINOR.PATCH, is taken as not. Exposed for the test.
   static bool moduleRestartsRcFeeder(const QString &buildId);
+  // For a module that keeps the feeder it opened on the first Start: the log
+  // warning when the RC bridge pty is now `rcPath` but the feeder still reads
+  // `feederPty`; empty when they are the same. Exposed for the test.
+  static QString staleFeederWarning(const QString &rcPath,
+                                    const QString &feederPty);
 
   // Snapshot getter for pull-style consumers.
   SimSnapshot snapshot() const;
