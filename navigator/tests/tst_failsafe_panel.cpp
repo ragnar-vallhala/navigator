@@ -113,6 +113,9 @@ private slots:
   void holdTimeOutsideTheRangeIsNotEditable();
   void fixedEventsAreShownLockedWithTheirReason();
   void theParameterServiceSourceReadsAndWrites();
+  void aRowWithOneChoiceIsALabel();
+  void aPickDoesNotOutliveADisconnect();
+  void aLateFailureIsStillSaid();
 };
 
 void TstFailsafePanel::saysWhyThereIsNothingToSet() {
@@ -423,6 +426,59 @@ void TstFailsafePanel::theParameterServiceSourceReadsAndWrites() {
   run(100);
   QVERIFY(!src.armed());
   QVERIFY(combo(p, 0)->isEnabled());
+}
+
+void TstFailsafePanel::aRowWithOneChoiceIsALabel() {
+  FakeSource s;
+  s.v["FS_ALLOW_GPS"] = 4; // LAND only
+  s.v["FS_ACT_GPS"] = NAVLINK_FAILSAFE_ACTION_LAND;
+  FailsafePanel p(&s);
+  p.show();
+  QVERIFY(!combo(p, 3)->isVisible());
+  QVERIFY(p.m_only[3]->isVisible());
+  QCOMPARE(p.m_only[3]->text(), QStringLiteral("Land here"));
+  QVERIFY(combo(p, 0)->isVisible()); // rows with a choice keep the drop-down
+  QVERIFY(!p.m_only[0]->isVisible());
+  // A single allowed action that is not the stored one keeps the drop-down, so
+  // the mismatch stays visible.
+  s.v["FS_ACT_GPS"] = NAVLINK_FAILSAFE_ACTION_WARN;
+  s.touch();
+  QVERIFY(combo(p, 3)->isVisible());
+  QVERIFY(!p.m_only[3]->isVisible());
+}
+
+void TstFailsafePanel::aPickDoesNotOutliveADisconnect() {
+  FakeSource s;
+  FailsafePanel p(&s);
+  p.show();
+  pick(p, 0, NAVLINK_FAILSAFE_ACTION_HOLD); // pending, no answer yet
+  s.av = FailsafeParamSource::Availability::NoVehicle;
+  s.touch();
+  s.av = FailsafeParamSource::Availability::Ready; // back, the table re-read
+  s.touch();
+  // The vehicle's value shows, not the old pick.
+  QCOMPARE(combo(p, 0)->currentText(), QStringLiteral("Return and land"));
+  QVERIFY(p.m_pending.isEmpty());
+}
+
+void TstFailsafePanel::aLateFailureIsStillSaid() {
+  FakeSource s;
+  FailsafePanel p(&s);
+  p.show();
+  pick(p, 2, NAVLINK_FAILSAFE_ACTION_WARN);
+  s.av = FailsafeParamSource::Availability::Reading;
+  s.touch();
+  s.av = FailsafeParamSource::Availability::Ready;
+  s.touch();
+  emit s.writeFinished(QStringLiteral("FS_ACT_BATT"), false,
+                       QStringLiteral("the link went away"));
+  QVERIFY(p.m_result->text().contains(
+      "Battery low not changed: the link went away"));
+  // A failed write of an unrelated parameter is not this panel's to report.
+  p.m_result->clear();
+  emit s.writeFinished(QStringLiteral("RATE_ROLL_P"), false,
+                       QStringLiteral("no"));
+  QVERIFY(p.m_result->text().isEmpty());
 }
 
 QTEST_MAIN(TstFailsafePanel)

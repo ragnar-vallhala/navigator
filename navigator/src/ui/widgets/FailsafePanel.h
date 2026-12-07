@@ -106,6 +106,7 @@ private:
   QLabel *m_banner = nullptr;
   QWidget *m_table = nullptr;
   QVector<QComboBox *> m_combo;
+  QVector<QLabel *> m_only; // the action as text when there is just one to pick
   QVector<QLabel *> m_note;
   QDoubleSpinBox *m_hold = nullptr;
   QLabel *m_holdNote = nullptr;

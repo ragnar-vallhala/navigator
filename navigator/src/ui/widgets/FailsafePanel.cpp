@@ -122,6 +122,12 @@ void FailsafePanel::build() {
     connect(c, &QComboBox::activated, this, [this, i] { onActivated(i); });
     grid->addWidget(c, row, 1);
     m_combo << c;
+    // With one action to pick there is nothing to choose: shown as a label.
+    auto *one = new QLabel(m_table);
+    one->setObjectName(QStringLiteral("failsafeOnly%1").arg(i));
+    one->setVisible(false);
+    grid->addWidget(one, row, 1);
+    m_only << one;
     auto *n = new QLabel(m_table);
     n->setWordWrap(true);
     grid->addWidget(n, row, 2);
@@ -197,8 +203,12 @@ void FailsafePanel::refresh() {
                         : QStringLiteral("Less safe than the default:\n- ") +
                               lines.join(QStringLiteral("\n- ")));
   m_banner->setVisible(!lines.isEmpty());
-  if (!status.isEmpty())
+  if (!status.isEmpty()) {
+    // Nothing is known: a write that was in flight has no answer to wait for,
+    // and its pick must not outlive a disconnect or a re-read of the table.
+    m_pending.clear();
     return;
+  }
 
   const bool armed = m_src->armed();
   const auto &events = failsafe::fsEvents();
@@ -222,6 +232,12 @@ void FailsafePanel::refresh() {
     }
     const QString locked = failsafe::fsRowLockedReason(r, armed);
     c->setEnabled(!r.inert && locked.isEmpty());
+    const bool onlyChoice =
+        r.known && r.choices.size() == 1 && r.choices.first() == r.action;
+    c->setVisible(!onlyChoice);
+    m_only[i]->setVisible(onlyChoice);
+    m_only[i]->setText(failsafe::fsActionText(r.action));
+    m_only[i]->setEnabled(c->isEnabled());
     QStringList note;
     if (r.inert)
       note << QString::fromLatin1(events[i].inertReason);
@@ -290,8 +306,14 @@ void FailsafePanel::onHoldEdited() {
 
 void FailsafePanel::onWrite(const QString &id, bool applied,
                             const QString &text) {
-  if (!m_pending.remove(id))
-    return; // not ours
+  // A failed write of one of these settings is said whoever sent it, and also
+  // after a disconnect has already forgotten the pick.
+  bool ours = m_pending.remove(id);
+  ours = ours || id == QLatin1String(failsafe::kHoldParam);
+  for (const failsafe::FsEventInfo &e : failsafe::fsEvents())
+    ours = ours || id == QLatin1String(e.actParam);
+  if (!ours)
+    return;
   if (!applied) {
     const auto &events = failsafe::fsEvents();
     QString what = id == QLatin1String(failsafe::kHoldParam)

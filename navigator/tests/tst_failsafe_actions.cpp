@@ -20,8 +20,11 @@
 // know is named, never read as fine.
 
 #include "FailsafeActions.h"
+#include "FailsafeSettings.h"
 
 #include <QtTest>
+
+#include <QHash>
 
 #include <QFile>
 #include <QFileInfo>
@@ -66,6 +69,8 @@ private slots:
   void nothingToCallOutAtTheDefaults();
   void landingSuffixOnlyWhileLandingAndWhenReported();
   void fixedEventsAreLockedWithAReason();
+  void settingsAreReadFromTheValuesAndNothingIsAssumed();
+  void standingLineCountsTheLessSafeSettings();
 };
 
 void TstFailsafeActions::everyEventParamExistsInTheCatalogWithTheSameDefault() {
@@ -230,4 +235,47 @@ void TstFailsafeActions::fixedEventsAreLockedWithAReason() {
 }
 
 QTEST_MAIN(TstFailsafeActions)
+void TstFailsafeActions::settingsAreReadFromTheValuesAndNothingIsAssumed() {
+  using namespace failsafe;
+  QHash<QString, double> v = {
+      {"FS_ACT_RC", 1}, {"FS_ALLOW_RC", 22}, {"FS_HOLD_S", 30}};
+  const auto of = [&](const QString &id) -> std::optional<double> {
+    return v.contains(id) ? std::optional<double>(v.value(id)) : std::nullopt;
+  };
+  FsSettings s = fsReadSettings(of);
+  QVERIFY(s.supported);
+  QVERIFY(s.rows[0].known && s.rows[0].haveAllow);
+  QCOMPARE(int(s.rows[0].action), int(NAVLINK_FAILSAFE_ACTION_HOLD));
+  QVERIFY(s.rows[0].lessSafe);
+  QVERIFY(!s.rows[0].notAllowed);
+  QCOMPARE(s.rows[0].choices.size(), 3);
+  QVERIFY(s.haveHold && s.holdS == 30);
+  // Events not read are unknown: never the default, never less safe.
+  QVERIFY(!s.rows[2].known);
+  QVERIFY(!s.rows[2].lessSafe);
+  QCOMPARE(fsBannerLines(s).size(), 1);
+  // Nothing read at all: not supported.
+  v.clear();
+  QVERIFY(!fsReadSettings(of).supported);
+  // A value that cannot be an action byte is treated as not read.
+  for (double bad : {-1.0, 300.0, 1.5}) {
+    v = {{"FS_ACT_RC", bad}, {"FS_ALLOW_RC", bad}};
+    s = fsReadSettings(of);
+    QVERIFY2(!s.rows[0].known && !s.rows[0].haveAllow && !s.supported,
+             qPrintable(QString::number(bad)));
+  }
+  // An action the firmware does not allow is flagged.
+  v = {{"FS_ACT_RC", 0}, {"FS_ALLOW_RC", 22}};
+  QVERIFY(fsReadSettings(of).rows[0].notAllowed);
+}
+
+void TstFailsafeActions::standingLineCountsTheLessSafeSettings() {
+  using namespace failsafe;
+  QVERIFY(fsStandingLine({}).isEmpty());
+  QCOMPARE(fsStandingLine({"a"}),
+           QStringLiteral("1 failsafe setting less safe than the default"));
+  QCOMPARE(fsStandingLine({"a", "b"}),
+           QStringLiteral("2 failsafe settings less safe than the default"));
+}
+
 #include "tst_failsafe_actions.moc"
