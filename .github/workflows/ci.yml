@@ -84,7 +84,9 @@ jobs:
   # run fails this job; it never counts as clean.
   format:
     name: clang-format (changed lines)
-    runs-on: ubuntu-latest
+    # Pinned, not -latest: on the 26.04 image apt sometimes lists only the
+    # amd64v3 packages and cannot install clang-format-18.
+    runs-on: ubuntu-24.04
     if: github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v5
@@ -112,7 +114,10 @@ jobs:
     name: Qt6 build + ctest
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    # Pinned, not -latest: on the 26.04 image apt sometimes lists only the
+    # amd64v3 packages and cannot install cmake, qt6-base-dev or clang-tidy-18.
+    # 24.04 is also the Qt 6.4.2 this code is built against.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
         with:
@@ -213,7 +218,10 @@ jobs:
     name: Xvfb GL tests (xcb, software GL)
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    # Pinned, not -latest: on the 26.04 image apt sometimes lists only the
+    # amd64v3 packages and cannot install cmake, qt6-base-dev or clang-tidy-18.
+    # 24.04 is also the Qt 6.4.2 this code is built against.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
         with:
@@ -431,7 +439,10 @@ jobs:
     name: clang-tidy
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    # Pinned, not -latest: on the 26.04 image apt sometimes lists only the
+    # amd64v3 packages and cannot install cmake, qt6-base-dev or clang-tidy-18.
+    # 24.04 is also the Qt 6.4.2 this code is built against.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
         with:
@@ -494,7 +505,10 @@ jobs:
     name: Workspace mock + tests (Qt Advanced Docking, Linux)
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    # Pinned, not -latest: on the 26.04 image apt sometimes lists only the
+    # amd64v3 packages and cannot install cmake, qt6-base-dev or clang-tidy-18.
+    # 24.04 is also the Qt 6.4.2 this code is built against.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
         with:
