@@ -176,7 +176,7 @@ private:
   void applyAllSettings(bool persist);
 
 public:
-  // Open a recorded .bin and drive the whole GCS from it (Phase-2 2E); routes
+  // Open a recorded .bin and drive the whole GCS from it (Phase-2 2c); routes
   // through the SourceController (Replay state) which swaps the active source.
   void enterReplay(const QString &path);
   void exitReplay();
@@ -257,9 +257,9 @@ private:
   // keyboard shortcuts all draw their QActions from here.
   CommandRegistry *m_cmds = nullptr;
   // Editable keyboard-shortcut overrides on top of the registry defaults
-  // (Phase-2 2A / FR-UX-19); persisted across runs.
+  // (Phase-1 1g / FR-UX-19); persisted across runs.
   ShortcutsManager *m_shortcuts = nullptr;
-  // Recent-views (MRU) switcher (Phase-2 2C / FR-UX-21).
+  // Recent-views (MRU) switcher (Phase-1 1g / FR-UX-21).
   ViewHistory m_viewHistory;
   class RecentViewsOverlay *m_recentOverlay = nullptr;
   QHash<int, QString> m_viewTitles; // stacked index -> human label
@@ -287,7 +287,7 @@ private:
   // via queued invokes and reads snapshot()/forwarded signals.
   TelemetryEngine *m_engine = nullptr;
   QThread *m_worker = nullptr;
-  // Whole-GCS replay (Phase-2 2E): the replay source + transport bar, active
+  // Whole-GCS replay (Phase-2 2c): the replay source + transport bar, active
   // only while in SourceState::Replay. Replay stays on the GUI thread and feeds
   // the engine via a queued bytesReceived → feedBytes connection.
   class ReplaySource *m_replaySource = nullptr;
