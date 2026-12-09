@@ -1437,7 +1437,7 @@ void MainWindow::onConnectionStateChanged(bool connected) {
                           : "[GCS] Disconnected";
   m_logPanel->appendLog(msg);
 
-  // Telemetry recording follows the link (Phase-1 1C).
+  // Telemetry recording follows the link.
   if (connected) {
     if (m_recordOnConnect)
       startRecording();
@@ -2041,7 +2041,7 @@ void MainWindow::updateLiveBlinker() {
   if (!m_toolbar)
     return;
   // In replay the pill shows a static REPLAY; don't let the heartbeat fade
-  // fight it (Phase-1 1D).
+  // fight it (Phase-2 2c).
   if (m_source.isReplay())
     return;
   QLabel *live = m_toolbar->liveLabel();
