@@ -16,6 +16,7 @@
  */
 #include "ScreenGrab.h"
 
+#include <cmath>
 #include <QApplication>
 #include <QDebug>
 #include <QGuiApplication>
@@ -69,7 +70,8 @@ QRegion visibleInWindow(const QWidget *w, const QWidget *window, qreal dpr) {
   for (const QRect &r : w->visibleRegion())
     out +=
         QRect(QPoint(int((at.x() + r.x()) * dpr), int((at.y() + r.y()) * dpr)),
-              QSize(int(r.width() * dpr + 0.5), int(r.height() * dpr + 0.5)));
+              QSize(int(std::lround(r.width() * dpr)),
+                    int(std::lround(r.height() * dpr))));
   return out;
 }
 
