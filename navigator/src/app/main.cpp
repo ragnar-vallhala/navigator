@@ -129,8 +129,13 @@ int main(int argc, char *argv[]) {
     }
     if (runLoop)
       rc = app.exec();
-    if (grab.requested())
+    if (grab.requested()) {
+      // The normal close stops the window's worker threads; a refused
+      // workspace name never ran the loop, and destroying the window with a
+      // thread still running aborts.
+      w.close();
       rc = grabRc;
+    }
   } // the window (and any simulator worker it owns) is gone here
 #ifdef NAVIGATOR_HAS_SITL
   // Then the engine's own threads, before the process tears the module down.
