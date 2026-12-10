@@ -166,6 +166,11 @@ ParamsPanel::ParamsPanel(ParamService *svc, QWidget *parent) : QWidget(parent), 
       kColValue, new ParamValueDelegate(
                      &m_svc->catalog(),
                      [this](int entry, const QString &text) { submitEdit(entry, text); }, this));
+  // At the panel's own minimum the banner, filter, buttons and outcome list
+  // used to leave the table about 56 px: two rows, and a vertical scroll bar
+  // squeezed below the length its style needs (70 px on macOS). Keep the table
+  // usable; the panel scrolls below its minimum like any other.
+  m_tree->setMinimumHeight(140);
   top->addWidget(m_tree, 1);
 
   m_outcomes = new QListWidget(this);
