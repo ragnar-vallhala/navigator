@@ -15,8 +15,10 @@
  * limitations under the License.
  */
 #include "Logger.h"
+#include "DockShell.h"
 #include "MainWindow.h"
 #include "ScreenGrab.h"
+#include "WorkspaceManager.h"
 #include "Theme.h"
 #include "WheelGuard.h"
 #ifdef NAVIGATOR_HAS_SITL
@@ -26,6 +28,8 @@
 #include <QApplication>
 #include <QTextStream>
 #include <QSettings>
+#include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QSurfaceFormat>
 
 int main(int argc, char *argv[]) {
@@ -49,6 +53,23 @@ int main(int argc, char *argv[]) {
   app.setApplicationName("Vayu GCS");
   app.setApplicationVersion("1.0.0");
   app.setOrganizationName("Vayu");
+  // --grab never touches the real profile: settings go to a throwaway ini
+  // file and the app's data, cache and log folders to the test-mode ones
+  // (QSettings on macOS would otherwise write the user's own preferences,
+  // whatever HOME says). The run also starts as a first launch, so the picture
+  // does not depend on what a previous run left behind.
+  const screengrab::Options grab = screengrab::parse(app.arguments());
+  if (!grab.error.isEmpty()) {
+    QTextStream(stderr) << "Navigator: " << grab.error << "\n";
+    return 2;
+  }
+  QTemporaryDir grabProfile;
+  if (grab.requested()) {
+    QStandardPaths::setTestModeEnabled(true);
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                       grabProfile.path());
+  }
   // A true first launch: no settings of any kind yet. Read here, before any
   // window exists and writes one; the Simulator page opens on a preset then.
   app.setProperty("vayu.freshInstall", QSettings().allKeys().isEmpty());
@@ -82,12 +103,6 @@ int main(int argc, char *argv[]) {
   vsim::sweepStaleWorldTmp(vsim::worldTmpDir(), 600);
 #endif
 
-  const screengrab::Options grab = screengrab::parse(app.arguments());
-  if (!grab.error.isEmpty()) {
-    QTextStream(stderr) << "Navigator: " << grab.error << "\n";
-    return 2;
-  }
-
   int rc = 0;
   {
     MainWindow w;
@@ -95,11 +110,32 @@ int main(int argc, char *argv[]) {
     // Failure until the grab has been written: closing the window first, or a
     // timer that never fires, must not read as success.
     int grabRc = 3;
-    if (grab.requested())
-      screengrab::schedule(&w, grab, &grabRc);
-    rc = app.exec();
-    if (grab.requested())
+    bool runLoop = true;
+    if (grab.requested()) {
+      if (!grab.workspace.isEmpty()) {
+        auto *shell = w.findChild<DockShell *>();
+        ws::WorkspaceManager *wm = shell ? shell->workspaces() : nullptr;
+        if (!wm || !wm->load(grab.workspace)) {
+          QTextStream(stderr)
+              << "Navigator: no workspace '" << grab.workspace
+              << "' (have: " << (wm ? wm->builtinNames().join(", ") : QString())
+              << ")\n";
+          grabRc = 2;
+          runLoop = false;
+        }
+      }
+      if (runLoop)
+        screengrab::schedule(&w, grab, &grabRc);
+    }
+    if (runLoop)
+      rc = app.exec();
+    if (grab.requested()) {
+      // The normal close stops the window's worker threads; a refused
+      // workspace name never ran the loop, and destroying the window with a
+      // thread still running aborts.
+      w.close();
       rc = grabRc;
+    }
   } // the window (and any simulator worker it owns) is gone here
 #ifdef NAVIGATOR_HAS_SITL
   // Then the engine's own threads, before the process tears the module down.

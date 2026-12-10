@@ -23,6 +23,7 @@
 #include <QImage>
 #include <QOpenGLFunctions>
 #include <QOpenGLWidget>
+#include <QOpenGLWindow>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QVBoxLayout>
@@ -43,6 +44,17 @@ protected:
     glClear(GL_COLOR_BUFFER_BIT);
   }
 };
+
+// The same, as a QOpenGLWindow: the sim's 3D view is one, embedded in a widget
+// layout through a window container.
+class FlatGlWindow : public QOpenGLWindow, protected QOpenGLFunctions {
+protected:
+  void initializeGL() override { initializeOpenGLFunctions(); }
+  void paintGL() override {
+    glClearColor(0.f, 1.f, 1.f, 1.f);
+    glClear(GL_COLOR_BUFFER_BIT);
+  }
+};
 } // namespace
 
 class TstScreenGrab : public QObject {
@@ -60,6 +72,15 @@ private slots:
     QCOMPARE(o.file, QStringLiteral("a.png"));
     QCOMPARE(o.afterSec, 1.5);
     QVERIFY(o.error.isEmpty());
+  }
+  void aWorkspaceCanBeNamed() {
+    const Options o =
+        parse({"Navigator", "--grab", "a.png", "--grab-workspace", "Sim"});
+    QVERIFY(o.error.isEmpty());
+    QCOMPARE(o.workspace, QStringLiteral("Sim"));
+    QVERIFY(parse({"Navigator", "--grab", "a.png"}).workspace.isEmpty());
+    QVERIFY(!parse({"Navigator", "--grab", "a.png", "--grab-workspace"})
+                 .error.isEmpty());
   }
   void theDelayDefaultsToThreeSeconds() {
     QCOMPARE(parse({"Navigator", "--grab", "a.png"}).afterSec, 3.);
@@ -113,8 +134,30 @@ private slots:
     const QImage img = render(&w);
     const qreal dpr = img.devicePixelRatio();
     QCOMPARE(img.pixelColor(int(60 * dpr), int(50 * dpr)), QColor(255, 0, 255));
+    // The far corner of the view too: a view drawn too small stops short.
+    QCOMPARE(img.pixelColor(int(115 * dpr), int(75 * dpr)),
+             QColor(255, 0, 255));
     // Outside the view the window shows through.
     QVERIFY(img.pixelColor(int(5 * dpr), int(5 * dpr)) != QColor(255, 0, 255));
+  }
+  void renderCarriesAnEmbeddedOpenGLWindow() {
+    if (QGuiApplication::platformName() == QLatin1String("offscreen"))
+      QSKIP("the offscreen platform has no OpenGL");
+    QWidget w;
+    w.resize(160, 120);
+    auto *glw = new FlatGlWindow;
+    QWidget *box = QWidget::createWindowContainer(glw, &w);
+    box->setGeometry(20, 20, 100, 60);
+    w.show();
+    QTest::qWait(600);
+    if (!glw->context() || !glw->context()->isValid())
+      QSKIP("no OpenGL context on this platform");
+    const QImage img = render(&w);
+    const qreal dpr = img.devicePixelRatio();
+    QCOMPARE(img.pixelColor(int(60 * dpr), int(50 * dpr)), QColor(0, 255, 255));
+    QCOMPARE(img.pixelColor(int(115 * dpr), int(75 * dpr)),
+             QColor(0, 255, 255));
+    QVERIFY(img.pixelColor(int(5 * dpr), int(5 * dpr)) != QColor(0, 255, 255));
   }
   void scheduleWritesThePngAndQuits() {
     QTemporaryDir dir;
@@ -148,5 +191,12 @@ private slots:
   }
 };
 
-QTEST_MAIN(TstScreenGrab)
+// Run at a device pixel ratio of 2, like a Retina display: that is where a
+// picture drawn at the wrong scale shows (it is exact at 1).
+int main(int argc, char **argv) {
+  qputenv("QT_SCALE_FACTOR", "2");
+  QApplication app(argc, argv);
+  TstScreenGrab tc;
+  return QTest::qExec(&tc, argc, argv);
+}
 #include "tst_screen_grab.moc"

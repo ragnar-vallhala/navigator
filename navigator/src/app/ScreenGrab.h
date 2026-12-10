@@ -23,13 +23,15 @@ class QWidget;
 
 namespace screengrab {
 
-// `--grab <file.png> [--grab-after <seconds>]`: the app renders its own window
-// to a PNG after a delay and quits. It draws only what the app itself paints,
+// `--grab <file.png> [--grab-after <seconds>] [--grab-workspace <name>]`: the
+// app renders its own window to a PNG after a delay and quits, optionally
+// after switching to a built-in workspace (Flight, Sim, ...). It draws only what the app itself paints,
 // so it needs no screen-recording permission on any platform, and gives CI a
 // rendering check that works the same on Linux, Windows and macOS.
 struct Options {
   QString file;         // empty: not asked for
   double afterSec = 3.; // time to let the first frames render
+  QString workspace;    // built-in workspace to show first; empty: the default
   QString error;        // set when the arguments are malformed
   bool requested() const { return !file.isEmpty(); }
 };
@@ -38,9 +40,10 @@ struct Options {
 // arguments are left alone.
 Options parse(const QStringList &args);
 
-// The window as drawn: QWidget::grab(), with every visible QOpenGLWidget then
-// painted from its own framebuffer on top, because grab() can show a GL view
-// black on some platforms.
+// The window as drawn: QWidget::grab(), with every visible QOpenGLWidget and
+// every embedded QOpenGLWindow (the 3D sim view, hosted by a window container)
+// then painted from its own framebuffer on top, because grab() shows a GL view
+// black on some platforms and never reaches an embedded native window.
 QImage render(QWidget *window);
 
 // After `opt.afterSec`, render `window`, save the PNG and quit the event loop.
