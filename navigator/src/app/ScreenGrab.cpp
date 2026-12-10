@@ -18,10 +18,13 @@
 
 #include <QApplication>
 #include <QDebug>
+#include <QGuiApplication>
 #include <QOpenGLWidget>
+#include <QOpenGLWindow>
 #include <QPainter>
 #include <QTimer>
 #include <QWidget>
+#include <QWindow>
 
 namespace screengrab {
 
@@ -76,6 +79,31 @@ QImage render(QWidget *window) {
                 fb.scaled(w->size() * dpr, Qt::IgnoreAspectRatio,
                           Qt::SmoothTransformation));
     p.restore();
+  }
+  // A QOpenGLWindow embedded with QWidget::createWindowContainer (the 3D sim
+  // view) is a native window of its own: neither grab() nor the widget pass
+  // above reaches it, so it is blank in the picture. Paint each visible one
+  // from its own framebuffer, at its place in the window.
+  if (QWindow *top = window->windowHandle()) {
+    const QPoint topAt = top->mapToGlobal(QPoint(0, 0));
+    const auto wins = QGuiApplication::allWindows();
+    for (QWindow *qw : wins) {
+      auto *glw = qobject_cast<QOpenGLWindow *>(qw);
+      if (!glw || glw == top || !glw->isVisible() || glw->width() <= 0 ||
+          glw->height() <= 0)
+        continue;
+      const QImage fb = glw->grabFramebuffer();
+      if (fb.isNull())
+        continue;
+      const QPoint at = glw->mapToGlobal(QPoint(0, 0)) - topAt;
+      p.save();
+      p.setClipRect(
+          QRectF(0, 0, window->width() * dpr, window->height() * dpr));
+      p.drawImage(QPointF(at.x() * dpr, at.y() * dpr),
+                  fb.scaled(glw->size() * dpr, Qt::IgnoreAspectRatio,
+                            Qt::SmoothTransformation));
+      p.restore();
+    }
   }
   p.end();
   img.setDevicePixelRatio(dpr);

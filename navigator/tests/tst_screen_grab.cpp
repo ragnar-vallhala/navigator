@@ -23,6 +23,7 @@
 #include <QImage>
 #include <QOpenGLFunctions>
 #include <QOpenGLWidget>
+#include <QOpenGLWindow>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QVBoxLayout>
@@ -40,6 +41,17 @@ protected:
   void initializeGL() override { initializeOpenGLFunctions(); }
   void paintGL() override {
     glClearColor(1.f, 0.f, 1.f, 1.f);
+    glClear(GL_COLOR_BUFFER_BIT);
+  }
+};
+
+// The same, as a QOpenGLWindow: the sim's 3D view is one, embedded in a widget
+// layout through a window container.
+class FlatGlWindow : public QOpenGLWindow, protected QOpenGLFunctions {
+protected:
+  void initializeGL() override { initializeOpenGLFunctions(); }
+  void paintGL() override {
+    glClearColor(0.f, 1.f, 1.f, 1.f);
     glClear(GL_COLOR_BUFFER_BIT);
   }
 };
@@ -124,6 +136,23 @@ private slots:
     QCOMPARE(img.pixelColor(int(60 * dpr), int(50 * dpr)), QColor(255, 0, 255));
     // Outside the view the window shows through.
     QVERIFY(img.pixelColor(int(5 * dpr), int(5 * dpr)) != QColor(255, 0, 255));
+  }
+  void renderCarriesAnEmbeddedOpenGLWindow() {
+    if (QGuiApplication::platformName() == QLatin1String("offscreen"))
+      QSKIP("the offscreen platform has no OpenGL");
+    QWidget w;
+    w.resize(160, 120);
+    auto *glw = new FlatGlWindow;
+    QWidget *box = QWidget::createWindowContainer(glw, &w);
+    box->setGeometry(20, 20, 100, 60);
+    w.show();
+    QTest::qWait(600);
+    if (!glw->context() || !glw->context()->isValid())
+      QSKIP("no OpenGL context on this platform");
+    const QImage img = render(&w);
+    const qreal dpr = img.devicePixelRatio();
+    QCOMPARE(img.pixelColor(int(60 * dpr), int(50 * dpr)), QColor(0, 255, 255));
+    QVERIFY(img.pixelColor(int(5 * dpr), int(5 * dpr)) != QColor(0, 255, 255));
   }
   void scheduleWritesThePngAndQuits() {
     QTemporaryDir dir;

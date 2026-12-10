@@ -40,9 +40,10 @@ struct Options {
 // arguments are left alone.
 Options parse(const QStringList &args);
 
-// The window as drawn: QWidget::grab(), with every visible QOpenGLWidget then
-// painted from its own framebuffer on top, because grab() can show a GL view
-// black on some platforms.
+// The window as drawn: QWidget::grab(), with every visible QOpenGLWidget and
+// every embedded QOpenGLWindow (the 3D sim view, hosted by a window container)
+// then painted from its own framebuffer on top, because grab() shows a GL view
+// black on some platforms and never reaches an embedded native window.
 QImage render(QWidget *window);
 
 // After `opt.afterSec`, render `window`, save the PNG and quit the event loop.
