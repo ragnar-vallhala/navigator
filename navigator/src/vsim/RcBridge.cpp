@@ -135,10 +135,19 @@ speed_t baudConst(int b) {
     return B115200;
   case 230400:
     return B230400;
+  // macOS has no B460800 / B921600; there the speed value is the rate itself.
   case 460800:
+#ifdef B460800
     return B460800;
+#else
+    return 460800;
+#endif
   case 921600:
+#ifdef B921600
     return B921600;
+#else
+    return 921600;
+#endif
   default:
     return B115200;
   }
