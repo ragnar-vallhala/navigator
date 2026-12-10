@@ -20,12 +20,29 @@
 #include <QColor>
 #include <QFile>
 #include <QImage>
+#include <QOpenGLFunctions>
+#include <QOpenGLWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QVBoxLayout>
 #include <QWidget>
 
 using namespace screengrab;
+
+namespace {
+// A GL view that clears to one colour: what the grab must carry across.
+class FlatGl : public QOpenGLWidget, protected QOpenGLFunctions {
+public:
+  using QOpenGLWidget::QOpenGLWidget;
+
+protected:
+  void initializeGL() override { initializeOpenGLFunctions(); }
+  void paintGL() override {
+    glClearColor(1.f, 0.f, 1.f, 1.f);
+    glClear(GL_COLOR_BUFFER_BIT);
+  }
+};
+} // namespace
 
 class TstScreenGrab : public QObject {
   Q_OBJECT
@@ -75,6 +92,24 @@ private slots:
     QVERIFY(!img.isNull());
     QCOMPARE(img.size() / img.devicePixelRatio(), QSizeF(120, 80).toSize());
     QCOMPARE(img.pixelColor(10, 10), QColor(255, 0, 0));
+  }
+  // The reason the GL views are painted from their own framebuffers: a view
+  // must not come out black. Needs a real GL context (a display); skipped on
+  // the offscreen platform, so it runs on a developer machine and under xcb.
+  void renderCarriesAnOpenGLView() {
+    QWidget w;
+    w.resize(160, 120);
+    auto *gl = new FlatGl(&w);
+    gl->setGeometry(20, 20, 100, 60);
+    w.show();
+    QTest::qWait(400);
+    if (!gl->context() || !gl->context()->isValid())
+      QSKIP("no OpenGL context on this platform");
+    const QImage img = render(&w);
+    const qreal dpr = img.devicePixelRatio();
+    QCOMPARE(img.pixelColor(int(60 * dpr), int(50 * dpr)), QColor(255, 0, 255));
+    // Outside the view the window shows through.
+    QVERIFY(img.pixelColor(int(5 * dpr), int(5 * dpr)) != QColor(255, 0, 255));
   }
   void scheduleWritesThePngAndQuits() {
     QTemporaryDir dir;
