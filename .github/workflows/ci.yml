@@ -702,10 +702,10 @@ jobs:
   # for the same reason. Everything macOS-specific in the tree sits behind
   # APPLE / Q_OS_MACOS guards, so this job is what keeps them compiling.
   macos:
-    name: macOS build (macos-14 arm64, GCS-only)
+    name: macOS build (macos-15 arm64, GCS-only)
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
