@@ -450,7 +450,8 @@ qt_add_executable(Navigator
 #   standalone repo   vayu-sitl-sdk/include/ -- an unpacked firmware release
 #                     (tar xzf vayu-sitl-sdk.tar.gz at the repo root)
 #
-# Override the cache variable to point at an SDK unpacked anywhere else.
+# Override the cache variable to point at an SDK unpacked anywhere else (its
+# root or its include/).
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../sim/host/sdk/vayu_sitl_abi.h")
     set(_vayu_sitl_sdk_default "${CMAKE_CURRENT_SOURCE_DIR}/../sim/host/sdk")
 else()
@@ -458,6 +459,22 @@ else()
 endif()
 set(VAYU_SITL_SDK "${_vayu_sitl_sdk_default}"
     CACHE PATH "The firmware SITL SDK include dir (4 headers)")
+# A release SDK is unpacked as <root>/{include,lib,bin}: accept the root too, so
+# pointing the variable at the unpacked folder works as well as at its include/.
+# A path that was set on purpose but holds no header is an error: building on
+# with SITL silently off hides the mistake until the Simulator page is missing.
+if(NAVIGATOR_SITL AND NOT EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
+    if(EXISTS "${VAYU_SITL_SDK}/include/vayu_sitl_abi.h")
+        set(VAYU_SITL_SDK "${VAYU_SITL_SDK}/include" CACHE PATH
+            "The firmware SITL SDK include dir (4 headers)" FORCE)
+        message(STATUS "Navigator: VAYU_SITL_SDK is an SDK root; using its include/")
+    elseif(NOT "${VAYU_SITL_SDK}" STREQUAL "${_vayu_sitl_sdk_default}")
+        message(FATAL_ERROR
+            "VAYU_SITL_SDK=${VAYU_SITL_SDK} has no vayu_sitl_abi.h (looked in it "
+            "and in its include/). Point it at the SDK's include directory, or "
+            "pass -DNAVIGATOR_SITL=OFF for a GCS-only build.")
+    endif()
+endif()
 
 # The parameter catalog of the pinned navlink, built into the app (the vehicle's
 # table is checked against it by CRC; a different table is read-only).
