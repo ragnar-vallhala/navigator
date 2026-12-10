@@ -16,6 +16,7 @@
  */
 #include "Logger.h"
 #include "MainWindow.h"
+#include "ScreenGrab.h"
 #include "Theme.h"
 #include "WheelGuard.h"
 #ifdef NAVIGATOR_HAS_SITL
@@ -23,6 +24,7 @@
 #include "../vsim/SimWorker.h"
 #endif
 #include <QApplication>
+#include <QTextStream>
 #include <QSettings>
 #include <QSurfaceFormat>
 
@@ -80,11 +82,24 @@ int main(int argc, char *argv[]) {
   vsim::sweepStaleWorldTmp(vsim::worldTmpDir(), 600);
 #endif
 
+  const screengrab::Options grab = screengrab::parse(app.arguments());
+  if (!grab.error.isEmpty()) {
+    QTextStream(stderr) << "Navigator: " << grab.error << "\n";
+    return 2;
+  }
+
   int rc = 0;
   {
     MainWindow w;
     w.show();
+    // Failure until the grab has been written: closing the window first, or a
+    // timer that never fires, must not read as success.
+    int grabRc = 3;
+    if (grab.requested())
+      screengrab::schedule(&w, grab, &grabRc);
     rc = app.exec();
+    if (grab.requested())
+      rc = grabRc;
   } // the window (and any simulator worker it owns) is gone here
 #ifdef NAVIGATOR_HAS_SITL
   // Then the engine's own threads, before the process tears the module down.
