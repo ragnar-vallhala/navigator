@@ -1,0 +1,94 @@
+/*
+ * Copyright (C) 2026 NAVRobotec Pvt Ltd
+ * Author: Ragnar Vallhala
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+#include "ScreenGrab.h"
+
+#include <QApplication>
+#include <QDebug>
+#include <QOpenGLWidget>
+#include <QPainter>
+#include <QTimer>
+#include <QWidget>
+
+namespace screengrab {
+
+Options parse(const QStringList &args) {
+  Options o;
+  for (int i = 1; i < args.size(); ++i) {
+    const QString &a = args[i];
+    if (a == QLatin1String("--grab") || a == QLatin1String("--grab-after")) {
+      if (i + 1 >= args.size()) {
+        o.error = QStringLiteral("%1 needs a value").arg(a);
+        return o;
+      }
+      const QString &v = args[++i];
+      if (a == QLatin1String("--grab")) {
+        o.file = v;
+      } else {
+        bool ok = false;
+        const double s = v.toDouble(&ok);
+        if (!ok || s < 0. || s > 600.) {
+          o.error =
+              QStringLiteral("--grab-after wants 0..600 seconds, got '%1'")
+                  .arg(v);
+          return o;
+        }
+        o.afterSec = s;
+      }
+    }
+  }
+  return o;
+}
+
+QImage render(QWidget *window) {
+  QImage img = window->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+  QPainter p(&img);
+  const qreal dpr = window->devicePixelRatioF();
+  p.scale(1. / dpr, 1. / dpr);
+  const auto gl = window->findChildren<QOpenGLWidget *>();
+  for (QOpenGLWidget *w : gl) {
+    if (!w->isVisibleTo(window) || w->width() <= 0 || w->height() <= 0)
+      continue;
+    const QImage fb = w->grabFramebuffer();
+    if (fb.isNull())
+      continue;
+    // Keep the view inside the window area it is clipped to.
+    const QPoint at = w->mapTo(window, QPoint(0, 0));
+    p.save();
+    p.setClipRect(QRectF(0, 0, window->width() * dpr, window->height() * dpr));
+    p.drawImage(QPointF(at.x() * dpr, at.y() * dpr),
+                fb.scaled(w->size() * dpr, Qt::IgnoreAspectRatio,
+                          Qt::SmoothTransformation));
+    p.restore();
+  }
+  p.end();
+  img.setDevicePixelRatio(dpr);
+  return img;
+}
+
+void schedule(QWidget *window, const Options &opt, int *rc) {
+  QTimer::singleShot(int(opt.afterSec * 1000.), window, [window, opt, rc] {
+    const QImage img = render(window);
+    const bool ok = !img.isNull() && img.save(opt.file, "PNG");
+    qInfo().noquote() << (ok ? "grab: wrote" : "grab: FAILED to write")
+                      << opt.file << img.width() << "x" << img.height();
+    if (rc)
+      *rc = ok ? 0 : 3;
+    QApplication::quit();
+  });
+}
+
+} // namespace screengrab

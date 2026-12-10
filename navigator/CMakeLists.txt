@@ -103,6 +103,7 @@ find_package(ZLIB REQUIRED)  # PMTiles directories are gzip
 # degrades gracefully (FR-0d / FR-SIM-10).
 set(GCS_SOURCES
     src/app/main.cpp
+    src/app/ScreenGrab.cpp
     src/ui/main/MainStatusBar.cpp
     src/ui/main/MainToolbar.cpp
     src/ui/main/MainWindow.cpp

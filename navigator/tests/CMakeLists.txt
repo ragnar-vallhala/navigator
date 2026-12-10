@@ -91,6 +91,11 @@ navigator_test(tst_xfer_uploader
 target_include_directories(tst_xfer_uploader PRIVATE ${SRC}/core ${SRC}/protocol)
 target_link_libraries(tst_xfer_uploader PRIVATE navlink_codec)
 
+# ---- --grab: the app renders its own window to a PNG ----------------------
+navigator_test(tst_screen_grab tst_screen_grab.cpp ${SRC}/app/ScreenGrab.cpp)
+target_include_directories(tst_screen_grab PRIVATE ${SRC}/app)
+target_link_libraries(tst_screen_grab PRIVATE Qt6::OpenGLWidgets Qt6::OpenGL)
+
 # ---- RC bridge failsafe policy (NO_SIGNAL on link loss, arm gating) --------
 navigator_test(tst_rc_frame tst_rc_frame.cpp)
 target_include_directories(tst_rc_frame PRIVATE ${SRC}/vsim)
