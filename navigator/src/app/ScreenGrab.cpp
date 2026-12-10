@@ -22,6 +22,7 @@
 #include <QOpenGLWidget>
 #include <QOpenGLWindow>
 #include <QPainter>
+#include <QRegion>
 #include <QTimer>
 #include <QWidget>
 #include <QWindow>
@@ -59,6 +60,34 @@ Options parse(const QStringList &args) {
   return o;
 }
 
+namespace {
+// `w`'s visible part (not scrolled out of, nor covered by a widget above it) in
+// `window`'s device pixels: what a GL view may paint over the grab.
+QRegion visibleInWindow(const QWidget *w, const QWidget *window, qreal dpr) {
+  const QPoint at = w->mapTo(window, QPoint(0, 0));
+  QRegion out;
+  for (const QRect &r : w->visibleRegion())
+    out +=
+        QRect(QPoint(int((at.x() + r.x()) * dpr), int((at.y() + r.y()) * dpr)),
+              QSize(int(r.width() * dpr + 0.5), int(r.height() * dpr + 0.5)));
+  return out;
+}
+
+// The widget that hosts `win` (QWidget::createWindowContainer): the one of the
+// container class whose rectangle in `window` is the native window's.
+const QWidget *containerOf(const QWindow *win, const QWidget *window,
+                           const QPoint &winAt) {
+  const auto kids = window->findChildren<QWidget *>();
+  for (const QWidget *k : kids) {
+    if (qstrcmp(k->metaObject()->className(), "QWindowContainer") != 0)
+      continue;
+    if (k->mapTo(window, QPoint(0, 0)) == winAt && k->size() == win->size())
+      return k;
+  }
+  return nullptr;
+}
+} // namespace
+
 QImage render(QWidget *window) {
   QImage img = window->grab().toImage().convertToFormat(QImage::Format_ARGB32);
   QPainter p(&img);
@@ -71,10 +100,10 @@ QImage render(QWidget *window) {
     const QImage fb = w->grabFramebuffer();
     if (fb.isNull())
       continue;
-    // Keep the view inside the window area it is clipped to.
+    // Keep the view to what is actually visible of it.
     const QPoint at = w->mapTo(window, QPoint(0, 0));
     p.save();
-    p.setClipRect(QRectF(0, 0, window->width() * dpr, window->height() * dpr));
+    p.setClipRegion(visibleInWindow(w, window, dpr));
     p.drawImage(QPointF(at.x() * dpr, at.y() * dpr),
                 fb.scaled(w->size() * dpr, Qt::IgnoreAspectRatio,
                           Qt::SmoothTransformation));
@@ -97,8 +126,11 @@ QImage render(QWidget *window) {
         continue;
       const QPoint at = glw->mapToGlobal(QPoint(0, 0)) - topAt;
       p.save();
-      p.setClipRect(
-          QRectF(0, 0, window->width() * dpr, window->height() * dpr));
+      if (const QWidget *box = containerOf(glw, window, at))
+        p.setClipRegion(visibleInWindow(box, window, dpr));
+      else
+        p.setClipRect(
+            QRectF(0, 0, window->width() * dpr, window->height() * dpr));
       p.drawImage(QPointF(at.x() * dpr, at.y() * dpr),
                   fb.scaled(glw->size() * dpr, Qt::IgnoreAspectRatio,
                             Qt::SmoothTransformation));
