@@ -32,7 +32,13 @@ int main(int argc, char *argv[]) {
   // uses (NAVIGATOR_SIM_GRASS, off by default); the rest of the renderer is
   // 3.3-core code that runs unchanged on a 4.x core context.
   QSurfaceFormat fmt;
+#ifdef Q_OS_MACOS
+  // macOS stops at OpenGL 4.1 core and has no compute shaders or indirect draw;
+  // the renderer's 3.3-core code runs unchanged on it.
+  fmt.setVersion(4, 1);
+#else
   fmt.setVersion(4, 6);
+#endif
   fmt.setProfile(QSurfaceFormat::CoreProfile);
   fmt.setSamples(4); // MSAA
   QSurfaceFormat::setDefaultFormat(fmt);
