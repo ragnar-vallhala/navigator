@@ -61,6 +61,15 @@ private slots:
     QCOMPARE(o.afterSec, 1.5);
     QVERIFY(o.error.isEmpty());
   }
+  void aWorkspaceCanBeNamed() {
+    const Options o =
+        parse({"Navigator", "--grab", "a.png", "--grab-workspace", "Sim"});
+    QVERIFY(o.error.isEmpty());
+    QCOMPARE(o.workspace, QStringLiteral("Sim"));
+    QVERIFY(parse({"Navigator", "--grab", "a.png"}).workspace.isEmpty());
+    QVERIFY(!parse({"Navigator", "--grab", "a.png", "--grab-workspace"})
+                 .error.isEmpty());
+  }
   void theDelayDefaultsToThreeSeconds() {
     QCOMPARE(parse({"Navigator", "--grab", "a.png"}).afterSec, 3.);
   }

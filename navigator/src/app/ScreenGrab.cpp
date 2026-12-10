@@ -29,7 +29,8 @@ Options parse(const QStringList &args) {
   Options o;
   for (int i = 1; i < args.size(); ++i) {
     const QString &a = args[i];
-    if (a == QLatin1String("--grab") || a == QLatin1String("--grab-after")) {
+    if (a == QLatin1String("--grab") || a == QLatin1String("--grab-after") ||
+        a == QLatin1String("--grab-workspace")) {
       if (i + 1 >= args.size()) {
         o.error = QStringLiteral("%1 needs a value").arg(a);
         return o;
@@ -37,6 +38,8 @@ Options parse(const QStringList &args) {
       const QString &v = args[++i];
       if (a == QLatin1String("--grab")) {
         o.file = v;
+      } else if (a == QLatin1String("--grab-workspace")) {
+        o.workspace = v;
       } else {
         bool ok = false;
         const double s = v.toDouble(&ok);
