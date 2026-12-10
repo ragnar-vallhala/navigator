@@ -62,6 +62,15 @@ Options parse(const QStringList &args) {
 }
 
 namespace {
+// A framebuffer grab carries the window's device pixel ratio; the painter here
+// works in device pixels, so size it to `px` and drop the ratio (left in, the
+// view is drawn 1/dpr too small on a Retina display).
+QImage inPixels(const QImage &fb, const QSize &px) {
+  QImage out = fb.scaled(px, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+  out.setDevicePixelRatio(1.);
+  return out;
+}
+
 // `w`'s visible part (not scrolled out of, nor covered by a widget above it) in
 // `window`'s device pixels: what a GL view may paint over the grab.
 QRegion visibleInWindow(const QWidget *w, const QWidget *window, qreal dpr) {
@@ -107,8 +116,7 @@ QImage render(QWidget *window) {
     p.save();
     p.setClipRegion(visibleInWindow(w, window, dpr));
     p.drawImage(QPointF(at.x() * dpr, at.y() * dpr),
-                fb.scaled(w->size() * dpr, Qt::IgnoreAspectRatio,
-                          Qt::SmoothTransformation));
+                inPixels(fb, w->size() * dpr));
     p.restore();
   }
   // A QOpenGLWindow embedded with QWidget::createWindowContainer (the 3D sim
@@ -134,8 +142,7 @@ QImage render(QWidget *window) {
         p.setClipRect(
             QRectF(0, 0, window->width() * dpr, window->height() * dpr));
       p.drawImage(QPointF(at.x() * dpr, at.y() * dpr),
-                  fb.scaled(glw->size() * dpr, Qt::IgnoreAspectRatio,
-                            Qt::SmoothTransformation));
+                  inPixels(fb, glw->size() * dpr));
       p.restore();
     }
   }

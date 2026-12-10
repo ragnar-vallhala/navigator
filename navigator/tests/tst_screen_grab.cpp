@@ -134,6 +134,9 @@ private slots:
     const QImage img = render(&w);
     const qreal dpr = img.devicePixelRatio();
     QCOMPARE(img.pixelColor(int(60 * dpr), int(50 * dpr)), QColor(255, 0, 255));
+    // The far corner of the view too: a view drawn too small stops short.
+    QCOMPARE(img.pixelColor(int(115 * dpr), int(75 * dpr)),
+             QColor(255, 0, 255));
     // Outside the view the window shows through.
     QVERIFY(img.pixelColor(int(5 * dpr), int(5 * dpr)) != QColor(255, 0, 255));
   }
@@ -152,6 +155,8 @@ private slots:
     const QImage img = render(&w);
     const qreal dpr = img.devicePixelRatio();
     QCOMPARE(img.pixelColor(int(60 * dpr), int(50 * dpr)), QColor(0, 255, 255));
+    QCOMPARE(img.pixelColor(int(115 * dpr), int(75 * dpr)),
+             QColor(0, 255, 255));
     QVERIFY(img.pixelColor(int(5 * dpr), int(5 * dpr)) != QColor(0, 255, 255));
   }
   void scheduleWritesThePngAndQuits() {
@@ -186,5 +191,12 @@ private slots:
   }
 };
 
-QTEST_MAIN(TstScreenGrab)
+// Run at a device pixel ratio of 2, like a Retina display: that is where a
+// picture drawn at the wrong scale shows (it is exact at 1).
+int main(int argc, char **argv) {
+  qputenv("QT_SCALE_FACTOR", "2");
+  QApplication app(argc, argv);
+  TstScreenGrab tc;
+  return QTest::qExec(&tc, argc, argv);
+}
 #include "tst_screen_grab.moc"
