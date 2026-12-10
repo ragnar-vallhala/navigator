@@ -69,11 +69,18 @@ option(NAVIGATOR_SIM_GRASS "Build the SITL renderer grass/flora" OFF)
 # gone from current macOS SDKs, so every target that links Qt6::OpenGL then
 # fails to link. OpenGL.framework is linked anyway, so hand the wrapper that
 # instead. Skipped when the cache variable is already set.
-if(APPLE AND NOT WrapOpenGL_AGL AND CMAKE_OSX_SYSROOT
-   AND NOT EXISTS "${CMAKE_OSX_SYSROOT}/System/Library/Frameworks/AGL.framework")
-    set(WrapOpenGL_AGL
-        "${CMAKE_OSX_SYSROOT}/System/Library/Frameworks/OpenGL.framework"
-        CACHE FILEPATH "AGL stand-in on SDKs without AGL")
+if(APPLE AND NOT WrapOpenGL_AGL)
+    set(_nav_sdk "${CMAKE_OSX_SYSROOT}")
+    if(NOT _nav_sdk)
+        execute_process(COMMAND xcrun --show-sdk-path
+                        OUTPUT_VARIABLE _nav_sdk
+                        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    endif()
+    if(_nav_sdk AND NOT EXISTS "${_nav_sdk}/System/Library/Frameworks/AGL.framework")
+        set(WrapOpenGL_AGL
+            "${_nav_sdk}/System/Library/Frameworks/OpenGL.framework"
+            CACHE FILEPATH "AGL stand-in on SDKs without AGL")
+    endif()
 endif()
 
 # Qt6 required modules
