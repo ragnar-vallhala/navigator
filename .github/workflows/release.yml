@@ -300,6 +300,81 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # A macOS PREVIEW, not a release artifact yet: an unsigned, un-notarized
+  # arm64 disk image of the GCS-only app. Missing against the Linux and
+  # Windows packages: the nav tool (the pinned nav release has no macOS build)
+  # and the third-party notices (make-notices.sh has no macOS mode). So the
+  # artifact is named `preview-navigator-macos`, which the `navigator-*`
+  # pattern of the checksums job does not pick up, and it is not in that
+  # job's `needs`. continue-on-error keeps a failure here from turning the
+  # Linux and Windows release red until a run has been seen to pass.
+  macos:
+    name: macOS preview (arm64, GCS-only, unsigned)
+    needs: meta
+    runs-on: macos-14
+    timeout-minutes: 90
+    continue-on-error: true
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      CHANNEL: ${{ needs.meta.outputs.channel }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          submodules: recursive
+      - name: Tools and Qt
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q \
+            aqtinstall==3.3.0 cmake==4.5.1 ninja==1.13.2
+          ok=0
+          for i in 1 2 3; do
+            if "$RUNNER_TEMP/venv/bin/aqt" install-qt mac desktop 6.8.3 clang_64 \
+                 -m qtserialport qtimageformats -O "$RUNNER_TEMP/Qt"; then
+              ok=1; break
+            fi
+            echo "aqt attempt $i failed"; sleep 20
+          done
+          [ "$ok" -eq 1 ]
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          echo "QT_PREFIX=$RUNNER_TEMP/Qt/6.8.3/macos" >> "$GITHUB_ENV"
+      - name: Configure + build (Release, GCS-only)
+        run: |
+          cmake -S navigator -B build-mac -G Ninja \
+                -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
+                -DNAVIGATOR_SITL=OFF -DNAVIGATOR_BUILD_TESTS=OFF \
+                -DNAVIGATOR_WORKSPACE_MOCK=OFF
+          cmake --build build-mac -j3
+      - name: Bundle with macdeployqt, make the disk image
+        run: tools/macos/package-dmg.sh "$PWD/build-mac" "$RUNNER_TEMP/out" "$VERSION" "$CHANNEL"
+      - name: Smoke test the bundled app (10 s)
+        # Run from the unpacked zip, so it is the bundle as shipped, on its own
+        # Qt and not the build machine's. The bundle carries only the cocoa
+        # platform plugin, so this runs on the runner's own graphical session
+        # (there is no offscreen here); it checks that the app starts and
+        # stays up, not how it looks. macOS has no `timeout`, hence the
+        # background process.
+        run: |
+          set -u
+          mkdir -p "$RUNNER_TEMP/smoke"
+          ditto -x -k "$RUNNER_TEMP"/out/navigator-*.app.zip "$RUNNER_TEMP/smoke"
+          HOME="$(mktemp -d)" "$RUNNER_TEMP/smoke/Navigator.app/Contents/MacOS/Navigator" &
+          pid=$!
+          sleep 10
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "still running after 10 s (expected)"
+            kill "$pid"; wait "$pid" || true
+          else
+            rc=0; wait "$pid" || rc=$?
+            echo "exited early, code $rc"; exit 1
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: preview-navigator-macos
+          path: ${{ runner.temp }}/out/navigator-*
+          if-no-files-found: error
+          retention-days: 14
+
   checksums:
     name: SHA256SUMS
     needs: [meta, linux, windows]

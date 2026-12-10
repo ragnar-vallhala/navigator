@@ -695,6 +695,61 @@ jobs:
             cat "$t.out.txt" "$t.stdout.txt" 2>&1 | tail -80
           done
 
+  # The GCS-only macOS build (NAVIGATOR_SITL=OFF: the SITL module comes only
+  # from the linux-x86_64 SDK) on an arm64 runner, Qt 6.8 from aqtinstall.
+  # Not in `ci-required` yet: it is new, and it is allowed to be seen passing
+  # before it gates anything. The ctest step does not fail the job either,
+  # for the same reason. Everything macOS-specific in the tree sits behind
+  # APPLE / Q_OS_MACOS guards, so this job is what keeps them compiling.
+  macos:
+    name: macOS build (macos-14 arm64, GCS-only)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - name: Tools and Qt
+        # cmake, ninja and aqtinstall come from one pinned venv (no Homebrew,
+        # so the versions do not move under us). aqtinstall is retried: a
+        # Qt mirror now and then refuses a connection or serves a bad certificate.
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q \
+            aqtinstall==3.3.0 cmake==4.5.1 ninja==1.13.2
+          ok=0
+          for i in 1 2 3; do
+            if "$RUNNER_TEMP/venv/bin/aqt" install-qt mac desktop 6.8.3 clang_64 \
+                 -m qtserialport qtimageformats -O "$RUNNER_TEMP/Qt"; then
+              ok=1; break
+            fi
+            echo "aqt attempt $i failed"; sleep 20
+          done
+          [ "$ok" -eq 1 ]
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          echo "QT_PREFIX=$RUNNER_TEMP/Qt/6.8.3/macos" >> "$GITHUB_ENV"
+      - name: Configure + build
+        run: |
+          cmake -S navigator -B build-mac -G Ninja \
+                -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
+                -DNAVIGATOR_SITL=OFF
+          cmake --build build-mac -j3
+      - name: Second loopback address for the tests
+        # Linux answers for all of 127.0.0.0/8; macOS only for 127.0.0.1 until
+        # an alias is added. tst_map_archive_down binds a second server to
+        # 127.0.0.2. The runner's user can sudo without a password.
+        run: sudo ifconfig lo0 alias 127.0.0.2 up
+      - name: ctest
+        # Not gating yet (see above). tst_webp_decode fails, not skips, without qwebp.
+        continue-on-error: true
+        env:
+          QT_QPA_PLATFORM: offscreen
+          NAVIGATOR_REQUIRE_WEBP: "1"
+        run: ctest --test-dir build-mac --output-on-failure --timeout 120
+
   # The one check branch protection requires. Every job in `needs` must have
   # ended acceptably; a cancelled, failed or timed-out job fails it, and so
   # does a skip nobody intended. "Skipped" is accepted in exactly two places:
