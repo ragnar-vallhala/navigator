@@ -19,6 +19,7 @@
 #include <QApplication>
 #include <QColor>
 #include <QFile>
+#include <QGuiApplication>
 #include <QImage>
 #include <QOpenGLFunctions>
 #include <QOpenGLWidget>
@@ -94,9 +95,13 @@ private slots:
     QCOMPARE(img.pixelColor(10, 10), QColor(255, 0, 0));
   }
   // The reason the GL views are painted from their own framebuffers: a view
-  // must not come out black. Needs a real GL context (a display); skipped on
-  // the offscreen platform, so it runs on a developer machine and under xcb.
+  // must not come out black. Needs a real GL context, so it is skipped on the
+  // offscreen platform and runs on a developer machine and under xcb.
   void renderCarriesAnOpenGLView() {
+    // ctest runs on the offscreen platform, which has no GL: creating the view
+    // there crashes rather than failing, so do not get that far.
+    if (QGuiApplication::platformName() == QLatin1String("offscreen"))
+      QSKIP("the offscreen platform has no OpenGL");
     QWidget w;
     w.resize(160, 120);
     auto *gl = new FlatGl(&w);
