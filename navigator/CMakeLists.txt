@@ -65,6 +65,21 @@ option(NAVIGATOR_SITL "Build in-app SITL simulator + autotune (needs a POSIX hos
 # in-tree; turn it back on with -DNAVIGATOR_SIM_GRASS=ON.
 option(NAVIGATOR_SIM_GRASS "Build the SITL renderer grass/flora" OFF)
 
+# Qt's FindWrapOpenGL adds "-framework AGL" when it cannot find AGL, and AGL is
+# gone from current macOS SDKs, so every target that links Qt6::OpenGL then
+# fails to link. OpenGL.framework is linked anyway, so hand the wrapper that
+# instead. Skipped when the cache variable is already set.
+if(APPLE AND NOT WrapOpenGL_AGL)
+    find_library(NAVIGATOR_MAC_OPENGL_FW OpenGL)
+    if(NAVIGATOR_MAC_OPENGL_FW)
+        find_library(NAVIGATOR_MAC_AGL_FW AGL)
+        if(NOT NAVIGATOR_MAC_AGL_FW)
+            set(WrapOpenGL_AGL "${NAVIGATOR_MAC_OPENGL_FW}" CACHE FILEPATH
+                "AGL stand-in on SDKs without AGL")
+        endif()
+    endif()
+endif()
+
 # Qt6 required modules
 find_package(Qt6 REQUIRED COMPONENTS
     Core
