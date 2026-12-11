@@ -27,6 +27,7 @@
 // renders again, and checks: the scene is not blank and looks the same, no GL
 // error was raised, no GL object leaks, and no stray top-level window remains.
 #include "SimHudWidget.h"
+#include "GlTestFormat.h"
 #include "SimRendererWidget.h"
 #include "WaterRenderer.h"
 #include "procgen/TerrainField.h"
@@ -290,11 +291,7 @@ private slots:
     if (QGuiApplication::platformName() == "offscreen")
       QSKIP("the GL view needs a real platform: set QT_QPA_PLATFORM=xcb, DISPLAY "
             "to an Xvfb and LIBGL_ALWAYS_SOFTWARE=1");
-    QSurfaceFormat fmt; // what the app asks for in main()
-    fmt.setVersion(4, 6);
-    fmt.setProfile(QSurfaceFormat::CoreProfile);
-    fmt.setSamples(4);
-    QSurfaceFormat::setDefaultFormat(fmt);
+    testenv::setAppSurfaceFormat(); // what the app asks for in main()
   }
 
   // Undock (float) and re-dock the view twice; every step must render the same

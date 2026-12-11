@@ -14,6 +14,7 @@
 
 #include "ChunkStreamer.h"
 #include "SimHudWidget.h"
+#include "GlTestFormat.h"
 #include "SimRendererWidget.h"
 #include "procgen/TerrainField.h"
 #include "procgen/WorldPresets.h"
@@ -140,6 +141,9 @@ private slots:
 // Own main: the swap interval must be 0 before the first window exists, or a
 // real GPU reads one refresh (16.7 ms) however light the frame is.
 int main(int argc, char **argv) {
+#ifdef Q_OS_MACOS
+  testenv::setAppSurfaceFormat(); // macOS hands out a legacy context otherwise
+#endif
   QSurfaceFormat f = QSurfaceFormat::defaultFormat();
   f.setSwapInterval(0);
   QSurfaceFormat::setDefaultFormat(f);
