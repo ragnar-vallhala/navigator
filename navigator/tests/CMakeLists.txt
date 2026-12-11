@@ -580,7 +580,7 @@ target_link_libraries(tst_vegetation_assets PRIVATE navigator_vegetation)
 if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
   find_package(Qt6 REQUIRED COMPONENTS OpenGL OpenGLWidgets)
   # tst_sim_postfx: tone map / bloom / dither of the same renderer (PostFx.h).
-  foreach(_t tst_sim_gl_context tst_sim_postfx tst_far_ring_sky tst_terrain_shots)
+  foreach(_t tst_sim_gl_context tst_sim_postfx tst_far_ring_sky tst_terrain_shots tst_flight_grab)
     navigator_test(${_t}
         ${_t}.cpp
         ${SRC}/vsim/SimRendererWidget.cpp ${SRC}/vsim/SimRendererWidget.h
@@ -614,6 +614,26 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
       ${SRC}/vsim/procgen/TerrainGen.cpp ${SRC}/vsim/procgen/Flora.cpp)
   find_package(assimp REQUIRED) # ChunkStreamer pulls in the mesh loader
   target_link_libraries(tst_terrain_shots PRIVATE assimp::assimp)
+
+  # tst_flight_grab: one short flight in the real firmware with the renderer
+  # attached, a picture mid-hover and one after landing in $FLIGHT_GRAB_OUT (it
+  # skips without that). It shares tst_airframe_flight's harness, copied so that
+  # gating test stays free of the renderer.
+  target_sources(tst_flight_grab PRIVATE
+      ${SRC}/vsim/SitlModule.cpp ${SRC}/vsim/SitlModule.h
+      ${SRC}/vsim/VfsDir.cpp ${SRC}/vsim/VfsDir.h
+      ${SRC}/vsim/SimWorker.cpp ${SRC}/vsim/SimWorker.h
+      ${SRC}/vsim/procgen/TreeColliderWindow.cpp
+      ${SRC}/vsim/AirframePresets.cpp
+      ${SRC}/protocol/CommandCodec.cpp
+      ${SRC}/core/crc.cpp)
+  target_sources(tst_flight_grab PRIVATE # the world the picture is drawn over
+      ${SRC}/vsim/ChunkStreamer.cpp ${SRC}/vsim/MeshLoader.cpp
+      ${SRC}/vsim/procgen/WorldPresets.cpp ${SRC}/vsim/procgen/Helipads.cpp
+      ${SRC}/vsim/procgen/TerrainGen.cpp ${SRC}/vsim/procgen/Flora.cpp)
+  target_include_directories(tst_flight_grab PRIVATE ${SRC}/protocol ${SRC}/core)
+  find_package(assimp REQUIRED) # ChunkStreamer pulls in the mesh loader
+  target_link_libraries(tst_flight_grab PRIVATE navlink_codec assimp::assimp)
 
   # Colliders match the rendered size (no GL context needed).
   navigator_test(tst_vegetation_scale
