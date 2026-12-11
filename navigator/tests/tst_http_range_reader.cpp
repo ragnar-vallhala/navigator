@@ -169,6 +169,11 @@ static bool hasEntry(AsyncTileCache &c, const QString &key) {
   return r;
 }
 
+// A request to a closed port ends when the reader's own transfer timeout fires
+// on macOS: Qt's network stack does not report the refused connection there
+// (Linux reports it at once). The tests wait out that bound, with some margin.
+static constexpr int kGiveUpMs = HttpRangeReader::kTimeoutMs + 5000;
+
 class TstHttpRangeReader : public QObject {
   Q_OBJECT
 private slots:
@@ -468,7 +473,7 @@ private slots:
                        "test");
     Got g;
     rd.read(0, 100, into(g));
-    QTRY_VERIFY_WITH_TIMEOUT(g.done, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(g.done, kGiveUpMs);
     QVERIFY(!g.r.ok);
   }
 
@@ -539,7 +544,7 @@ private slots:
                        "test");
     Got g;
     rd.read(0, 100, into(g));
-    QTRY_VERIFY_WITH_TIMEOUT(g.done, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(g.done, kGiveUpMs);
     QVERIFY(g.r.ok);
     QCOMPARE(g.r.data, QByteArray(100, 'z'));
   }
