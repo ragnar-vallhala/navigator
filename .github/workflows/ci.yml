@@ -697,10 +697,11 @@ jobs:
 
   # The GCS-only macOS build (NAVIGATOR_SITL=OFF: the SITL module comes only
   # from the linux-x86_64 SDK) on an arm64 runner, Qt 6.8 from aqtinstall.
-  # Not in `ci-required` yet: it is new, and it is allowed to be seen passing
-  # before it gates anything. The ctest step does not fail the job either,
-  # for the same reason. Everything macOS-specific in the tree sits behind
-  # APPLE / Q_OS_MACOS guards, so this job is what keeps them compiling.
+  # In `ci-required`: the build has been green on every run of main since it
+  # was added. The ctest step does not fail the job yet: a test or two still
+  # miss a timeout now and then on the runner, and it gates once they stop.
+  # Everything macOS-specific in the tree sits behind APPLE / Q_OS_MACOS
+  # guards, so this job is what keeps them compiling.
   macos:
     name: macOS build (macos-15 arm64, GCS-only)
     needs: changes
@@ -755,7 +756,7 @@ jobs:
   # does a skip nobody intended. "Skipped" is accepted in exactly two places:
   #   - commit-lint and format, which only run on pull requests (skipped on a
   #     push);
-  #   - the five build jobs, only when `changes` succeeded AND reported
+  #   - the six build jobs, only when `changes` succeeded AND reported
   #     code=false (a docs-only change). With code=true they must all be
   #     `success`: a build job that is skipped then, because something it
   #     needed failed or the run was cancelled, blocks.
@@ -765,7 +766,7 @@ jobs:
     name: CI required
     runs-on: ubuntu-latest
     if: always()
-    needs: [changes, commit-lint, format, navigator, gl, tidy, workspace, windows]
+    needs: [changes, commit-lint, format, navigator, gl, tidy, workspace, windows, macos]
     steps:
       - env:
           EVENT: ${{ github.event_name }}
@@ -778,6 +779,7 @@ jobs:
           R_TIDY: ${{ needs.tidy.result }}
           R_WORKSPACE: ${{ needs.workspace.result }}
           R_WINDOWS: ${{ needs.windows.result }}
+          R_MACOS: ${{ needs.macos.result }}
         run: |
           fail=0
           check() { # name result skip-is-ok(yes|no)
@@ -804,4 +806,5 @@ jobs:
           check tidy "$R_TIDY" "$build_skip"
           check workspace "$R_WORKSPACE" "$build_skip"
           check windows "$R_WINDOWS" "$build_skip"
+          check macos "$R_MACOS" "$build_skip"
           exit $fail
