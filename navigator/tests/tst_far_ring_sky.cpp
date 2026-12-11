@@ -6,6 +6,7 @@
 // it: the "sky" turned fogged green hillside. The ring is only drawn near the window.
 //
 // Needs a real GL platform: QT_QPA_PLATFORM=xcb on an Xvfb, LIBGL_ALWAYS_SOFTWARE=1.
+#include "GlTestFormat.h"
 #include "SimRendererWidget.h"
 #include "WaterRenderer.h"
 #include "procgen/TerrainField.h"
@@ -161,11 +162,7 @@ private slots:
     if (QGuiApplication::platformName() == "offscreen")
       QSKIP("the GL view needs a real platform: set QT_QPA_PLATFORM=xcb on an "
             "Xvfb");
-    QSurfaceFormat fmt;
-    fmt.setVersion(4, 6);
-    fmt.setProfile(QSurfaceFormat::CoreProfile);
-    fmt.setSamples(4);
-    QSurfaceFormat::setDefaultFormat(fmt);
+    testenv::setAppSurfaceFormat(); // what the app asks for in main()
   }
 
   // Eye far outside the window: the ring is not drawn, the sky is the sky.

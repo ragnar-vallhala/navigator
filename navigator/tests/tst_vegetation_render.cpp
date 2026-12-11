@@ -24,6 +24,7 @@
 // LIBGL_ALWAYS_SOFTWARE=1; on "offscreen" (ctest's default) it skips, like the
 // other GL view tests. NAV_VEGETATION is forced on for the scenes.
 #include "ChunkStreamer.h"
+#include "GlTestFormat.h"
 #include "SimRendererWidget.h"
 #include "TerrainTextures.h"
 #include "VegetationRenderer.h"
@@ -614,11 +615,7 @@ private slots:
     if (QGuiApplication::platformName() == "offscreen")
       QSKIP("the GL view needs a real platform: set QT_QPA_PLATFORM=xcb, DISPLAY "
             "to an Xvfb and LIBGL_ALWAYS_SOFTWARE=1");
-    QSurfaceFormat fmt; // what the app asks for in main()
-    fmt.setVersion(4, 6);
-    fmt.setProfile(QSurfaceFormat::CoreProfile);
-    fmt.setSamples(4);
-    QSurfaceFormat::setDefaultFormat(fmt);
+    testenv::setAppSurfaceFormat(); // what the app asks for in main()
   }
 
   // Pure: what is drawn at a distance. No GL.
