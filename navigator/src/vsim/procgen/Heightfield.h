@@ -90,13 +90,13 @@ struct Heightfield {
 
   // Outward (up-ish, NED -Z) unit surface normal at lattice node (ix, iy), from
   // central differences of the height field. Surface is z = -h(x,y), so the
-  // (unnormalised) outward normal is (dh/dx, dh/dy, -1).
+  // (unnormalised) outward normal is (-dh/dx, -dh/dy, -1).
   PgVec3 normalAt(int ix, int iy) const {
     const float s = spacing();
     const float inv2s = s > 0.0f ? 1.0f / (2.0f * s) : 0.0f;
     const float dhdx = (at(ix + 1, iy) - at(ix - 1, iy)) * inv2s;
     const float dhdy = (at(ix, iy + 1) - at(ix, iy - 1)) * inv2s;
-    float nx = dhdx, ny = dhdy, nz = -1.0f;
+    float nx = -dhdx, ny = -dhdy, nz = -1.0f;
     const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
     if (len > 0.0f) {
       nx /= len;

@@ -90,6 +90,9 @@ private slots:
   void fieldMeshColoursVary();
   void fieldChunksTileSeamlessly();
   void fieldChunkSoupIntegrity();
+  void fieldChunkNormalsFollowTheTriangles();
+  void heightfieldNormalLeansAwayFromTheUphill();
+  void fieldNormalLeansAwayFromTheUphill();
   void streamerLoadsNeighborhood();
   void planHandsOutTheWholeWindowAtOnce();
   void workQueueServesTheNearestChunkFirst();
@@ -527,6 +530,106 @@ void TstProcgen::fieldChunkSoupIntegrity() {
     QVERIFY(v.y >= 319.9f && v.y <= 480.1f);
     QVERIFY(v.z <= 1e-3f); // terrain above ground plane
   }
+}
+
+// The vertex normals of a streamed chunk must be the upward normal of the surface
+// the triangles draw: the lighting reads them, and a flipped horizontal sign
+// (+dh/dx instead of -dh/dx) lit every slope as if mirrored about the vertical.
+void TstProcgen::fieldChunkNormalsFollowTheTriangles() {
+  FieldParams fp;
+  fp.seed = 11u;
+  fp.heightM = 60.0f;
+  fp.mountainBias = 1.0f;
+  TerrainField f(fp);
+  const ProcMesh m = meshFieldChunk(f, 0, 0, 192.0f, 100);
+  QVERIFY(m.triangleCount() > 1000);
+  double sum = 0.0;
+  std::size_t verts = 0, tiltedVerts = 0, sameSide = 0, tilted = 0;
+  for (std::size_t t = 0; t < m.triangleCount(); ++t) {
+    const PgVec3 &a = m.positions[3 * t], &b = m.positions[3 * t + 1],
+                 &c = m.positions[3 * t + 2];
+    const PgVec3 e1{b.x - a.x, b.y - a.y, b.z - a.z},
+        e2{c.x - a.x, c.y - a.y, c.z - a.z};
+    PgVec3 g{e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z,
+             e1.x * e2.y - e1.y * e2.x};
+    const float gl = std::sqrt(g.x * g.x + g.y * g.y + g.z * g.z);
+    if (gl < 1e-9f)
+      continue;
+    g = {g.x / gl, g.y / gl, g.z / gl};
+    if (g.z > 0.0f) // upward is -Z in NED, whatever the winding
+      g = {-g.x, -g.y, -g.z};
+    const bool steep = std::sqrt(g.x * g.x + g.y * g.y) > 0.1f;
+    if (steep)
+      ++tilted;
+    for (int k = 0; k < 3; ++k) {
+      const PgVec3 &n = m.normals[3 * t + k];
+      const float d = n.x * g.x + n.y * g.y + n.z * g.z;
+      sum += d;
+      ++verts;
+      if (steep) {
+        ++tiltedVerts;
+        if (n.x * g.x + n.y * g.y > 0.0f) // leans the same way across the slope
+          ++sameSide;
+      }
+    }
+  }
+  QVERIFY2(tilted > 1000, "the chunk must have real slopes to test against");
+  const double mean = sum / double(verts);
+  qInfo("chunk normals: mean dot %.4f; on slopes %zu of %zu lean the "
+        "triangle's way",
+        mean, sameSide, tiltedVerts);
+  QVERIFY2(mean > 0.98, "vertex normals disagree with the triangle geometry");
+  QVERIFY2(double(sameSide) > 0.9 * double(tiltedVerts),
+           "on slopes the normals' horizontal part must match the triangle's");
+}
+
+// h = a*x rises to +x, so the up normal leans to -x: (-a, 0, -1)/norm.
+void TstProcgen::heightfieldNormalLeansAwayFromTheUphill() {
+  Heightfield hf;
+  hf.n = 33;
+  hf.sizeM = 64.0f;
+  hf.h.resize(std::size_t(hf.n) * hf.n);
+  const float a = 0.5f, b = -0.25f;
+  for (int iy = 0; iy < hf.n; ++iy)
+    for (int ix = 0; ix < hf.n; ++ix) {
+      const PgVec3 w = hf.worldAt(ix, iy);
+      hf.h[std::size_t(iy) * hf.n + ix] = a * w.x + b * w.y;
+    }
+  const float len = std::sqrt(a * a + b * b + 1.0f);
+  for (int i : {4, 16, 28}) {
+    const PgVec3 n = hf.normalAt(i, 20 - i / 2);
+    QVERIFY(std::fabs(n.x - (-a / len)) < 1e-4f);
+    QVERIFY(std::fabs(n.y - (-b / len)) < 1e-4f);
+    QVERIFY(std::fabs(n.z - (-1.0f / len)) < 1e-4f);
+  }
+}
+
+// TerrainField::normal against the field's own height: wherever the ground
+// slopes, the up normal's horizontal part points DOWNHILL (against grad h).
+void TstProcgen::fieldNormalLeansAwayFromTheUphill() {
+  FieldParams fp;
+  fp.seed = 11u;
+  fp.heightM = 60.0f;
+  fp.mountainBias = 1.0f;
+  TerrainField f(fp);
+  int sloped = 0, wrong = 0;
+  for (float y = -300.0f; y < 300.0f; y += 23.0f)
+    for (float x = -300.0f; x < 300.0f; x += 23.0f) {
+      const float e = 2.0f;
+      const float gx = (f.height(x + e, y) - f.height(x - e, y)) / (2 * e);
+      const float gy = (f.height(x, y + e) - f.height(x, y - e)) / (2 * e);
+      if (std::hypot(gx, gy) < 0.15f)
+        continue;
+      ++sloped;
+      const PgVec3 n = f.normal(x, y, e);
+      const float len = std::sqrt(gx * gx + gy * gy + 1.0f);
+      if (!(n.x * gx + n.y * gy < 0.0f) ||
+          std::fabs(n.x - (-gx / len)) > 0.05f ||
+          std::fabs(n.y - (-gy / len)) > 0.05f)
+        ++wrong;
+    }
+  QVERIFY2(sloped > 50, "need sloped probes");
+  QCOMPARE(wrong, 0);
 }
 
 static vsim::ChunkStreamer::Config streamCfg(int renderRadius) {

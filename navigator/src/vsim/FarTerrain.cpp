@@ -141,8 +141,8 @@ FarTerrain::Built FarTerrain::build(const procgen::TerrainField &f,
     };
     auto sample = [&](float x, float y) {
       const float h = heightAt(x, y);
-      float nx = (heightAt(x + c, y) - heightAt(x - c, y)) / (2.0f * c);
-      float ny = (heightAt(x, y + c) - heightAt(x, y - c)) / (2.0f * c);
+      float nx = -(heightAt(x + c, y) - heightAt(x - c, y)) / (2.0f * c);
+      float ny = -(heightAt(x, y + c) - heightAt(x, y - c)) / (2.0f * c);
       float nz = -1.0f;
       const float len = std::sqrt(nx * nx + ny * ny + 1.0f);
       nx /= len;

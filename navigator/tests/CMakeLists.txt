@@ -479,6 +479,14 @@ navigator_test(tst_procgen
     ${SRC}/vsim/ChunkStreamer.cpp)
 target_include_directories(tst_procgen PRIVATE ${SRC}/vsim)
 
+# ---- Far terrain ring normals (no GL: the ring's vertices are plain data) --
+navigator_test(tst_far_terrain_normals
+    tst_far_terrain_normals.cpp
+    ${SRC}/vsim/FarTerrain.cpp
+    ${SRC}/vsim/procgen/Noise.cpp ${SRC}/vsim/procgen/TerrainField.cpp
+    ${SRC}/vsim/procgen/WaterField.cpp ${SRC}/vsim/procgen/GroundCover.cpp)
+target_include_directories(tst_far_terrain_normals PRIVATE ${SRC}/vsim)
+
 # ---- Water basins: WaterField carve, shore, spawn exclusion, helipad veto ---
 navigator_test(tst_waterfield
     tst_waterfield.cpp
