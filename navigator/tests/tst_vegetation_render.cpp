@@ -36,6 +36,7 @@
 #include <QApplication>
 #include <QGuiApplication>
 #include <QOpenGLContext>
+#include <QOpenGLFunctions>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QSurfaceFormat>
@@ -166,6 +167,11 @@ double changedFraction(const QImage &a, const QImage &b) {
   return double(n) / double(tot);
 }
 
+// Software GL (llvmpipe, softpipe) and the hardware GPUs miss the same limits on
+// different trees; the known gaps below are listed per class. Set by Rig::show
+// from the context's GL_RENDERER, so it does not depend on an environment variable.
+inline bool gSoftwareGl = false;
+
 struct Rig {
   QWidget host;
   SimRendererWidget *r = nullptr;
@@ -185,7 +191,19 @@ struct Rig {
   }
   bool show() {
     host.show();
-    return QTest::qWaitForWindowExposed(r);
+    const bool ok = QTest::qWaitForWindowExposed(r);
+    if (ok) {
+      r->makeCurrent();
+      if (QOpenGLContext *c = QOpenGLContext::currentContext()) {
+        const QByteArray name =
+            QByteArray(reinterpret_cast<const char *>(
+                           c->functions()->glGetString(GL_RENDERER)))
+                .toLower();
+        gSoftwareGl = name.contains("llvmpipe") || name.contains("softpipe");
+      }
+      r->doneCurrent();
+    }
+    return ok;
   }
 };
 
@@ -204,9 +222,7 @@ bool instanceMirrored(float x, float y) {
   const uint32_t h = pcg(bx ^ pcg(by));
   return float(h >> 8) * (1.0f / 16777216.0f) > 0.5f;
 }
-// Software GL (CI sets LIBGL_ALWAYS_SOFTWARE) and the hardware GPUs miss the same
-// limits on different trees; the known gaps below are listed per class.
-bool softwareGl() { return qEnvironmentVariableIsSet("LIBGL_ALWAYS_SOFTWARE"); }
+bool softwareGl() { return gSoftwareGl; }
 // The first whole-metre x from 40 m out, at lateral offset y, with the wanted
 // mirror state.
 float xWithMirror(bool mirrored, float y = 0.0f) {
@@ -1277,7 +1293,10 @@ private slots:
     // base, used to make a ball on the spire (upper bands x1.27 to x1.42 of the mesh's
     // for a fir at 100 m; the cone mask in the top tile brings them to x1.17 at most).
     if (firSeed3 && !softwareGl() && high && elev < 60.0f && dist < 135.0f)
-      QEXPECT_FAIL("", "the seed 3 fir's impostor puts a ball on the spire from 45 degrees (upper bands x1.32)", Continue);
+      QEXPECT_FAIL("",
+                   "the seed 3 fir's impostor puts a ball on the spire from 45 "
+                   "degrees (upper bands x1.32)",
+                   Continue);
     if (high && elev < 60.0f && dist < 135.0f)
       QVERIFY2(over <= 1.22, qPrintable(QString("ball on the spire: upper bands x%1").arg(over)));
     if (elev >= 20.0f && !high)
