@@ -38,6 +38,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QSignalSpy>
+#include <QSurfaceFormat>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -219,6 +220,17 @@ void TstFlightGrab::initTestCase() {
         log_.push_back(m);
       },
       Qt::DirectConnection);
+  // What the app asks for in main(): core profile (macOS stops at 4.1), MSAA.
+  // Without it the platform may hand out a legacy context the shaders reject.
+  QSurfaceFormat fmt;
+#ifdef Q_OS_MACOS
+  fmt.setVersion(4, 1);
+#else
+  fmt.setVersion(4, 6);
+#endif
+  fmt.setProfile(QSurfaceFormat::CoreProfile);
+  fmt.setSamples(4);
+  QSurfaceFormat::setDefaultFormat(fmt);
   // The picture: the renderer in a window container, the camera a few metres
   // behind the take-off point looking at the hover.
   host_ = new QWidget;
