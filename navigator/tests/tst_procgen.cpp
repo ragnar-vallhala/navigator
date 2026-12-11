@@ -613,8 +613,10 @@ void TstProcgen::fieldNormalLeansAwayFromTheUphill() {
   fp.mountainBias = 1.0f;
   TerrainField f(fp);
   int sloped = 0, wrong = 0;
-  for (float y = -300.0f; y < 300.0f; y += 23.0f)
-    for (float x = -300.0f; x < 300.0f; x += 23.0f) {
+  for (int j = 0; j < 27; ++j)
+    for (int i = 0; i < 27; ++i) {
+      const float y = -300.0f + 23.0f * static_cast<float>(j);
+      const float x = -300.0f + 23.0f * static_cast<float>(i);
       const float e = 2.0f;
       const float gx = (f.height(x + e, y) - f.height(x - e, y)) / (2 * e);
       const float gy = (f.height(x, y + e) - f.height(x, y - e)) / (2 * e);
