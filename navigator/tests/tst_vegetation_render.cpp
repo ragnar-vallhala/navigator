@@ -1513,38 +1513,64 @@ private slots:
     const float cell = kChunkM / float(kRes);
     const float yc = 12.0f;
     const float yLo = std::floor(yc / cell) * cell, yHi = yLo + cell;
-    // dirt weight 0.98 on the low side, exactly 1 on the high side (kDirtEdge1 is 0.10)
     const float g = 0.30f, b = 0.20f;
-    const float rLow = vsim::terrain::kDirtG * g + 0.088f, rHigh = vsim::terrain::kDirtG * g + 0.108f;
-    for (size_t i = 0; i < w.keys.size(); ++i) {
-      const ProcMesh m = meshFieldChunk(*w.field, w.cells[i].first, w.cells[i].second, kChunkM, kRes);
-      ChunkMeshData d = toChunkMeshData(w.keys[i], m);
-      for (size_t k = 0; k < d.colors.size(); ++k)
-        d.colors[k] = QVector3D(d.positions[k].y() <= yLo + 0.01f ? rLow : rHigh, g, b);
-      rig.r->setWorldChunk(d.key, d.positions, d.normals, d.colors);
-    }
-    const float h = 12.0f, D = h / std::tan(0.6f);
-    aimCamera(rig.r, w, 8.0f - D, yc, h, 0.0f, 0.6f);
-    const QImage im = settledFrame(rig.r, 3);
-    auto bandLuma = [&](float y) {
-      const float gz = surfaceHeight(*w.field, 8.0f, y, kChunkM, kRes);
-      const QPointF p = rig.r->worldToPixelForTest(QVector3D(8.0f, y, -gz));
-      double sum = 0;
-      int n = 0;
-      for (int dy = -8; dy <= 8; ++dy)
-        for (int dx = -8; dx <= 8; ++dx) {
-          const int x = int(p.x()) + dx, yy = int(p.y()) + dy;
-          if (x < 0 || yy < 0 || x >= im.width() || yy >= im.height()) continue;
-          const QRgb c = im.pixel(x, yy);
-          sum += 0.299 * qRed(c) + 0.587 * qGreen(c) + 0.114 * qBlue(c);
-          ++n;
-        }
-      return n ? sum / n : 0.0;
+    // The ratio of the ground's brightness above the contour to below it, for a
+    // node red of `rLowOff` below the contour (the high side is always 0.108
+    // over the grass term, a dirt weight of exactly 1; kDirtEdge1 is 0.10).
+    auto ratioFor = [&](float rLowOff) {
+      const float rLow = vsim::terrain::kDirtG * g + rLowOff,
+                  rHigh = vsim::terrain::kDirtG * g + 0.108f;
+      for (size_t i = 0; i < w.keys.size(); ++i) {
+        const ProcMesh m = meshFieldChunk(*w.field, w.cells[i].first,
+                                          w.cells[i].second, kChunkM, kRes);
+        ChunkMeshData d = toChunkMeshData(w.keys[i], m);
+        for (size_t k = 0; k < d.colors.size(); ++k)
+          d.colors[k] =
+              QVector3D(d.positions[k].y() <= yLo + 0.01f ? rLow : rHigh, g, b);
+        rig.r->setWorldChunk(d.key, d.positions, d.normals, d.colors);
+      }
+      const float h = 12.0f, D = h / std::tan(0.6f);
+      aimCamera(rig.r, w, 8.0f - D, yc, h, 0.0f, 0.6f);
+      const QImage im = settledFrame(rig.r, 3);
+      // The same patch of ground at any screen scale: 17 points square (the
+      // window is 800 points wide; a Retina Mac grabs twice the pixels).
+      const int half =
+          8 * std::max(1, int(std::lround(double(im.width()) / 800.0)));
+      auto bandLuma = [&](float y) {
+        const float gz = surfaceHeight(*w.field, 8.0f, y, kChunkM, kRes);
+        const QPointF p = rig.r->worldToPixelForTest(QVector3D(8.0f, y, -gz));
+        double sum = 0;
+        int n = 0;
+        for (int dy = -half; dy <= half; ++dy)
+          for (int dx = -half; dx <= half; ++dx) {
+            const int x = int(p.x()) + dx, yy = int(p.y()) + dy;
+            if (x < 0 || yy < 0 || x >= im.width() || yy >= im.height())
+              continue;
+            const QRgb c = im.pixel(x, yy);
+            sum += 0.299 * qRed(c) + 0.587 * qGreen(c) + 0.114 * qBlue(c);
+            ++n;
+          }
+        return n ? sum / n : 0.0;
+      };
+      const double lo = bandLuma(yLo - 2.0f), hi = bandLuma(yHi + 2.0f);
+      qInfo("ZZ dirt contour (low side %.3f): luma below %.2f above %.2f ratio "
+            "%.4f",
+            double(rLowOff), lo, hi, hi / lo);
+      return std::pair<double, double>{lo, hi};
     };
-    const double lo = bandLuma(yLo - 2.0f), hi = bandLuma(yHi + 2.0f);
-    qInfo("ZZ dirt contour: luma below %.2f above %.2f ratio %.4f", lo, hi, hi / lo);
-    QVERIFY(lo > 20.0 && hi > 20.0);
-    QVERIFY2(hi / lo > 0.93 && hi / lo < 1.07, "a brightness step across the dirt weight 0.999 contour");
+    // Dirt weight 0.98 on the low side, exactly 1 on the high side.
+    const auto step = ratioFor(0.088f);
+    // A control with no step at all. The two probes are some way apart on screen,
+    // so light and the ground photo differ between them a little (on a Retina Mac
+    // by a few per cent); only what the step adds on top of that counts.
+    const auto flat = ratioFor(0.108f);
+    QVERIFY(step.first > 20.0 && step.second > 20.0 && flat.first > 20.0 &&
+            flat.second > 20.0);
+    const double added =
+        (step.second / step.first) / (flat.second / flat.first);
+    qInfo("ZZ the step adds x%.4f", added);
+    QVERIFY2(added > 0.93 && added < 1.07,
+             "a brightness step across the dirt weight 0.999 contour");
     QCOMPARE(rig.r->glErrorCount(), 0);
   }
 
