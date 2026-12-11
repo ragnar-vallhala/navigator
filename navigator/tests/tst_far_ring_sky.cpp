@@ -149,6 +149,12 @@ class TstFarRingSky : public QObject {
     return out;
   }
 
+  // The frame is the window's 480 rows at the screen's scale: a Retina Mac
+  // grabs twice that. Row numbers below are for the 480-row window.
+  static int rows(const QImage &im, int windowRows) {
+    return windowRows * im.height() / 480;
+  }
+
   static qint64 bandDiff(const QImage &x, const QImage &y, int y0, int y1) {
     qint64 sum = 0;
     for (int py = y0; py < y1; ++py)
@@ -170,8 +176,8 @@ private slots:
     const Frames f = render(false, "far");
     QVERIFY2(f.ringVerts > 0, "the far ring never landed");
     QCOMPARE(f.glErrors, 0);
-    const QVector3D a = topBandMean(f.noRing, 60),
-                    c = topBandMean(f.withRing, 60);
+    const QVector3D a = topBandMean(f.noRing, rows(f.noRing, 60)),
+                    c = topBandMean(f.withRing, rows(f.withRing, 60));
     const QString info =
         QString("sky without ring (%1 %2 %3), with ring (%4 %5 %6)")
             .arg(a.x())
@@ -193,8 +199,8 @@ private slots:
     const Frames f = render(true, "near");
     QVERIFY2(f.ringVerts > 0, "the far ring never landed");
     QCOMPARE(f.glErrors, 0);
-    const QVector3D a = topBandMean(f.noRing, 60),
-                    c = topBandMean(f.withRing, 60);
+    const QVector3D a = topBandMean(f.noRing, rows(f.noRing, 60)),
+                    c = topBandMean(f.withRing, rows(f.withRing, 60));
     const QString info =
         QString("sky without ring (%1 %2 %3), with ring (%4 %5 %6)")
             .arg(a.x())
@@ -206,7 +212,8 @@ private slots:
     QVERIFY2(c.y() < std::max(c.x(), c.z()) + 8.0f,
              qPrintable("the sky is green; " + info));
     // The hills past the 160 m chunk patch are the ring's: the horizon rows differ.
-    const qint64 horizon = bandDiff(f.noRing, f.withRing, 150, 240);
+    const qint64 horizon = bandDiff(f.noRing, f.withRing, rows(f.noRing, 150),
+                                    rows(f.noRing, 240));
     QVERIFY2(
         horizon > 2000,
         qPrintable(QString("the ring is not drawn; diff=%1").arg(horizon)));
