@@ -23,11 +23,15 @@
 
 #include <QDateTime>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QTcpSocket>
 #include <QTimer>
 
+#include <functional>
+#include <memory>
 #include <utility>
 
 namespace {
@@ -62,6 +66,74 @@ RangeResult failResult(const QString &why, bool changed = false,
   r.retryAfterMs = retryAfterMs;
   return r;
 }
+
+// Qt's network stack on macOS never reports a refused connection (a plain
+// QTcpSocket does, at once): the request only ends when its transfer timeout
+// fires, 15 s later, and a stale cached copy waits that long. So a request
+// that has heard nothing after kRefusedProbeMs gets one plain TCP connect to
+// its host; if that is refused the request is aborted, naming the cause. A
+// connect that succeeds changes nothing. Linux reports the refusal itself.
+#ifdef Q_OS_MACOS
+constexpr bool kProbeRefusal = true;
+#else
+constexpr bool kProbeRefusal = false;
+#endif
+constexpr int kRefusedProbeMs = 1000;
+
+// Whether a request to `url` goes straight to its host: the proxy the
+// network manager would pick for it (its own, else the application's or the
+// system's) is "none". Behind a proxy the TCP connect is the proxy's.
+bool connectsDirectly(const QNetworkAccessManager *nam, const QUrl &url) {
+  const QNetworkProxy own = nam->proxy();
+  if (own.type() != QNetworkProxy::DefaultProxy)
+    return own.type() == QNetworkProxy::NoProxy;
+  const QNetworkProxyQuery query(url);
+  const QList<QNetworkProxy> picks =
+      nam->proxyFactory() ? nam->proxyFactory()->queryProxy(query)
+                          : QNetworkProxyFactory::proxyForQuery(query);
+  return !picks.isEmpty() && picks.first().type() == QNetworkProxy::NoProxy;
+}
+
+// `onRefused(why)` runs once, from the event loop, when the probe's connect
+// fails (macOS reports a refusal as NetworkError, "Connection refused"; a
+// timeout proves nothing and is left to the request's own). The stuck request
+// itself is aborted too, but on macOS that does not end it either: the caller
+// must answer without waiting for its finished().
+void watchForRefusal(QNetworkReply *rep, const QUrl &url,
+                     std::function<void(const QString &)> onRefused) {
+  if constexpr (!kProbeRefusal)
+    return;
+  auto *timer = new QTimer(rep);
+  timer->setSingleShot(true);
+  QObject::connect(timer, &QTimer::timeout, rep, [rep, url, onRefused] {
+    if (rep->isFinished() ||
+        rep->attribute(QNetworkRequest::HttpStatusCodeAttribute).isValid() ||
+        rep->bytesAvailable() > 0)
+      return; // the server is answering
+    auto *sock = new QTcpSocket(rep);
+    QObject::connect(sock, &QTcpSocket::errorOccurred, rep,
+                     [rep, sock, onRefused](QAbstractSocket::SocketError e) {
+                       sock->deleteLater();
+                       if (e == QAbstractSocket::SocketTimeoutError)
+                         return;
+                       onRefused(sock->errorString());
+                       rep->abort();
+                     });
+    // macOS reports connected() and then, in the same millisecond, the
+    // refusal: hang up only after the refusal had its chance.
+    QObject::connect(sock, &QTcpSocket::connected, sock, [sock] {
+      QTimer::singleShot(200, sock, [sock] {
+        sock->abort();
+        sock->deleteLater();
+      });
+    });
+    sock->connectToHost(
+        url.host(),
+        quint16(url.port(url.scheme() == QLatin1String("https") ? 443 : 80)));
+  });
+  timer->start(kRefusedProbeMs);
+}
+
 } // namespace
 
 HttpRangeReader::HttpRangeReader(QNetworkAccessManager *nam,
@@ -190,6 +262,20 @@ void HttpRangeReader::network(const QString &key, quint64 offset,
   QNetworkReply *rep = m_nam->get(req);
   const QPointer<HttpRangeReader> self(this);
   const quint64 gen = m_gen;
+  // Set once the read has been answered without the reply's finished().
+  const auto answered = std::make_shared<bool>(false);
+  if (connectsDirectly(m_nam, m_url))
+    watchForRefusal(rep, m_url, [=](const QString &why) {
+      if (*answered || !self)
+        return;
+      *answered = true;
+      if (gen != self->m_gen)
+        done(failResult(tr("the map archive was reopened")));
+      else if (!stale.isEmpty()) // a stale copy beats no map
+        done(okResult(stale));
+      else
+        done(failResult(tr("cannot connect: %1").arg(why)));
+    });
 
   // A server that ignores Range sends 200 and the whole file: stop at once.
   QObject::connect(rep, &QNetworkReply::metaDataChanged, rep, [rep] {
@@ -206,7 +292,7 @@ void HttpRangeReader::network(const QString &key, quint64 offset,
                    });
   QObject::connect(rep, &QNetworkReply::finished, rep, [=]() mutable {
     rep->deleteLater();
-    if (!self)
+    if (!self || *answered)
       return;
     if (gen != self->m_gen) { // reset() since: an answer about the old archive
       done(failResult(tr("the map archive was reopened")));

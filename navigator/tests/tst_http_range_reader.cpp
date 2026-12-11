@@ -21,7 +21,9 @@
 #include "PmTiles.h"
 #include "AsyncTileCache.h"
 
+#include <QElapsedTimer>
 #include <QNetworkAccessManager>
+#include <QSet>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -42,6 +44,7 @@ public:
   QByteArray lastRange, lastIfRange;
   qint64 writtenAtClose = -1; // bytes the server got out before the client left
   qint64 written = 0;
+  int delayMs = 0; // hold every answer back this long
 
   Server() {
     connect(&m_srv, &QTcpServer::newConnection, this, [this] {
@@ -67,6 +70,12 @@ private:
     m_buf[s] += s->readAll();
     if (!m_buf[s].contains("\r\n\r\n"))
       return;
+    if (delayMs > 0 && !m_late.contains(s)) {
+      m_late.insert(s);
+      QTimer::singleShot(delayMs, s, [this, s] { onData(s); });
+      return;
+    }
+    m_late.remove(s);
     const QByteArray req = m_buf.take(s);
     ++requests;
     QByteArray range, inm, ifr;
@@ -141,6 +150,7 @@ private:
   }
   QTcpServer m_srv;
   QHash<QTcpSocket *, QByteArray> m_buf;
+  QSet<QTcpSocket *> m_late; // sockets whose answer is being held back
 };
 
 struct Got {
@@ -168,11 +178,6 @@ static bool hasEntry(AsyncTileCache &c, const QString &key) {
   c.onWorker([&](TileCache &t) { r = t.get(key, 0).has_value(); });
   return r;
 }
-
-// A request to a closed port ends when the reader's own transfer timeout fires
-// on macOS: Qt's network stack does not report the refused connection there
-// (Linux reports it at once). The tests wait out that bound, with some margin.
-static constexpr int kGiveUpMs = HttpRangeReader::kTimeoutMs + 5000;
 
 class TstHttpRangeReader : public QObject {
   Q_OBJECT
@@ -473,8 +478,39 @@ private slots:
                        "test");
     Got g;
     rd.read(0, 100, into(g));
-    QTRY_VERIFY_WITH_TIMEOUT(g.done, kGiveUpMs);
+    QTRY_VERIFY_WITH_TIMEOUT(g.done,
+                             5000); // the reader gives up in about a second
     QVERIFY(!g.r.ok);
+  }
+
+  // A refused connection must fail well before the reader's own 15 s timeout
+  // (on macOS Qt's network stack does not report it, so it used to take that
+  // long, and a stale cached copy waited the same).
+  void aRefusedConnectionFailsFast() {
+    QNetworkAccessManager nam;
+    HttpRangeReader rd(&nam, nullptr, QUrl("http://127.0.0.1:1/x.pmtiles"),
+                       "test");
+    Got g;
+    QElapsedTimer t;
+    t.start();
+    rd.read(0, 100, into(g));
+    QTRY_VERIFY_WITH_TIMEOUT(g.done, 5000);
+    QVERIFY(!g.r.ok);
+    QVERIFY2(t.elapsed() < 5000, qPrintable(QString::number(t.elapsed())));
+  }
+
+  // The probe must not cut off a server that is alive and only slow.
+  void aSlowServerIsNotCutOff() {
+    Server srv;
+    srv.body = pattern(4096);
+    srv.delayMs = 2500;
+    QNetworkAccessManager nam;
+    HttpRangeReader rd(&nam, nullptr, srv.url(), "test");
+    Got g;
+    rd.read(0, 100, into(g));
+    QTRY_VERIFY_WITH_TIMEOUT(g.done, 10000);
+    QVERIFY2(g.r.ok, qPrintable(g.r.error));
+    QCOMPARE(g.r.data, srv.body.left(100));
   }
 
   void aResetWhileTheCacheIsBeingReadDropsThatAnswer() {
@@ -544,7 +580,8 @@ private slots:
                        "test");
     Got g;
     rd.read(0, 100, into(g));
-    QTRY_VERIFY_WITH_TIMEOUT(g.done, kGiveUpMs);
+    QTRY_VERIFY_WITH_TIMEOUT(g.done,
+                             5000); // the reader gives up in about a second
     QVERIFY(g.r.ok);
     QCOMPARE(g.r.data, QByteArray(100, 'z'));
   }
