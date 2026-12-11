@@ -149,10 +149,10 @@ PgVec3 TerrainField::normal(float wx, float wy, float eps) const {
   const float hr = height(wx + eps, wy);
   const float hd = height(wx, wy - eps);
   const float hu = height(wx, wy + eps);
-  // Surface z = -h(x,y); outward (up) normal ∝ (dh/dx, dh/dy, -1).
+  // Surface z = -h(x,y); outward (up) normal ∝ (-dh/dx, -dh/dy, -1).
   const float dhdx = (hr - hl) / (2.0f * eps);
   const float dhdy = (hu - hd) / (2.0f * eps);
-  float nx = dhdx, ny = dhdy, nz = -1.0f;
+  float nx = -dhdx, ny = -dhdy, nz = -1.0f;
   const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
   if (len > 0.0f) {
     nx /= len;
@@ -385,10 +385,11 @@ ProcMesh meshFieldChunk(const TerrainField &f, int cx, int cy, float chunkM,
   for (int j = 0; j < verts; ++j) {
     for (int i = 0; i < verts; ++i) {
       const float h = gh(i, j);
-      // Surface z = -h; outward normal ∝ (dh/dx, dh/dy, -1) from the limited grid.
+      // Surface z = -h (NED, up is -z); the upward normal is the cross product of
+      // the tangents (1,0,-dh/dx) x (0,1,-dh/dy) negated = (-dh/dx, -dh/dy, -1).
       const float dhdx = (gh(i + 1, j) - gh(i - 1, j)) * inv2s;
       const float dhdy = (gh(i, j + 1) - gh(i, j - 1)) * inv2s;
-      float nx = dhdx, ny = dhdy, nz = -1.0f;
+      float nx = -dhdx, ny = -dhdy, nz = -1.0f;
       const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
       if (len > 0.0f) {
         nx /= len;
