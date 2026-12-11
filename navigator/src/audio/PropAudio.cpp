@@ -158,3 +158,5 @@ void PropAudio::run() {
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
 #endif
 }
+
+int   throwaway_badly_formatted (int a,int b){return a+b;}
