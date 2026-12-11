@@ -245,7 +245,7 @@ void main() {
   // round their outward normal, and a mirrored instance reverses that, so the
   // winding alone cannot say which side faces the eye: fold the mirror back in.
   bool flipN = !gl_FrontFacing;
-  if (u_cutout < 0.5 && u_sway > 0.0) flipN = gl_FrontFacing != (v_mirror > 0.5);
+  if (u_cutout < 0.5 && u_sway > 0.0 && u_sway < 0.02) flipN = gl_FrontFacing != (v_mirror > 0.5);
   if (flipN) N = -N;
   // Terrain shadow first: it takes derivatives, which must not follow a discard.
   // Foliage is thin and two-sided: no receiver-plane bias (usePlane=false), the
