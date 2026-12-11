@@ -270,7 +270,10 @@ jobs:
         # number of cases is required to be at least 3.
         # Software GL on a shared runner is slow: the Running case is
         # wall-clock paced (about a minute on a laptop), hence the 240 s cap.
-        timeout-minutes: 20
+        # The whole step takes 11 to 16 min on a runner (median about 14.6 over
+        # 25 runs), so 20 min left little room when a runner was slow: 30 min
+        # gives that headroom, and the per-case caps still bound any hang.
+        timeout-minutes: 30
         env:
           QT_QPA_PLATFORM: xcb
           LIBGL_ALWAYS_SOFTWARE: "1"

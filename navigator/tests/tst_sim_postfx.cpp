@@ -73,8 +73,14 @@ struct View {
   float heading, down; // camera, radians (down > 0 looks below the horizon)
 };
 
+// The window is kW x kH points; the frame is that many pixels times the screen's
+// scale (a Retina Mac grabs twice as many). Everything below measures the grabbed
+// frame, and pixel distances are given for scale 1.
 struct Shot {
   QImage img;
+  int w() const { return img.width(); }
+  int h() const { return img.height(); }
+  double scale() const { return double(img.width()) / double(kW); }
   float lum(int x, int y) const {
     const QRgb p = img.pixel(x, y);
     return 0.299f * float(qRed(p)) + 0.587f * float(qGreen(p)) + 0.114f * float(qBlue(p));
@@ -133,8 +139,8 @@ Diff diff(const QImage &a, const QImage &b) {
 // Brightest pixel's centroid: the sun disc.
 QPointF sunCentre(const Shot &s) {
   double sx = 0, sy = 0, n = 0;
-  for (int y = 0; y < kH; ++y)
-    for (int x = 0; x < kW; ++x) {
+  for (int y = 0; y < s.h(); ++y)
+    for (int x = 0; x < s.w(); ++x) {
       const QRgb p = s.img.pixel(x, y);
       if (qRed(p) >= 250 && qGreen(p) >= 250 && qBlue(p) >= 250) {
         sx += x;
@@ -146,8 +152,8 @@ QPointF sunCentre(const Shot &s) {
 }
 int whiteCount(const Shot &s) {
   int n = 0;
-  for (int y = 0; y < kH; ++y)
-    for (int x = 0; x < kW; ++x) {
+  for (int y = 0; y < s.h(); ++y)
+    for (int x = 0; x < s.w(); ++x) {
       const QRgb p = s.img.pixel(x, y);
       n += (qRed(p) >= 250 && qGreen(p) >= 250 && qBlue(p) >= 250) ? 1 : 0;
     }
@@ -156,8 +162,10 @@ int whiteCount(const Shot &s) {
 // Mean luminance in the annulus r0..r1 pixels around c.
 double ringLum(const Shot &s, QPointF c, double r0, double r1) {
   double sum = 0, n = 0;
-  for (int y = 0; y < kH; ++y)
-    for (int x = 0; x < kW; ++x) {
+  r0 *= s.scale();
+  r1 *= s.scale();
+  for (int y = 0; y < s.h(); ++y)
+    for (int x = 0; x < s.w(); ++x) {
       const double d = std::hypot(x - c.x(), y - c.y());
       if (d >= r0 && d < r1) {
         sum += double(s.lum(x, y));
@@ -170,16 +178,18 @@ double ringLum(const Shot &s, QPointF c, double r0, double r1) {
 // leftwards from the centre, averaged over 5 rows), outwards from r0.
 double maxRadialStep(const Shot &s, QPointF c, int r0, int r1) {
   double prev = -1, worst = 0;
-  for (int r = r0; r <= r1; ++r) {
+  const int sc = int(std::lround(s.scale()));
+  for (int r = r0 * sc; r <= r1 * sc; ++r) {
     const int x = int(c.x()) - r;
     if (x < 0)
       break;
     double v = 0;
     for (int dy = -2; dy <= 2; ++dy)
-      v += double(s.lum(x, std::clamp(int(c.y()) + dy, 0, kH - 1)));
+      v += double(s.lum(x, std::clamp(int(c.y()) + dy, 0, s.h() - 1)));
     v /= 5.0;
     if (prev >= 0)
-      worst = std::max(worst, std::fabs(prev - v));
+      worst = std::max(worst, std::fabs(prev - v) *
+                                  s.scale()); // per point, not per pixel
     prev = v;
   }
   return worst;
@@ -199,12 +209,13 @@ Bands bands(const Shot &s, int y0, int y1) {
   std::set<int> col;
   int run = 1;
   double prev = -1, prevExact = 0;
+  const int half = 8 * int(std::lround(s.scale()));
   for (int y = y0; y < y1; ++y) {
-    col.insert(qGreen(s.img.pixel(kW / 2, y)));
+    col.insert(qGreen(s.img.pixel(s.w() / 2, y)));
     double sum = 0;
-    for (int x = kW / 2 - 8; x < kW / 2 + 8; ++x)
+    for (int x = s.w() / 2 - half; x < s.w() / 2 + half; ++x)
       sum += qGreen(s.img.pixel(x, y));
-    const double exact = sum / 16.0;
+    const double exact = sum / double(2 * half);
     if (prev >= 0)
       b.maxStep = std::max(b.maxStep, std::fabs(exact - prevExact));
     prevExact = exact;
@@ -292,7 +303,8 @@ private slots:
     const View v{46.1f, 37.4f, (37.4f + 180.0f) * kDeg, -0.9f}; // sky only, looking up
     const Shot clean = rig.shoot(v, true, false);
     const Shot dith = rig.shoot(v, true, true);
-    const Bands bc = bands(clean, 5, kH - 5), bd = bands(dith, 5, kH - 5);
+    const Bands bc = bands(clean, 5, clean.h() - 5),
+                bd = bands(dith, 5, dith.h() - 5);
     qInfo("sky column (dither off -> on): distinct values %d -> %d, longest flat run %d -> %d rows, "
           "largest row-to-row step of the slab mean %.2f -> %.2f levels",
           bc.distinct, bd.distinct, bc.longestRun, bd.longestRun, bc.maxStep, bd.maxStep);
@@ -326,12 +338,15 @@ private slots:
     QVERIFY(rig.ok);
     const View v{46.1f, 37.4f, (37.4f + 180.0f) * kDeg, 0.12f};
     rig.shoot(v, true);
-    QCOMPARE(rig.r.postFx()->size(), QSize(kW, kH));
+    const double dpr =
+        rig.r.devicePixelRatio(); // the targets are in device pixels
+    auto px = [dpr](int w, int h) { return QSize(int(w * dpr), int(h * dpr)); };
+    QCOMPARE(rig.r.postFx()->size(), px(kW, kH));
     rig.r.resize(kW / 2, kH / 2);
     QTest::qWait(200);
     const Shot s = rig.shoot(v, true);
-    QCOMPARE(rig.r.postFx()->size(), QSize(kW / 2, kH / 2));
-    QCOMPARE(s.img.size(), QSize(kW / 2, kH / 2));
+    QCOMPARE(rig.r.postFx()->size(), px(kW / 2, kH / 2));
+    QCOMPARE(s.img.size(), px(kW / 2, kH / 2));
     QCOMPARE(rig.r.glErrorCount(), 0);
   }
 };
