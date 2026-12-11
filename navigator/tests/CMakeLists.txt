@@ -627,8 +627,13 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
       ${SRC}/vsim/AirframePresets.cpp
       ${SRC}/protocol/CommandCodec.cpp
       ${SRC}/core/crc.cpp)
+  target_sources(tst_flight_grab PRIVATE # the world the picture is drawn over
+      ${SRC}/vsim/ChunkStreamer.cpp ${SRC}/vsim/MeshLoader.cpp
+      ${SRC}/vsim/procgen/WorldPresets.cpp ${SRC}/vsim/procgen/Helipads.cpp
+      ${SRC}/vsim/procgen/TerrainGen.cpp ${SRC}/vsim/procgen/Flora.cpp)
   target_include_directories(tst_flight_grab PRIVATE ${SRC}/protocol ${SRC}/core)
-  target_link_libraries(tst_flight_grab PRIVATE navlink_codec)
+  find_package(assimp REQUIRED) # ChunkStreamer pulls in the mesh loader
+  target_link_libraries(tst_flight_grab PRIVATE navlink_codec assimp::assimp)
 
   # Colliders match the rendered size (no GL context needed).
   navigator_test(tst_vegetation_scale

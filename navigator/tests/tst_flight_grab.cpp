@@ -23,15 +23,19 @@
 // only checks that the flight happened and the pictures were written.
 //
 // Skips without FLIGHT_GRAB_OUT, on the offscreen platform (no GL) and when no
-// engine module loads. FLIGHT_GRAB_PRESET picks the airframe (default 5in).
+// engine module loads. FLIGHT_GRAB_PRESET picks the airframe (default 5in),
+// FLIGHT_GRAB_WORLD the world drawn under it (default flat).
 
 #include "AirframePresets.h"
+#include "ChunkStreamer.h"
 #include "SimRendererWidget.h"
 #include "CommandCodec.h"
 #include "SimWorker.h"
 #include "SitlArmReady.h"
 #include "SitlModule.h"
 #include "SitlRcPty.h"
+#include "procgen/TerrainField.h"
+#include "procgen/WorldPresets.h"
 
 #include "navlink_msgs.h"
 
@@ -47,6 +51,7 @@
 #include <QtTest>
 
 #include <atomic>
+#include <memory>
 #include <cmath>
 #include <fcntl.h>
 #include <mutex>
@@ -243,6 +248,32 @@ void TstFlightGrab::initTestCase() {
   lay->addWidget(box);
   host_->show();
   QVERIFY(QTest::qWaitForWindowExposed(view_));
+  // A real world under the drone, as the app sends: the cover colours drive
+  // the terrain material (an all-white default reads as snow).
+  {
+    vsim::procgen::PresetData d;
+    const QByteArray world =
+        qEnvironmentVariable("FLIGHT_GRAB_WORLD", "flat").toLatin1();
+    QVERIFY2(vsim::procgen::buildWorldPreset(world.constData(), 1u, d),
+             "unknown FLIGHT_GRAB_WORLD");
+    auto field = std::make_shared<const vsim::procgen::TerrainField>(d.field);
+    view_->setTerrainField(field);
+    // The engine's ground is z = 0; lower the drawn ground by the field's
+    // height under the take-off point so a landed drone sits on it, not in it.
+    const float lower = field->height(0.0f, 0.0f);
+    const float cm = vsim::procgen::kStreamChunkM;
+    for (int cx = -2; cx <= 1; ++cx)
+      for (int cy = -2; cy <= 1; ++cy) {
+        const vsim::procgen::ProcMesh m = vsim::procgen::meshFieldChunk(
+            *field, cx, cy, cm, vsim::procgen::kStreamChunkRes);
+        vsim::ChunkMeshData c =
+            vsim::toChunkMeshData(vsim::ChunkStreamer::keyOf(cx, cy), m);
+        for (QVector3D &v : c.positions)
+          v.setZ(v.z() + lower); // NED: down is positive
+        view_->setWorldChunk(c.key, c.positions, c.normals, c.colors,
+                             c.splitColors, c.edge, c.edgeColors);
+      }
+  }
   view_->setCameraPoseForTest({-3.0f, 0.0f, -1.6f}, 0.0f, 0.12f);
   connect(
       sim_, &vsim::SimWorker::poseUpdated, this,
