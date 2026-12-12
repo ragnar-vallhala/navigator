@@ -401,14 +401,22 @@ jobs:
           set -euo pipefail
           dmg=$(ls "$RUNNER_TEMP"/out/navigator-*.dmg)
           zip=$(ls "$RUNNER_TEMP"/out/navigator-*.app.zip)
+          # notarytool can exit non-zero (an Invalid result, a network error)
+          # before the status is looked at: keep its exit code, and print the
+          # log whenever the result is not Accepted.
+          rc=0
           xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" \
             --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" \
-            --wait --output-format json > "$RUNNER_TEMP/notary.json"
-          id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$RUNNER_TEMP/notary.json")
-          status=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$RUNNER_TEMP/notary.json")
-          echo "notarization $id: $status"
-          if [ "$status" != "Accepted" ]; then
-            xcrun notarytool log "$id" --apple-id "$APPLE_ID" \
+            --wait --output-format json > "$RUNNER_TEMP/notary.json" || rc=$?
+          field() {
+            python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))' \
+              "$RUNNER_TEMP/notary.json" "$1" 2>/dev/null || true
+          }
+          id=$(field id)
+          status=$(field status)
+          echo "notarytool exit $rc, submission '$id': '$status'"
+          if [ "$rc" -ne 0 ] || [ "$status" != "Accepted" ]; then
+            [ -z "$id" ] || xcrun notarytool log "$id" --apple-id "$APPLE_ID" \
               --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
             exit 1
           fi
