@@ -1220,8 +1220,13 @@ private slots:
 
   void farTeleportNeverFallsThrough_data() {
     QTest::addColumn<QString>("preset");
-    QTest::newRow("alpine") << QStringLiteral("alpine");
-    QTest::newRow("endless") << QStringLiteral("endless");
+    QTest::addColumn<int>("delayMs");
+    QTest::newRow("alpine") << QStringLiteral("alpine") << 3000;
+    QTest::newRow("endless") << QStringLiteral("endless") << 3000;
+    // The collision build outlasts the 10 s hold timeout (a loaded runner, a big
+    // window): the pose must stay held while the build is still running.
+    QTest::newRow("endless, build slower than the hold timeout")
+        << QStringLiteral("endless") << 14000;
   }
   void farTeleportNeverFallsThrough() {
     if (!gl_)
@@ -1229,6 +1234,7 @@ private slots:
     if (!SitlModule::instance().available())
       QSKIP("no engine module (set VAYU_SITL_MODULE)");
     QFETCH(QString, preset);
+    QFETCH(int, delayMs);
     if (!a_->running()) {
       a_->start();
       QVERIFY(a_->running());
@@ -1246,14 +1252,14 @@ private slots:
     pump(2000);
 
     const float x = 480.0f, y = 360.0f;
-    a_->shipDelay(3000); // longer than the 8 m fall (~1.3 s)
+    a_->shipDelay(delayMs); // longer than the 8 m fall (~1.3 s)
     a_->teleport(x, y, 8.0f);
     float minAlt = 1e9f;
     int samples = 0;
     qint64 settledAt = -1;
     QElapsedTimer t;
     t.start();
-    while (t.elapsed() < 60000) {
+    while (t.elapsed() < 60000 + delayMs) {
       pump(50);
       const QVector3D p = a_->lastPos();
       const float alt = -p.z() - a_->groundAt(p.x(), p.y());
