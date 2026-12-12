@@ -18,6 +18,7 @@
 # Writes into <out-dir>:
 #   navigator-<version>-<channel>-macos-arm64.dmg
 #   navigator-<version>-<channel>-macos-arm64.app.zip
+#   navigator-<version>-<channel>-THIRD-PARTY-NOTICES-macos.md
 #
 # Signing, only when SIGN_IDENTITY is set (a Developer ID Application identity,
 # name or SHA-1; SIGN_KEYCHAIN, when set, is the keychain that holds it): every
@@ -31,9 +32,8 @@
 # script never sees); see the macos job of release.yml.
 #
 # Without SIGN_IDENTITY the output is unsigned and not notarized: Gatekeeper
-# will ask the user to allow it. The nav tool and the third-party notices the
-# Linux and Windows packages carry are not bundled (neither release script has
-# a macOS mode yet).
+# will ask the user to allow it. The nav tool, which the Linux and Windows
+# packages carry, is not bundled (the pinned nav release has no macOS build).
 set -euo pipefail
 
 build=${1:?build dir}; out=${2:?out dir}; version=${3:?version}; channel=${4:?channel}
@@ -56,6 +56,15 @@ if [ -n "${SITL_MODULE:-}" ]; then
   [ -f "$SITL_MODULE" ] || { echo "no SITL module $SITL_MODULE" >&2; exit 1; }
   cp "$SITL_MODULE" "$bundle/Contents/MacOS/libvayu_sitl.dylib"
 fi
+
+# Third-party notices and licence texts go inside the bundle (Contents/
+# Resources, so the signature seals them) and are written beside the image too.
+# NOTICES_STRICT=1 fails the build on a file the notices cannot attribute; a
+# SITL bundle also needs ASSIMP_SRC and ASSIMP_VERSION (see make-notices.sh).
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+VAYU_SDK_DIR="${SITL_MODULE:+$(dirname "$SITL_MODULE")/..}" \
+  "$repo/tools/release/make-notices.sh" macos "$bundle/Contents/Resources/licenses" \
+  "$bundle/Contents/Resources/THIRD-PARTY-NOTICES.md" "$bundle"
 
 # The bundle must not point back into the build machine: every library
 # reference is a system one or relative to the bundle. (otool prints a header
@@ -107,5 +116,7 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then
   codesign --verify --verbose=2 "$work/Navigator.dmg"
 fi
 cp "$work/Navigator.dmg" "$out/$stem.dmg"
+cp "$bundle/Contents/Resources/THIRD-PARTY-NOTICES.md" \
+   "$out/navigator-${version}-${channel}-THIRD-PARTY-NOTICES-macos.md"
 ditto -c -k --keepParent "$bundle" "$out/$stem.app.zip"
 ls -l "$out"

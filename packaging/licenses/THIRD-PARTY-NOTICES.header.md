@@ -17,12 +17,17 @@ third-party code inside Qt carry other licences; see the per-package copyright
 files in `licenses/third-party/`.
 
 - Qt is linked **dynamically**: it is shipped as separate shared libraries
-  (`.so` on Linux, `.dll` on Windows) and is **not modified**.
+  (`.so` on Linux, `.dll` on Windows, frameworks and `.dylib` on macOS) and is
+  **not modified**.
 - You may replace those libraries with your own build of a compatible Qt
   (same major.minor series, ABI compatible). On Linux, put your libraries in
   front with `LD_LIBRARY_PATH` or replace the files in the unpacked AppImage
   (`./navigator-*.AppImage --appimage-extract`, then run
-  `squashfs-root/AppRun`); on Windows replace the DLLs in the install folder.
+  `squashfs-root/AppRun`); on Windows replace the DLLs in the install folder;
+  on macOS copy `Navigator.app` out of the disk image, replace the frameworks
+  in `Contents/Frameworks` (and plugins in `Contents/PlugIns`), and re-sign the
+  app for your machine (`codesign --force --deep -s - Navigator.app`). The
+  replaced app no longer carries NAVRobotec's signature or notarization.
   This is the "relinking" the LGPL asks for: Navigator's own object code is not
   statically bound to Qt.
 - Qt version in this build and where to get the exact source: see the
@@ -34,6 +39,8 @@ files in `licenses/third-party/`.
   `https://packages.ubuntu.com/source/<release>/qt6-base`. Windows builds use
   the MSYS2 packages: the build recipe and source references are at
   `https://github.com/msys2/MINGW-packages/tree/master/mingw-w64-qt6-base`.
+  macOS builds use the official Qt binary packages from `download.qt.io`,
+  unmodified.
 
 ## Qt Advanced Docking System (LGPL-2.1-or-later)
 
@@ -50,8 +57,10 @@ and may be replaced by your own build in the same way as Qt above.
 The simulator imports airframe meshes with assimp, Copyright (C) 2006-2022
 the assimp development team, under the 3-clause BSD licence (text in
 `licenses/third-party/` as part of the assimp package copyright file; the
-Linux AppImage includes it). The Windows build does not include the simulator
-and does not ship assimp.
+Linux AppImage includes it). On macOS assimp is linked statically into the
+Navigator executable and its licence file, with the licences of the contrib code
+it carries, is `licenses/third-party/assimp/LICENSE`. The Windows build does
+not include the simulator and does not ship assimp.
 
 ## Terrain textures (CC0 1.0)
 
@@ -68,7 +77,8 @@ metadata removed) and are otherwise unchanged.
 The `nav` command-line tool (`https://github.com/ragnar-vallhala/nav`),
 Copyright 2026 NAVRobotec Pvt Ltd, is shipped beside Navigator under the
 Apache License 2.0 (`licenses/Apache-2.0.txt`). It bundles the DejaVu Sans
-Mono font under the licence in `share/nav/fonts/LICENSE.DejaVu`.
+Mono font under the licence in `share/nav/fonts/LICENSE.DejaVu`. The macOS
+package does not contain `nav` yet.
 
 ## Flashing tools (Linux AppImage only)
 
