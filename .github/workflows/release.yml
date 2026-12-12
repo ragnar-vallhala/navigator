@@ -369,7 +369,9 @@ jobs:
           echo "SIGN_KEYCHAIN=$kc" >> "$GITHUB_ENV"
           pw=$(openssl rand -base64 24)
           echo "::add-mask::$pw"
-          printf '%s\n' "$MACOS_CERT_P12" | openssl base64 -d > "$RUNNER_TEMP/cert.p12"
+          # macOS base64 reads both wrapped and single-line input
+          printf '%s\n' "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          [ -s "$RUNNER_TEMP/cert.p12" ] || { echo "MACOS_CERT_P12 decoded to nothing" >&2; exit 1; }
           security create-keychain -p "$pw" "$kc"
           security set-keychain-settings -lut 21600 "$kc"
           security unlock-keychain -p "$pw" "$kc"
