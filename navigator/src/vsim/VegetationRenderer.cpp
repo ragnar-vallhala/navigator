@@ -251,15 +251,13 @@ void main() {
   vec3 sun = normalize(u_sundir);
   vec3 N = normalize(v_nrm);
   // Leaves are two-sided; the normal is turned to the side the winding calls the
-  // back. The tree meshes wind clockwise round their outward normal and a mirrored
-  // instance reverses the winding, so the mirror is folded in: a mirrored tree is
-  // lit as the mirror image of the unmirrored one (its crown used to be lit inside
-  // out, and its trunk from behind).
+  // back. Every tree mesh winds CCW round its outward normal (the loader makes it
+  // so, see conformVegWinding) and a mirrored instance reverses the winding, so
+  // the mirror is folded in, for solid parts and leaves alike: a mirrored tree is
+  // lit as the mirror image of the unmirrored one.
   bool flipN = !gl_FrontFacing;
-  if (u_sway > 0.0 && u_sway < 0.02) {
-    bool mirrored = v_mirror > 0.5;
-    flipN = u_cutout < 0.5 ? gl_FrontFacing != mirrored : gl_FrontFacing == mirrored;
-  }
+  if (u_sway > 0.0 && u_sway < 0.02)
+    flipN = gl_FrontFacing == (v_mirror > 0.5);
   if (flipN) N = -N;
   // Terrain shadow first: it takes derivatives, which must not follow a discard.
   // Foliage is thin and two-sided: no receiver-plane bias (usePlane=false), the
