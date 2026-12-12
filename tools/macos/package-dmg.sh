@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Bundle Navigator.app with its Qt frameworks and plugins and make an unsigned
-# disk image, on macOS (arm64).
+# Bundle Navigator.app with its Qt frameworks and plugins and make a disk
+# image, on macOS (arm64). Unsigned unless SIGN_IDENTITY is set.
 #
 #   package-dmg.sh <build-dir> <out-dir> <version> <channel>
 #
@@ -13,8 +13,20 @@
 #   navigator-<version>-<channel>-macos-arm64-preview.dmg
 #   navigator-<version>-<channel>-macos-arm64-preview.app.zip
 #
-# Unsigned and not notarized: Gatekeeper will ask the user to allow it. The
-# nav tool and the third-party notices the Linux and Windows packages carry
+# Signing, only when SIGN_IDENTITY is set (a Developer ID Application identity,
+# name or SHA-1; SIGN_KEYCHAIN, when set, is the keychain that holds it): every
+# Mach-O file in the bundle is signed inside-out with the hardened runtime and a
+# secure timestamp, then the frameworks, then the app, then the disk image.
+# The app needs no entitlements: Qt Widgets/Network/OpenGL/SerialPort, no JIT,
+# no WebEngine, no sandbox, and every library it loads is signed here with the
+# same identity, so library validation passes. (The in-app SITL module, which
+# dlopens a library signed by someone else, is not in this build.) Notarizing
+# is a separate step (notarytool needs the Apple ID credentials, which this
+# script never sees); see the macos job of release.yml.
+#
+# Without SIGN_IDENTITY the output is unsigned and not notarized: Gatekeeper
+# will ask the user to allow it. The nav tool and the third-party notices the
+# Linux and Windows packages carry
 # are not bundled (neither release script has a macOS mode yet), which is why
 # the file names say "preview".
 set -euo pipefail
@@ -29,9 +41,11 @@ command -v "$macdeployqt" >/dev/null || { echo "macdeployqt not found" >&2; exit
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$out"
-cp -R "$app" "$work/"
+bundle="$work/root/Navigator.app"
+mkdir -p "$work/root"
+cp -R "$app" "$work/root/"
 
-"$macdeployqt" "$work/Navigator.app" -libpath="$build/x64/lib" -dmg
+"$macdeployqt" "$bundle" -libpath="$build/x64/lib"
 
 # The bundle must not point back into the build machine: every library
 # reference is a system one or relative to the bundle. (otool prints a header
@@ -44,11 +58,44 @@ while IFS= read -r f; do
       *) echo "outside reference in $f: $ref" >&2; bad=1 ;;
     esac
   done < <(otool -L "$f" | grep -v ':$' | awk '{print $1}')
-done < <(find "$work/Navigator.app" -type f \( -perm -u+x -o -name '*.dylib' \) \
+done < <(find "$bundle" -type f \( -perm -u+x -o -name '*.dylib' \) \
            -exec sh -c 'file -b "$1" | grep -q "Mach-O" && echo "$1"' _ {} \;)
 [ "$bad" -eq 0 ] || exit 1
 
+# Signing happens after the reference check above and before the image is
+# made, so the image holds the signed app.
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+  sign() {
+    codesign --force --timestamp --sign "$SIGN_IDENTITY" \
+      ${SIGN_KEYCHAIN:+--keychain "$SIGN_KEYCHAIN"} "$@"
+  }
+  main="$bundle/Contents/MacOS/Navigator"
+  # Deepest first, so a container is signed after everything it seals. The
+  # main executable and the framework bundles are done below; symlinks are
+  # not files here, and a framework's Versions/Current is one.
+  while IFS= read -r f; do
+    [ "$f" = "$main" ] && continue
+    sign --options runtime "$f"
+  done < <(find "$bundle" -type f \
+             -exec sh -c 'file -b "$1" | grep -q "Mach-O" && echo "$1"' _ {} \; |
+           awk -F/ '{print NF, $0}' | sort -rn | cut -d' ' -f2-)
+  while IFS= read -r fw; do
+    sign --options runtime "$fw"
+  done < <(find "$bundle" -type d -name '*.framework' |
+           awk -F/ '{print NF, $0}' | sort -rn | cut -d' ' -f2-)
+  sign --options runtime "$bundle"
+  codesign --verify --deep --strict --verbose=2 "$bundle"
+fi
+
 stem="navigator-${version}-${channel}-macos-arm64-preview"
+# The image holds Navigator.app at its root, as macdeployqt's own -dmg made it.
+hdiutil create -quiet -ov -volname Navigator -srcfolder "$work/root" \
+  -format UDZO "$work/Navigator.dmg"
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+  codesign --force --timestamp --sign "$SIGN_IDENTITY" \
+    ${SIGN_KEYCHAIN:+--keychain "$SIGN_KEYCHAIN"} "$work/Navigator.dmg"
+  codesign --verify --verbose=2 "$work/Navigator.dmg"
+fi
 cp "$work/Navigator.dmg" "$out/$stem.dmg"
-ditto -c -k --keepParent "$work/Navigator.app" "$out/$stem.app.zip"
+ditto -c -k --keepParent "$bundle" "$out/$stem.app.zip"
 ls -l "$out"
