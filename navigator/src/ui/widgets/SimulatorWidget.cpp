@@ -1706,11 +1706,24 @@ void SimulatorWidget::placeVehicle(float x, float y, float z, uint32_t seed) {
   if (!m_holdTimer) {
     m_holdTimer = new QTimer(this);
     m_holdTimer->setSingleShot(true);
-    connect(m_holdTimer, &QTimer::timeout, this,
-            [this] {
-              releaseHeldPose("timed out waiting for the collision", true);
-            });
+    connect(m_holdTimer, &QTimer::timeout, this, [this] {
+      // A collision build that is still running is progress, not a
+      // stuck ship (a loaded machine or a big window takes longer than
+      // any fixed wait): releasing now would drop the body through
+      // ground the engine does not have yet. Keep holding while a ship
+      // is in flight, up to a hard cap.
+      if (m_heldPose && spawnResetWaitsForCollision() &&
+          m_holdAge.elapsed() < kHoldMaxMs) {
+        m_holdTimer->start(kHoldTimeoutMs);
+        return;
+      }
+      releaseHeldPose(m_heldPose && spawnResetWaitsForCollision()
+                          ? "gave up waiting for the collision build"
+                          : "no collision build is coming",
+                      true);
+    });
   }
+  m_holdAge.start();
   m_holdTimer->start(kHoldTimeoutMs);
   onStreamTick(); // steer the streamer to the target now, not in <=100 ms
 }
@@ -1724,7 +1737,13 @@ void SimulatorWidget::releaseHeldPose(const char *why, bool announce) {
     m_holdTimer->stop();
   if (!m_sim)
     return;
-  qInfo("vehicle pose released (%s)", why);
+  if (announce)
+    qWarning(
+        "vehicle pose released WITHOUT the collision under it (%s): it may "
+        "fall through the ground",
+        why);
+  else
+    qInfo("vehicle pose released (%s)", why);
   if (announce)
     appendLog("world", tr("vehicle placed %1").arg(QString::fromLatin1(why)));
   m_sim->sendResetPose(p.x, p.y, p.z, p.seed);
