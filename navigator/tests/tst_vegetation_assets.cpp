@@ -485,6 +485,55 @@ private slots:
     QVERIFY(total < qint64(30) * 1000 * 1000);
   }
 
+  // Every mesh winds CCW round its own normals once loaded (the shader's facing
+  // rule for solid parts relies on it): the conifers' bark was exported the other
+  // way round and is turned at load. Branch meshes are mixed (junctions, caps) and
+  // are left as they are; nothing else may be.
+  void treeMeshesWindRoundTheirNormals() {
+    int checked = 0;
+    for (const VegSpeciesAssets &sp : assets_.species)
+      for (const VegVariant &v : sp.variants)
+        for (int l = 0; l < kVegLodCount; ++l)
+          for (const VegSubmesh &s : v.lods[l].submeshes) {
+            const VegWinding w = measureVegWinding(v.lods[l], s);
+            const QString name = sp.materials[size_t(s.material)].name;
+            const QByteArray why =
+                (sp.id + " " + v.name + " lod" + QString::number(l) + " " +
+                 name + ": " + QString::number(w.withShare, 'f', 3))
+                    .toUtf8();
+            if (w.mixed())
+              QVERIFY2(name.contains("branches"), why.constData());
+            else
+              QVERIFY2(w.withShare >= 0.9, why.constData());
+            ++checked;
+          }
+    QVERIFY(checked > 100);
+  }
+  void windingIsTurnedAtLoad() {
+    // One triangle wound against its normals (+z), one with them.
+    VegMesh m;
+    const float vtx[4][8] = {{0, 0, 0, 0, 0, 1, 0, 0},
+                             {1, 0, 0, 0, 0, 1, 0, 0},
+                             {0, 1, 0, 0, 0, 1, 0, 0},
+                             {1, 1, 0, 0, 0, 1, 0, 0}};
+    for (const auto &v : vtx)
+      m.vertices.insert(m.vertices.end(), v, v + 8);
+    m.indices = {0, 2, 1, 0, 1, 2}; // CW then CCW seen from +z
+    m.submeshes = {{0, 3, 0}, {3, 3, 0}};
+    QCOMPARE(measureVegWinding(m, m.submeshes[0]).withShare, 0.0);
+    QCOMPARE(measureVegWinding(m, m.submeshes[1]).withShare, 1.0);
+    int mixed = 0;
+    QCOMPARE(conformVegWinding(m, &mixed), 1u);
+    QCOMPARE(mixed, 0);
+    QCOMPARE(measureVegWinding(m, m.submeshes[0]).withShare, 1.0);
+    QCOMPARE(measureVegWinding(m, m.submeshes[1]).withShare, 1.0);
+    // A primitive that is half and half is reported, not turned.
+    m.indices = {0, 1, 2, 1, 3, 2, 0, 2, 1, 1, 2, 3};
+    m.submeshes = {{0, 12, 0}};
+    mixed = 0;
+    QCOMPARE(conformVegWinding(m, &mixed), 0u);
+    QCOMPARE(mixed, 1);
+  }
   void rejectsBrokenMesh() {
     VegMesh m;
     QString err;
