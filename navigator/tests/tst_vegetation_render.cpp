@@ -172,6 +172,33 @@ double changedFraction(const QImage &a, const QImage &b) {
 // from the context's GL_RENDERER, so it does not depend on an environment variable.
 inline bool gSoftwareGl = false;
 
+// NAV_POSTFX_MSAA was set when the run started (initTestCase records it).
+inline bool gMsaaPinnedOff = false;
+
+// Renders the way the app does: the window asks for 4 samples (main.cpp) and the
+// scene target is multisampled, so the cut-out leaves go through alpha-to-coverage.
+// The suite otherwise keeps the scene target single-sampled (initTestCase). Make it
+// before the Rig: the window reads the default format when it is constructed.
+struct MsaaScope {
+  QSurfaceFormat prev = QSurfaceFormat::defaultFormat();
+  explicit MsaaScope(bool on) : on_(on) {
+    if (!on_)
+      return;
+    QSurfaceFormat f = prev;
+    f.setSamples(4);
+    QSurfaceFormat::setDefaultFormat(f);
+    if (!gMsaaPinnedOff) // NAV_POSTFX_MSAA=0 given to the run stays: the guard must see it
+      qunsetenv("NAV_POSTFX_MSAA");
+  }
+  ~MsaaScope() {
+    if (!on_)
+      return;
+    QSurfaceFormat::setDefaultFormat(prev);
+    qputenv("NAV_POSTFX_MSAA", "0");
+  }
+  bool on_;
+};
+
 struct Rig {
   QWidget host;
   SimRendererWidget *r = nullptr;
@@ -657,6 +684,7 @@ private slots:
     // target does (soft edges, ~40 percent more covered pixels), so the bounds, set
     // on llvmpipe's hard edges, would measure the anti-aliasing. Keep the scene
     // target single-sampled here; tst_sim_postfx covers the MSAA path.
+    gMsaaPinnedOff = qEnvironmentVariableIsSet("NAV_POSTFX_MSAA");
     qputenv("NAV_POSTFX_MSAA", "0");
     QStandardPaths::setTestModeEnabled(true); // no stored sim/vegetationTrees
     if (QGuiApplication::platformName() == "offscreen")
@@ -896,18 +924,56 @@ private slots:
     for (int k = 0; k < 4; ++k)
       QTest::newRow(k == 0 ? "fir" : k == 1 ? "pine" : k == 2 ? "jacaranda" : "island") << k;
   }
+  // KNOWN GAP, plain path on hardware GL (jacaranda; software GL passes). With the
+  // scene target single-sampled the mesh leaves go through a plain alpha test on
+  // the filtered alpha, and a real GPU keeps fewer leaf pixels at distance than
+  // the impostor shows (x1.8-2.4 against the band's 1.75; llvmpipe x1.4-1.7). The
+  // app renders 4x MSAA, where the cut-out is alpha-to-coverage and the crown
+  // matches the impostor (the Msaa rows below, x0.96-1.17 on a GPU, llvmpipe and
+  // the M1). A mesh LOD bias on the cut-out alpha was measured and rejected, so do
+  // not retry it blind. Linux GPU, jacaranda ratios at 160 m 0deg / 160 m 45deg /
+  // 250 m 0deg / 250 m 45deg: bias 0 2.30/1.59/2.35/1.84, -1 1.68/1.26/2.12/1.46,
+  // -1.5 1.51/1.18/1.80/1.28, -1.75 1.45/1.15/1.68/1.23, -2 1.40/1.13/1.60/1.19
+  // (it does bring the GPU rows into the band). But: llvmpipe's LOD0 coverage
+  // FALLS with it (1553 px -> 1007 at -1 -> 709 at -2 at 160 m; rows x1.74/1.59
+  // become x1.83/2.58 at -2), because the coverage-preserving mip scaling in
+  // uploadTexture is undone at intermediate levels; the M1 stays out (250 m 0deg
+  // x1.98 at -2) and its side view gets worse (x2.12/2.14 -> x2.31/3.67); and the
+  // frame-to-frame shimmer on tree pixels (changed fraction per 0.05 m of dolly,
+  // plain path, bias 0 vs -2) rises at every distance: 200 m 0.30 -> 0.55, 160 m
+  // 0.40 -> 0.60, 120 m 0.52 -> 0.64, 80 m 0.61 -> 0.68 (4x MSAA at bias 0: 0.21,
+  // 0.27, 0.33, 0.42). The marks are per renderer class and XPASS when fixed.
   void farTreesKeepTheirFoliageFromAbove() {
     QFETCH(int, kind);
+    farTreesBody(kind, false);
+  }
+  // The same rows on the multisampled path the app takes (alpha-to-coverage).
+  void farTreesKeepTheirFoliageFromAboveMsaa_data() {
+    farTreesKeepTheirFoliageFromAbove_data();
+  }
+  void farTreesKeepTheirFoliageFromAboveMsaa() {
+    QFETCH(int, kind);
+    farTreesBody(kind, true);
+  }
+  void farTreesBody(int kind, bool msaa) {
+    MsaaScope scope(msaa);
     World w = standWorld(kind);
     Rig rig(true);
     loadTerrain(rig.r, w);
     loadVegetation(rig.r, w);
     QVERIFY(rig.show());
     QString failures;
+    bool checked = false;
     for (float d : {160.0f, 250.0f}) {
       int side = 0; // the foliage the same tree shows level with the crowns
       for (float e : {0.0f, 45.0f, 60.0f, 90.0f}) {
         const TreePixels nat = standView(rig.r, w, d, e, -1);
+        if (msaa &&
+            !checked) { // a silent fallback to one sample must not pass as MSAA
+          checked = true;
+          if (!rig.r->postFx() || rig.r->postFx()->samples() < 4)
+            QSKIP("the scene target is not 4x multisampled on this context");
+        }
         const bool impostors = rig.r->vegetationStats().impostors > 0;
         const TreePixels ref0 = standView(rig.r, w, d, e, 0);
         const TreePixels ref1 = standView(rig.r, w, d, e, 1);
@@ -938,6 +1004,12 @@ private slots:
         }
       }
     }
+    if (!msaa && kind == 2 &&
+        !softwareGl()) // see the KNOWN GAP note above the slot
+      QEXPECT_FAIL("",
+                   "plain alpha test on hardware GL keeps fewer leaf pixels "
+                   "than the impostor",
+                   Continue);
     QVERIFY2(failures.isEmpty(), qPrintable(failures));
     QCOMPARE(rig.r->glErrorCount(), 0);
   }
@@ -1015,6 +1087,21 @@ private slots:
              qPrintable(QString("luminance %1 level vs %2 at a tenth of a degree").arg(t.lum).arg(up.lum)));
     if (kind < 3) {
       const double r = double(t.foliage) / std::max(1, mesh.foliage);
+      // Known gaps on hardware GL, same cause and measurements as the note above
+      // farTreesKeepTheirFoliageFromAbove (this is the single-sampled path; the app
+      // is 4x MSAA). Linux GPU: fir 250 x1.94, jacaranda 160 x1.94. M1: jacaranda
+      // 160 x2.12, 250 x2.14. Software GL passes every row.
+#ifdef Q_OS_MACOS
+      const bool known = !softwareGl() && kind == 2;
+#else
+      const bool known = !softwareGl() && ((kind == 0 && dist == 250.0f) ||
+                                           (kind == 2 && dist == 160.0f));
+#endif
+      if (known)
+        QEXPECT_FAIL("",
+                     "plain alpha test on hardware GL keeps fewer leaf pixels "
+                     "than the impostor",
+                     Continue);
       QVERIFY2(r >= 0.6 && r <= 1.7, qPrintable(QString("x%1 of the mesh").arg(r)));
     }
     QCOMPARE(rig.r->glErrorCount(), 0);
