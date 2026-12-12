@@ -49,8 +49,8 @@ const VegSpeciesInfo kTable[] = {
     // id                       cat            size  span   lod ends         max   fb    sway  imp
     {"fir_tree_01",             procgen::kVegTree,  procgen::kVegTreeKinds[0].heightM, false, {30, 70, 130}, 560, 300, 0.012f, true, 0.6f, 1.0f},
     {"pine_sapling_medium",     procgen::kVegTree,  procgen::kVegTreeKinds[1].heightM, false, {30, 70, 130}, 560, 300, 0.012f, true, 0.75f, 1.0f},
-    {"jacaranda_tree",          procgen::kVegTree,  procgen::kVegTreeKinds[2].heightM, false, {30, 70, 130}, 560, 300, 0.008f, true, 1.7f},
-    {"island_tree_01",          procgen::kVegTree,  procgen::kVegTreeKinds[3].heightM, false, {30, 70, 130}, 560, 300, 0.008f, true, 1.95f},
+    {"jacaranda_tree",          procgen::kVegTree,  procgen::kVegTreeKinds[2].heightM, false, {30, 70, 130}, 560, 300, 0.008f, true, 1.04f},
+    {"island_tree_01",          procgen::kVegTree,  procgen::kVegTreeKinds[3].heightM, false, {30, 70, 130}, 560, 300, 0.008f, true, 1.04f},
     {"shrub_03",                procgen::kVegBush,  1.0f, false, {25, 60, 110}, 170, 170, 0.030f, false},
     {"shrub_04",                procgen::kVegBush,  1.3f, true,  {25, 60, 110}, 170, 170, 0.030f, false},
     {"weed_plant_02",           procgen::kVegBush,  0.8f, true,  {20, 45, 80},  110, 110, 0.050f, false},
@@ -72,8 +72,17 @@ const char *kCommonGLSL = R"GLSL(
 vec3 gltfToNed(vec3 g) { return vec3(-g.z, g.x, -g.y); }
 // Per-instance look from the base position alone (no data to ship, same for
 // every chunking): x = mirror, y = width, z = lean azimuth, w = lean amount.
+uint pcgHash(uint v) {
+  uint s = v * 747796405u + 2891336453u;
+  uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
 vec4 instVary(vec2 p) {
-  float a = fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+  // Integer hash of the position's bits: exact on every GPU, so a tree mirrors the
+  // same way everywhere (a sin() hash lands on either side of the 0.5 mirror
+  // threshold depending on the GPU's sin precision).
+  uint h = pcgHash(floatBitsToUint(p.x) ^ pcgHash(floatBitsToUint(p.y)));
+  float a = float(h >> 8) * (1.0 / 16777216.0);
   float b = fract(a * 37.719 + 0.31);
   float c = fract(b * 53.17 + 0.7);
   float d = fract(c * 29.41 + 0.13);
@@ -241,12 +250,14 @@ void main() {
   float dist = length(toFrag);
   vec3 sun = normalize(u_sundir);
   vec3 N = normalize(v_nrm);
-  // Leaves are two-sided. A tree's solid parts (trunk, branches) wind CCW round
-  // their outward normal (the loader makes every mesh so, see conformVegWinding),
-  // and a mirrored instance reverses that, so the winding alone cannot say which
-  // side faces the eye: fold the mirror back in.
+  // Leaves are two-sided; the normal is turned to the side the winding calls the
+  // back. Every tree mesh winds CCW round its outward normal (the loader makes it
+  // so, see conformVegWinding) and a mirrored instance reverses the winding, so
+  // the mirror is folded in, for solid parts and leaves alike: a mirrored tree is
+  // lit as the mirror image of the unmirrored one.
   bool flipN = !gl_FrontFacing;
-  if (u_cutout < 0.5 && u_sway > 0.0 && u_sway < 0.02) flipN = gl_FrontFacing == (v_mirror > 0.5);
+  if (u_sway > 0.0 && u_sway < 0.02)
+    flipN = gl_FrontFacing == (v_mirror > 0.5);
   if (flipN) N = -N;
   // Terrain shadow first: it takes derivatives, which must not follow a discard.
   // Foliage is thin and two-sided: no receiver-plane bias (usePlane=false), the
@@ -350,8 +361,17 @@ flat out vec3 v_dir;
 flat out float v_mir;      // -1 when the baked image is drawn mirrored
 // Per-instance look from the base position alone (no data to ship, same for
 // every chunking): x = mirror, y = width, z = lean azimuth, w = lean amount.
+uint pcgHash(uint v) {
+  uint s = v * 747796405u + 2891336453u;
+  uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
 vec4 instVary(vec2 p) {
-  float a = fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+  // Integer hash of the position's bits: exact on every GPU, so a tree mirrors the
+  // same way everywhere (a sin() hash lands on either side of the 0.5 mirror
+  // threshold depending on the GPU's sin precision).
+  uint h = pcgHash(floatBitsToUint(p.x) ^ pcgHash(floatBitsToUint(p.y)));
+  float a = float(h >> 8) * (1.0 / 16777216.0);
   float b = fract(a * 37.719 + 0.31);
   float c = fract(b * 53.17 + 0.7);
   float d = fract(c * 29.41 + 0.13);
@@ -543,7 +563,7 @@ void main() {
   vec2 hd = normalize(v_dir.xy);
   vec3 tw = normalize(vec3(hd, abs(v_dir.z) / max(length(v_dir.xy), 1e-3)));
   vec3 Ns = v_rgt * (nxy.x * v_mir) + vec3(0.0, 0.0, -nxy.y) + tw * sqrt(max(1.0 - lenS * lenS, 0.0));
-  if (v_mir > 0.0) {
+  {
     vec3 upv = vec3(0.0, 0.0, -1.0);
     float cu = dot(Ns, upv);
     float ku = 0.45 * cu + sqrt(0.2025 * cu * cu + 0.1);
@@ -551,10 +571,10 @@ void main() {
     Ns = normalize(0.55 * -Nmu + 0.45 * upv);
   }
   vec3 Nt = vec3(0.0, 0.0, -sqrt(max(1.0 - lenT * lenT, 0.0)));
-  vec3 Nf = normalize(mix(Ns, Nt, (v_mir > 0.0 ? 0.75 : 0.0) * topW) + 1e-4 * vec3(0.0, 0.0, -1.0));
+  vec3 Nf = normalize(mix(Ns, Nt, 0.75 * topW) + 1e-4 * vec3(0.0, 0.0, -1.0));
   // The mesh's terms (ambient floor, sun with light through the leaves; the card
   // normal faces the eye, so the sun behind the crown shines through).
-  float thru = clamp(dot(v_dir, sun) * v_mir, 0.0, 1.0);
+  float thru = clamp(dot(v_dir, sun), 0.0, 1.0);
   vec3 L = ambientLit(Nf) * 1.5 + sunLightColor() * (wrapDiffuse(Nf, sun) * 0.95 + thru * 0.45);
   // Bark is lit like the mesh trunk (no crown rounding, no light through leaves):
   // the mean over the visible half of a vertical cylinder, with the mesh's warm
