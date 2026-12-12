@@ -398,7 +398,8 @@ private:
   // outside it would drop the body through the (unshipped) ground to the
   // engine's flat z=0 floor: the pose is held until a shipped collision window
   // contains (x, y) (the streamer is steered there meanwhile), then released.
-  // Released anyway after kHoldTimeoutMs so a stuck ship cannot hang a reset.
+  // Released anyway if no collision build is running after kHoldTimeoutMs, or
+  // after kHoldMaxMs whatever it is doing, so a stuck ship cannot hang a reset.
   void placeVehicle(float x, float y, float z, uint32_t seed = 0);
   bool collisionCovers(float x, float y) const;
   // announce: also tell the user in the log (a timeout), not only qInfo.
@@ -418,6 +419,9 @@ private:
   bool m_shipped = false; // the engine holds a blob shipped by the streamer
   std::optional<QRectF> m_shippedCover; // its window (none: whole world)
   static constexpr int kHoldTimeoutMs = 10000;
+  // A running collision build keeps the hold alive past kHoldTimeoutMs, up to this.
+  static constexpr int kHoldMaxMs = 180000;
+  QElapsedTimer m_holdAge;   // since the pose was held
   int m_testShipDelayMs = 0; // TEST ONLY: make the collision build slow
   std::function<void()> m_testOnPadSearch; // TEST ONLY: runs where pads are searched
   // Start owes a spawn reset, but only once the collision under the spawn has
