@@ -16,7 +16,9 @@
 #   * publishing. The upload to get.navrobotec.in waits for the publish
 #     contract, and creating a GitHub Release needs the owner's OK. The
 #     `release` job at the bottom only prints what it would do.
-#   * code signing (Windows installer and AppImage are unsigned).
+#   * code signing of the Windows installer and the AppImage (unsigned). The
+#     macOS disk image IS signed (Developer ID) and notarized when the five
+#     MACOS_CERT_* / APPLE_* secrets are present, and built unsigned without.
 #   * the app's own version string: the CMake project version is fixed in the
 #     tree, so the About box does not show the tag yet. The artifact names and
 #     the installer carry the tag version.
@@ -300,8 +302,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # A macOS PREVIEW, not a release artifact yet: an unsigned, un-notarized
-  # arm64 disk image of the GCS-only app. Missing against the Linux and
+  # A macOS PREVIEW, not a release artifact yet: an arm64 disk image of the
+  # GCS-only app, signed with a Developer ID and notarized when the signing
+  # secrets exist (MACOS_CERT_P12, MACOS_CERT_PASSWORD, APPLE_ID,
+  # APPLE_APP_PASSWORD, APPLE_TEAM_ID), otherwise unsigned and un-notarized
+  # exactly as before (forks have no secrets). Missing against the Linux and
   # Windows packages: the nav tool (the pinned nav release has no macOS build)
   # and the third-party notices (make-notices.sh has no macOS mode). So the
   # artifact is named `preview-navigator-macos`, which the `navigator-*`
@@ -309,7 +314,7 @@ jobs:
   # job's `needs`. continue-on-error keeps a failure here from turning the
   # Linux and Windows release red until a run has been seen to pass.
   macos:
-    name: macOS preview (arm64, GCS-only, unsigned)
+    name: macOS preview (arm64, GCS-only)
     needs: meta
     runs-on: macos-15
     timeout-minutes: 90
@@ -317,6 +322,9 @@ jobs:
     env:
       VERSION: ${{ needs.meta.outputs.version }}
       CHANNEL: ${{ needs.meta.outputs.channel }}
+      # 'true' only when all five secrets are set; the steps test this, because
+      # `if:` cannot read a secret directly.
+      HAVE_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' && secrets.MACOS_CERT_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_APP_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -345,8 +353,75 @@ jobs:
                 -DNAVIGATOR_SITL=OFF -DNAVIGATOR_BUILD_TESTS=OFF \
                 -DNAVIGATOR_WORKSPACE_MOCK=OFF
           cmake --build build-mac -j3
-      - name: Bundle with macdeployqt, make the disk image
+      - name: Import the signing certificate into a temporary keychain
+        # Secrets reach this step only as environment variables; no `set -x`.
+        # The keychain password is random, masked, and never leaves the step;
+        # the keychain path and the identity (a certificate hash, not a
+        # secret) go to the later steps through GITHUB_ENV. The keychain is
+        # deleted by the always() step at the end.
+        if: env.HAVE_SIGNING == 'true'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          kc="$RUNNER_TEMP/navigator-signing.keychain-db"
+          echo "SIGN_KEYCHAIN=$kc" >> "$GITHUB_ENV"
+          pw=$(openssl rand -base64 24)
+          echo "::add-mask::$pw"
+          printf '%s\n' "$MACOS_CERT_P12" | openssl base64 -d > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$MACOS_CERT_PASSWORD" \
+            -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pw" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          id=$(security find-identity -v -p codesigning "$kc" |
+               awk '/Developer ID Application/ {print $2; exit}')
+          [ -n "$id" ] || { echo "no valid Developer ID Application identity in the .p12" >&2; exit 1; }
+          echo "SIGN_IDENTITY=$id" >> "$GITHUB_ENV"
+          echo "signing identity imported"
+      - name: Bundle with macdeployqt, sign if the certificate is there, make the disk image
+        # SIGN_IDENTITY and SIGN_KEYCHAIN come from the import step; unset,
+        # the script builds the unsigned preview as before.
         run: tools/macos/package-dmg.sh "$PWD/build-mac" "$RUNNER_TEMP/out" "$VERSION" "$CHANNEL"
+      - name: Notarize, staple, verify
+        # The disk image is submitted (its ticket covers the app inside), the
+        # image is stapled, then the app in the zip is stapled too and the zip
+        # is rebuilt, so the smoke test and the artifact hold the stapled app.
+        # No `set -x`; the credentials are only environment variables.
+        if: env.HAVE_SIGNING == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          dmg=$(ls "$RUNNER_TEMP"/out/navigator-*.dmg)
+          zip=$(ls "$RUNNER_TEMP"/out/navigator-*.app.zip)
+          xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" \
+            --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" \
+            --wait --output-format json > "$RUNNER_TEMP/notary.json"
+          id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$RUNNER_TEMP/notary.json")
+          status=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$RUNNER_TEMP/notary.json")
+          echo "notarization $id: $status"
+          if [ "$status" != "Accepted" ]; then
+            xcrun notarytool log "$id" --apple-id "$APPLE_ID" \
+              --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
+            exit 1
+          fi
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl -a -vv -t open --context context:primary-signature "$dmg"
+          unpack=$(mktemp -d)
+          ditto -x -k "$zip" "$unpack"
+          xcrun stapler staple "$unpack/Navigator.app"
+          xcrun stapler validate "$unpack/Navigator.app"
+          spctl -a -vv -t exec "$unpack/Navigator.app"
+          rm -f "$zip"
+          ditto -c -k --keepParent "$unpack/Navigator.app" "$zip"
       - name: Smoke test the bundled app (10 s)
         # Run from the unpacked zip, so it is the bundle as shipped, on its own
         # Qt and not the build machine's. The bundle carries only the cocoa
@@ -368,6 +443,13 @@ jobs:
             rc=0; wait "$pid" || rc=$?
             echo "exited early, code $rc"; exit 1
           fi
+      - name: Delete the temporary keychain
+        if: always()
+        run: |
+          if [ -n "${SIGN_KEYCHAIN:-}" ]; then
+            security delete-keychain "$SIGN_KEYCHAIN" || true
+          fi
+          rm -f "$RUNNER_TEMP/cert.p12"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: preview-navigator-macos
