@@ -9,9 +9,15 @@
 # QT_PREFIX, when set, is the Qt install prefix whose bin/ has macdeployqt;
 # otherwise macdeployqt is taken from PATH.
 #
+# SITL_MODULE, when set, is the engine module (libvayu_sitl.dylib from the
+# vayu SITL SDK). It is copied next to the executable, where SitlModule.cpp
+# looks first (Contents/MacOS/libvayu_sitl.dylib), before the reference check
+# and the signing, so it is checked and signed like everything else. Without
+# it the app is the GCS-only build.
+#
 # Writes into <out-dir>:
-#   navigator-<version>-<channel>-macos-arm64-preview.dmg
-#   navigator-<version>-<channel>-macos-arm64-preview.app.zip
+#   navigator-<version>-<channel>-macos-arm64.dmg
+#   navigator-<version>-<channel>-macos-arm64.app.zip
 #
 # Signing, only when SIGN_IDENTITY is set (a Developer ID Application identity,
 # name or SHA-1; SIGN_KEYCHAIN, when set, is the keychain that holds it): every
@@ -19,16 +25,15 @@
 # secure timestamp, then the frameworks, then the app, then the disk image.
 # The app needs no entitlements: Qt Widgets/Network/OpenGL/SerialPort, no JIT,
 # no WebEngine, no sandbox, and every library it loads is signed here with the
-# same identity, so library validation passes. (The in-app SITL module, which
-# dlopens a library signed by someone else, is not in this build.) Notarizing
+# same identity, so library validation passes (that includes the SITL engine
+# module, which is signed here too: no disable-library-validation). Notarizing
 # is a separate step (notarytool needs the Apple ID credentials, which this
 # script never sees); see the macos job of release.yml.
 #
 # Without SIGN_IDENTITY the output is unsigned and not notarized: Gatekeeper
 # will ask the user to allow it. The nav tool and the third-party notices the
-# Linux and Windows packages carry
-# are not bundled (neither release script has a macOS mode yet), which is why
-# the file names say "preview".
+# Linux and Windows packages carry are not bundled (neither release script has
+# a macOS mode yet).
 set -euo pipefail
 
 build=${1:?build dir}; out=${2:?out dir}; version=${3:?version}; channel=${4:?channel}
@@ -46,6 +51,11 @@ mkdir -p "$work/root"
 cp -R "$app" "$work/root/"
 
 "$macdeployqt" "$bundle" -libpath="$build/x64/lib"
+
+if [ -n "${SITL_MODULE:-}" ]; then
+  [ -f "$SITL_MODULE" ] || { echo "no SITL module $SITL_MODULE" >&2; exit 1; }
+  cp "$SITL_MODULE" "$bundle/Contents/MacOS/libvayu_sitl.dylib"
+fi
 
 # The bundle must not point back into the build machine: every library
 # reference is a system one or relative to the bundle. (otool prints a header
@@ -87,7 +97,7 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then
   codesign --verify --deep --strict --verbose=2 "$bundle"
 fi
 
-stem="navigator-${version}-${channel}-macos-arm64-preview"
+stem="navigator-${version}-${channel}-macos-arm64"
 # The image holds Navigator.app at its root, as macdeployqt's own -dmg made it.
 hdiutil create -quiet -ov -volname Navigator -srcfolder "$work/root" \
   -format UDZO "$work/Navigator.dmg"
