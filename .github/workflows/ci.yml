@@ -700,9 +700,8 @@ jobs:
 
   # The GCS-only macOS build (NAVIGATOR_SITL=OFF: the SITL module comes only
   # from the linux-x86_64 SDK) on an arm64 runner, Qt 6.8 from aqtinstall.
-  # In `ci-required`: the build has been green on every run of main since it
-  # was added. The ctest step does not fail the job yet: a test or two still
-  # miss a timeout now and then on the runner, and it gates once they stop.
+  # In `ci-required`, build and ctest both: the last five runs of main
+  # (#301..#305) passed every ctest case, so a ctest failure fails the job.
   # Everything macOS-specific in the tree sits behind APPLE / Q_OS_MACOS
   # guards, so this job is what keeps them compiling.
   macos:
@@ -747,8 +746,7 @@ jobs:
         # 127.0.0.2. The runner's user can sudo without a password.
         run: sudo ifconfig lo0 alias 127.0.0.2 up
       - name: ctest
-        # Not gating yet (see above). tst_webp_decode fails, not skips, without qwebp.
-        continue-on-error: true
+        # tst_webp_decode fails, not skips, without qwebp.
         env:
           QT_QPA_PLATFORM: offscreen
           NAVIGATOR_REQUIRE_WEBP: "1"
