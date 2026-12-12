@@ -570,6 +570,8 @@ jobs:
         run: |
           bin=navigator/build-ws/tests/tst_workspace_gl
           failed=0
+          sudo timeout -k 10 300 apt-get -o DPkg::Lock::Timeout=120 install -y gdb \
+            || echo "gdb not installed: that case runs without a backtrace"
           # The case list comes from the binary, so a new case cannot be left
           # out of CI by forgetting to add it here (the list used to be fixed
           # and two newer cases never ran).
@@ -584,8 +586,28 @@ jobs:
             start=$SECONDS
             rc=0
             log=$(mktemp)
-            timeout -k 10 100 xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX" \
-              "$bin" "$fn" -v2 >"$log" 2>&1 || rc=$?
+            if [ "$fn" = openGlWidgetStopsPresenting ] && command -v gdb >/dev/null; then
+              # This case segfaulted once on a runner (null address, right after
+              # the floated+moved step) and never locally; run it under gdb so the
+              # next crash prints a backtrace. The verdict is read from the log,
+              # not from gdb's own exit status: a crash is 139, an exit code is
+              # the test's, "exited normally" is 0, and no verdict at all is a
+              # failure, so gdb can never turn a crash green.
+              timeout -k 10 100 xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX" \
+                gdb -batch -ex run -ex bt -ex 'thread apply all bt 12' \
+                --args "$bin" "$fn" -v2 >"$log" 2>&1 || rc=$?
+              if [ "$rc" -eq 0 ]; then
+                if grep -q '^Program received signal' "$log"; then rc=139
+                elif grep -q 'exited normally' "$log"; then rc=0
+                else
+                  code=$(sed -n 's/.*exited with code \([0-7]*\)\].*/\1/p' "$log" | tail -1)
+                  if [ -n "$code" ]; then rc=$((8#$code)); else rc=1; fi
+                fi
+              fi
+            else
+              timeout -k 10 100 xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX" \
+                "$bin" "$fn" -v2 >"$log" 2>&1 || rc=$?
+            fi
             cat "$log"
             secs=$((SECONDS - start))
             echo "::endgroup::"
@@ -700,9 +722,8 @@ jobs:
 
   # The GCS-only macOS build (NAVIGATOR_SITL=OFF: the SITL module comes only
   # from the linux-x86_64 SDK) on an arm64 runner, Qt 6.8 from aqtinstall.
-  # In `ci-required`: the build has been green on every run of main since it
-  # was added. The ctest step does not fail the job yet: a test or two still
-  # miss a timeout now and then on the runner, and it gates once they stop.
+  # In `ci-required`, build and ctest both: the last five runs of main
+  # (#301..#305) passed every ctest case, so a ctest failure fails the job.
   # Everything macOS-specific in the tree sits behind APPLE / Q_OS_MACOS
   # guards, so this job is what keeps them compiling.
   macos:
@@ -747,8 +768,7 @@ jobs:
         # 127.0.0.2. The runner's user can sudo without a password.
         run: sudo ifconfig lo0 alias 127.0.0.2 up
       - name: ctest
-        # Not gating yet (see above). tst_webp_decode fails, not skips, without qwebp.
-        continue-on-error: true
+        # tst_webp_decode fails, not skips, without qwebp.
         env:
           QT_QPA_PLATFORM: offscreen
           NAVIGATOR_REQUIRE_WEBP: "1"
