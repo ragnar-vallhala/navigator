@@ -23,9 +23,9 @@
 #     macOS disk image IS signed (Developer ID) and notarized when the five
 #     MACOS_CERT_* / APPLE_* secrets are present; a tag build refuses to ship
 #     it unsigned, a dispatch build without the secrets stays unsigned.
-#   * the app's own version string: the CMake project version is fixed in the
-#     tree, so the About box does not show the tag yet. The artifact names and
-#     the installer carry the tag version.
+#   * the app's own version string is the CMake project version, compiled in
+#     (About box, Info.plist). A tag build fails unless that version equals the
+#     tag's (a -beta.N suffix is ignored): see "Tag matches the in-code version".
 #
 # Third-party actions are pinned by full commit SHA (resolved from the tag with
 # `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`); the comment gives the tag.
@@ -123,6 +123,25 @@ jobs:
           esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          sparse-checkout: navigator/CMakeLists.txt
+          sparse-checkout-cone-mode: false
+      # The About box and the app bundle show project(Navigator VERSION ...);
+      # a tag that disagrees would ship a build that names another version.
+      # A dispatch run (any version, no tag) is exempt: it is a packaging test.
+      - name: Tag matches the in-code version
+        if: github.event_name == 'push'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          code=$(sed -nE 's/^project\(Navigator VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' navigator/CMakeLists.txt | head -1)
+          tag_core=${VERSION%%-*}
+          echo "tag version $VERSION (core $tag_core), in-code version ${code:-?}"
+          [ -n "$code" ] || { echo "::error::no project(Navigator VERSION x.y.z) in navigator/CMakeLists.txt"; exit 1; }
+          [ "$code" = "$tag_core" ] \
+            || { echo "::error::tag v$VERSION but navigator/CMakeLists.txt says $code; set project(Navigator VERSION $tag_core) first"; exit 1; }
           echo "version $version, channel $channel (event $EVENT)"
 
   linux:
@@ -471,6 +490,23 @@ jobs:
           NOTICES_STRICT: '1'
           ASSIMP_SRC: ${{ runner.temp }}/assimp-src
         run: tools/macos/package-dmg.sh "$PWD/build-mac" "$RUNNER_TEMP/out" "$VERSION" "$CHANNEL"
+      - name: The bundle shows the in-code version
+        # Info.plist comes from project(Navigator VERSION ...), as the About
+        # box does. On a tag build it must also equal the tag's version.
+        run: |
+          set -euo pipefail
+          code=$(sed -nE 's/^project\(Navigator VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' navigator/CMakeLists.txt | head -1)
+          d=$(mktemp -d)
+          ditto -x -k "$RUNNER_TEMP"/out/navigator-*.app.zip "$d"
+          plist="$d/Navigator.app/Contents/Info.plist"
+          short=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
+          full=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")
+          echo "CMake $code, Info.plist short $short, build $full"
+          [ "$short" = "$code" ] && [ "$full" = "$code" ] \
+            || { echo "::error::Info.plist version differs from the in-code version $code"; exit 1; }
+          if [ "${GITHUB_EVENT_NAME}" = push ] && [ "$code" != "${VERSION%%-*}" ]; then
+            echo "::error::tag version ${VERSION} but the bundle says $code"; exit 1
+          fi
       - name: Notarize, staple, verify
         # The disk image is submitted (its ticket covers the app inside), the
         # image is stapled, then the app in the zip is stapled too and the zip

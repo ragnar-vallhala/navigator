@@ -32,6 +32,11 @@
 #include <QTemporaryDir>
 #include <QSurfaceFormat>
 
+// The release version, set once in project(Navigator VERSION ...).
+#ifndef NAVIGATOR_VERSION
+#define NAVIGATOR_VERSION "dev"
+#endif
+
 int main(int argc, char *argv[]) {
   // Request OpenGL 4.6 Core (with a graceful drop to whatever the driver gives).
   // 4.3+ unlocks compute shaders + indirect draw, which the optional GPU grass
@@ -51,7 +56,7 @@ int main(int argc, char *argv[]) {
 
   QApplication app(argc, argv);
   app.setApplicationName("Vayu GCS");
-  app.setApplicationVersion("1.0.0");
+  app.setApplicationVersion(QStringLiteral(NAVIGATOR_VERSION));
   app.setOrganizationName("Vayu");
   // --grab never touches the real profile: settings go to a throwaway ini
   // file and the app's data, cache and log folders to the test-mode ones
