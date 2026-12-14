@@ -124,6 +124,7 @@ out float v_tint;
 out float v_fade;
 out float v_hm;          // metres above the instance base
 flat out float v_paint;
+flat out float v_mirror;  // 1 when the instance is mirrored (the winding is reversed)
 )GLSL";
 
 const char *kVSMain = R"GLSL(
@@ -142,11 +143,13 @@ void main() {
   float cy = cos(yaw), sy = sin(yaw);
   mat2 R = mat2(cy, sy, -sy, cy);
   vec3 g = a_pos, gn = a_nrm;
+  v_mirror = 0.0;
   // Trees (the 0-0.02 sway band; shrubs, grass and rocks sway more or not at all)
   // vary per instance: mirror, width and a slight lean break up the rows.
   if (u_sway > 0.0 && u_sway < 0.02) {
     vec4 vv = instVary(i_posyaw.xy);
     g.x *= vv.x; gn.x *= vv.x;
+    v_mirror = vv.x < 0.0 ? 1.0 : 0.0;
     g.xz *= vv.y;
     g.xz += vec2(cos(vv.z), sin(vv.z)) * (g.y * vv.w);
   }
@@ -202,6 +205,7 @@ in float v_tint;
 in float v_fade;
 in float v_hm;
 flat in float v_paint;
+flat in float v_mirror;
 out vec4 o_color;
 uniform sampler2D u_diffuse;  // sRGB colour, linear alpha coverage
 uniform sampler2D u_normal;   // linear, tangent space, +Y up
@@ -237,7 +241,13 @@ void main() {
   float dist = length(toFrag);
   vec3 sun = normalize(u_sundir);
   vec3 N = normalize(v_nrm);
-  if (!gl_FrontFacing) N = -N;                 // leaves are two-sided
+  // Leaves are two-sided. A tree's solid parts (trunk, branches) wind CCW round
+  // their outward normal (the loader makes every mesh so, see conformVegWinding),
+  // and a mirrored instance reverses that, so the winding alone cannot say which
+  // side faces the eye: fold the mirror back in.
+  bool flipN = !gl_FrontFacing;
+  if (u_cutout < 0.5 && u_sway > 0.0 && u_sway < 0.02) flipN = gl_FrontFacing == (v_mirror > 0.5);
+  if (flipN) N = -N;
   // Terrain shadow first: it takes derivatives, which must not follow a discard.
   // Foliage is thin and two-sided: no receiver-plane bias (usePlane=false), the
   // lookup is offset along the shading normal.
