@@ -31,6 +31,7 @@
 
 #include <QImage>
 #include <QString>
+#include <QStringList>
 #include <QVector3D>
 
 #include <cstdint>
@@ -76,6 +77,21 @@ struct VegMesh {
   uint32_t triangleCount() const { return uint32_t(indices.size() / 3); }
 };
 
+// How one primitive's triangles wind against its own vertex normals: the
+// area-weighted share of triangles whose geometric normal (CCW) points the way
+// the stored normals do. The loader reverses a primitive that is mostly against
+// them, so every tree mesh winds CCW round its outward normal.
+struct VegWinding {
+  double withShare = 1.0; // 0..1, by triangle area
+  int triangles = 0;
+  bool mixed() const { return withShare > 0.1 && withShare < 0.9; }
+};
+VegWinding measureVegWinding(const VegMesh &m, const VegSubmesh &s);
+// Reverses the index order of every submesh that winds against its normals;
+// returns how many triangles were turned. Mixed submeshes are left alone and
+// reported through *mixed (a submesh count).
+uint32_t conformVegWinding(VegMesh &m, int *mixed = nullptr);
+
 struct VegVariant {
   QString name;
   VegMesh lods[kVegLodCount]; // 0 = full detail
@@ -95,6 +111,9 @@ struct VegSpeciesAssets {
 
 struct VegAssets {
   std::vector<VegSpeciesAssets> species;
+  // One line per variant and LOD whose winding the loader corrected (see
+  // conformVegWinding), and per mixed submesh it left alone.
+  QStringList windingReport;
   const VegSpeciesAssets *find(const QString &id) const;
 };
 
