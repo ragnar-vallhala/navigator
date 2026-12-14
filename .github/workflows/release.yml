@@ -15,10 +15,10 @@
 #   SHA256SUMS                      (one file, covers every artifact of the run)
 #
 # What is NOT here yet, on purpose:
-#   * the upload to get.navrobotec.in: it waits for the publish contract and
-#     stays off. A pushed tag creates a DRAFT GitHub Release (a prerelease for
-#     the beta channel) in the `release` job at the bottom; a person publishes
-#     the draft.
+#   * a push to get.navrobotec.in: the site pulls instead. A pushed tag creates
+#     a DRAFT GitHub Release (a prerelease for the beta channel) in the
+#     `release` job at the bottom; a person publishes the draft and the site's
+#     puller fetches it. CI holds no secret for the site.
 #   * code signing of the Windows installer and the AppImage (unsigned). The
 #     macOS disk image IS signed (Developer ID) and notarized when the five
 #     MACOS_CERT_* / APPLE_* secrets are present; a tag build refuses to ship
@@ -610,7 +610,11 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: navigator-macos
-          path: ${{ runner.temp }}/out/navigator-*
+          # The .app.zip is a build-internal file (the stapled app for the
+          # smoke test); the download contract has no name for it.
+          path: |
+            ${{ runner.temp }}/out/navigator-*-macos-arm64.dmg
+            ${{ runner.temp }}/out/navigator-*-THIRD-PARTY-NOTICES-macos.md
           if-no-files-found: error
           retention-days: 14
 
@@ -629,6 +633,41 @@ jobs:
         run: |
           ls -l dist
           tools/release/sha256sums.sh dist
+      - name: File names match the get.navrobotec.in publish contract
+        # The site's puller refuses a release with any other file name, or
+        # with names that disagree with the tag, so a bad set is caught here
+        # (dispatch runs too), not after the tag. Caps: 300 MB a file, 800 MB.
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          CHANNEL: ${{ needs.meta.outputs.channel }}
+        run: |
+          set -euo pipefail
+          cd dist
+          total=0; n=0
+          for f in *; do
+            case "$f" in
+              "navigator-${VERSION}-${CHANNEL}-linux-x86_64.AppImage" \
+              | "navigator-${VERSION}-${CHANNEL}-windows-x64-setup.exe" \
+              | "navigator-${VERSION}-${CHANNEL}-macos-arm64.dmg" \
+              | "navigator-${VERSION}-${CHANNEL}-THIRD-PARTY-NOTICES-linux.md" \
+              | "navigator-${VERSION}-${CHANNEL}-THIRD-PARTY-NOTICES-windows.md" \
+              | "navigator-${VERSION}-${CHANNEL}-THIRD-PARTY-NOTICES-macos.md" \
+              | SHA256SUMS) ;;
+              *) echo "::error::'$f' is not a name the publish contract allows"; exit 1 ;;
+            esac
+            size=$(stat -c %s "$f"); total=$((total + size)); n=$((n + 1))
+            [ "$size" -le 314572800 ] || { echo "::error::$f is over 300 MB"; exit 1; }
+          done
+          [ "$total" -le 838860800 ] || { echo "::error::release is over 800 MB"; exit 1; }
+          for want in linux-x86_64.AppImage windows-x64-setup.exe macos-arm64.dmg \
+                      THIRD-PARTY-NOTICES-linux.md THIRD-PARTY-NOTICES-windows.md \
+                      THIRD-PARTY-NOTICES-macos.md; do
+            [ -f "navigator-${VERSION}-${CHANNEL}-${want}" ] || { echo "::error::missing ${want}"; exit 1; }
+          done
+          while read -r _ name; do
+            [ -f "${name#\*}" ] || { echo "::error::SHA256SUMS lists a missing file: $name"; exit 1; }
+          done < SHA256SUMS
+          echo "$n files, $total bytes, names match the contract"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: navigator-SHA256SUMS
@@ -638,8 +677,9 @@ jobs:
 
   # Publishing: a pushed tag (never a dispatch dry run) gets a DRAFT GitHub
   # Release holding every artifact plus SHA256SUMS; a person reviews and
-  # publishes the draft. It is a prerelease when the channel is beta. The
-  # upload to get.navrobotec.in stays OFF until Gauri's publish contract exists.
+  # publishes the draft. It is a prerelease when the channel is beta. CI
+  # uploads nothing to get.navrobotec.in and holds no secret for it: the site
+  # pulls published releases itself (PUBLISH-CONTRACT-navigator.md).
   release:
     name: Draft GitHub Release
     needs: [meta, checksums]
@@ -672,9 +712,3 @@ jobs:
           gh release create "$TAG" "${flags[@]}" dist/*
           gh release view "$TAG" --json isDraft,isPrerelease,assets \
             --jq '"draft=\(.isDraft) prerelease=\(.isPrerelease) assets=\(.assets|length)"'
-      - name: Upload to get.navrobotec.in
-        # Off: waits for Gauri's publish contract (upload method, path layout,
-        # CI secret). The intended shape, for whoever turns this on:
-        #   dist/* to get.navrobotec.in/navigator/<channel>/<version>/
-        if: false
-        run: echo "not wired up"
