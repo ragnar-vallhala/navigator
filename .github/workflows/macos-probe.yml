@@ -1,0 +1,24 @@
+# Throwaway probe, do not merge: does a hosted macOS runner get assigned to this
+# repository at all, on macos-15 and on macos-14? It runs only for a pull request
+# that changes this file, and only prints the OS version.
+name: macos-probe
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/macos-probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  macos-15:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - run: sw_vers
+  macos-14:
+    runs-on: macos-14
+    timeout-minutes: 20
+    steps:
+      - run: sw_vers
