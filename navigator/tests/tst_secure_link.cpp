@@ -21,6 +21,7 @@
 
 #include <QRandomGenerator>
 #include <QtTest>
+#include <cstring>
 
 extern "C" {
 #include "navlink_msgs.h"
@@ -78,9 +79,12 @@ struct Vehicle {
 
   // HELLO frame in, HS_REPLY frame out.
   QByteArray answer(const QByteArray &hello, uint32_t now) {
+    // The payload comes off the wire zero-truncated (spec 5.6): zero-extend.
     const auto *b = reinterpret_cast<const uint8_t *>(hello.constData());
+    uint8_t nonce[NAVLINK_HS_HELLO_LEN] = {0};
+    std::memcpy(nonce, b + 10, std::min<int>(b[2], NAVLINK_HS_HELLO_LEN));
     uint8_t reply[NAVLINK_HS_REPLY_LEN];
-    const int n = navlink_fc_hello(&fc, now, b + 10, reply);
+    const int n = navlink_fc_hello(&fc, now, nonce, reply);
     if (n != NAVLINK_HS_REPLY_LEN)
       return {};
     return frameOf(NAVLINK_MSGID_HS_REPLY, reply, sizeof reply, 1);
@@ -299,6 +303,23 @@ private slots:
     // CAPABILITIES (and the handshake) are still sent in the clear.
     const QByteArray caps = capsFrame(SecureLink::kModeEncrypt, l.keyId());
     QCOMPARE(l.transmit(caps, now), caps);
+  }
+
+  void aHelloIsNeverSentShortWhateverTheRandomBytes() {
+    // A random source that ends every nonce in zero for the first draws: the
+    // frame must still carry all 16 bytes.
+    SecureLink l;
+    int draws = 0;
+    l.setRandom([&](uint8_t *p, size_t n) {
+      for (size_t i = 0; i < n; ++i)
+        p[i] = uint8_t(i + 1);
+      if (++draws < 4)
+        p[n - 1] = 0;
+    });
+    l.setKey(key, uid, 0);
+    const QByteArrayList h = l.tick(now);
+    QCOMPARE(h.size(), 1);
+    QCOMPARE(int(uint8_t(h[0][2])), 16);
   }
 
   void aWrongKeyVehicleEndsAsKeyMismatchOnlyAfterRepeats() {

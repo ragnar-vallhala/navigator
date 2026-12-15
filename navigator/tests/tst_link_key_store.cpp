@@ -46,7 +46,8 @@ private slots:
     LinkKeyStore::Record r{randomKey(), uidOf(3), 7};
     QVERIFY(s.save(r));
     const auto got = s.load(uidOf(3));
-    QVERIFY(got.has_value());
+    if (!got.has_value())
+      QFAIL("the saved record did not load");
     QCOMPARE(got->key, r.key);
     QCOMPARE(got->uid, r.uid);
     QCOMPARE(got->lastBootCtr, 7u);
@@ -77,7 +78,10 @@ private slots:
     const auto k2 = randomKey();
     QVERIFY(s.save({randomKey(), uidOf(1), 1}));
     QVERIFY(s.save({k2, uidOf(1), 2}));
-    QCOMPARE(s.load(uidOf(1))->key, k2);
+    const auto again = s.load(uidOf(1));
+    if (!again.has_value())
+      QFAIL("the replaced record did not load");
+    QCOMPARE(again->key, k2);
     QCOMPARE(s.vehicles().size(), 1);
   }
 
@@ -103,9 +107,15 @@ private slots:
     LinkKeyStore s(t.filePath("keys"));
     QVERIFY(s.save({randomKey(), uidOf(1), 5}));
     QVERIFY(s.noteBootCounter(uidOf(1), 9));
-    QCOMPARE(s.load(uidOf(1))->lastBootCtr, 9u);
+    const auto up = s.load(uidOf(1));
+    if (!up.has_value())
+      QFAIL("record missing after noteBootCounter");
+    QCOMPARE(up->lastBootCtr, 9u);
     QVERIFY(s.noteBootCounter(uidOf(1), 3));
-    QCOMPARE(s.load(uidOf(1))->lastBootCtr, 9u);
+    const auto kept = s.load(uidOf(1));
+    if (!kept.has_value())
+      QFAIL("record missing after a lower boot counter");
+    QCOMPARE(kept->lastBootCtr, 9u);
     QVERIFY(!s.noteBootCounter(uidOf(2), 1)); // no such vehicle
   }
 
