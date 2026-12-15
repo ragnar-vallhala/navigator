@@ -69,7 +69,8 @@ public slots:
   // int (not quint16) so the queued invoke uses a guaranteed-registered metatype.
   void bindUdp(int port);
   void closeLinks();
-  void send(const QByteArray &pkt); // routes UDP-else-serial
+  void send(const QByteArray &pkt);     // seals, then routes UDP-else-serial
+  void writeRaw(const QByteArray &pkt); // routes UDP-else-serial, no sealing
   void setAutoReconnect(bool on);
   void setReconnectInterval(int ms); // base auto-reconnect retry delay
   void setReplayMode(bool on);       // compat shim: setLiveFeed(!on)
@@ -95,6 +96,8 @@ signals:
   // Result of an openSerial/bindUdp attempt (async — open() can't return a bool
   // across the thread hop). label = serial port name / UDP label.
   void linkOpened(bool ok, const QString &label, bool isUdp);
+  // SecureLink::State of the link, as an int (see protocol/SecureLink.h).
+  void linkSecurityChanged(int state);
   // TX frames (serial + UDP dataSent) for the packet analyzer.
   void txPacket(const QByteArray &pkt);
   // Live export started/stopped (path is empty when stopped) — drives the menu.

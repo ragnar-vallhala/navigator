@@ -324,7 +324,7 @@ QByteArray SecureLink::receive(const QByteArray &frame, uint32_t nowMs) {
 
 QByteArray SecureLink::transmit(const QByteArray &clearFrame, uint32_t nowMs) {
   if (clearFrame.size() < kHdr)
-    return {};
+    return d->st == State::Unsecured ? clearFrame : QByteArray();
   const auto *b = reinterpret_cast<const uint8_t *>(clearFrame.constData());
   const uint32_t id = msgidOf(clearFrame);
   // Once a session is live (or about to be) our own HEARTBEAT is sealed like

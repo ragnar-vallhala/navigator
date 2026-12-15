@@ -15,13 +15,39 @@
  * limitations under the License.
  */
 #include "DroneProtocol.h"
+
+#include <QRandomGenerator>
 #include "NavState.h"
 #include <QString>
 #include <cstdint>
 
 void DroneProtocol::flushPendingLog() { m_v2Router.flushAll(); }
 
+uint32_t DroneProtocol::secureNowMs() const {
+  return static_cast<uint32_t>(m_secClock.elapsed());
+}
+
+QByteArray DroneProtocol::secureTransmit(const QByteArray &frame) {
+  return m_sec.transmit(frame, secureNowMs());
+}
+
 DroneProtocol::DroneProtocol(QObject *parent) : QObject(parent) {
+  m_secClock.start();
+  m_sec.setRandom([](uint8_t *out, size_t n) {
+    QRandomGenerator::system()->generate(out, out + n);
+  });
+  m_sec.onStateChanged = [this](SecureLink::State s) {
+    emit linkSecurityChanged(static_cast<int>(s));
+  };
+  m_secTimer = new QTimer(this);
+  m_secTimer->setInterval(1000);
+  connect(m_secTimer, &QTimer::timeout, this, [this] {
+    const QByteArrayList out = m_sec.tick(secureNowMs());
+    for (const QByteArray &f : out)
+      emit secureFrameToSend(f);
+  });
+  m_secTimer->start();
+
   // The router is not thread-safe and feed() runs on the engine's worker
   // thread (this object is a child of TelemetryEngine, which is moved there).
   // A child timer follows its parent through moveToThread(), so this fires on
@@ -156,14 +182,23 @@ void DroneProtocol::parseBuffer() {
       continue;
     }
 
+    // A sealed frame (incompat flag 0x02, spec 11.2) carries a 6-byte counter and
+    // a 16-byte tag where an ordinary one carries the 2-byte CRC.
+    const bool sealed = static_cast<quint8>(m_buffer[3]) == 0x02;
     const int total =
-        kV2HeaderLen + static_cast<uint8_t>(m_buffer[2]) + 2; // + CRC-16
+        kV2HeaderLen + static_cast<uint8_t>(m_buffer[2]) + (sealed ? 22 : 2);
     if (m_buffer.size() < total)
       break; // wait for the rest of the frame
 
-    const QByteArray frame = m_buffer.left(total);
-    emit packetReceived(frame);
-    m_v2Router.feed(frame); // CRC-check + typed dispatch (codec lives here)
+    const QByteArray raw = m_buffer.left(total);
+    // The secured link opens a sealed frame, takes the handshake reply, and
+    // refuses what a keyed link must not accept. What it returns is an ordinary
+    // cleartext frame (or nothing).
+    const QByteArray frame = m_sec.receive(raw, secureNowMs());
+    if (!frame.isEmpty()) {
+      emit packetReceived(frame);
+      m_v2Router.feed(frame); // CRC-check + typed dispatch (codec lives here)
+    }
     m_buffer.remove(0, total);
   }
 }
