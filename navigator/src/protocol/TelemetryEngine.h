@@ -17,6 +17,8 @@
 #pragma once
 
 #include "DroneProtocol.h"
+#include "LinkKeyStore.h"
+#include "PairingService.h"
 #include "VehicleState.h"
 #include "RollingStats.h" // src/ui/widgets is on the include path
 #include "RecordSink.h"   // src/ui/main is on the include path
@@ -71,6 +73,12 @@ public slots:
   void closeLinks();
   void send(const QByteArray &pkt);     // seals, then routes UDP-else-serial
   void writeRaw(const QByteArray &pkt); // routes UDP-else-serial, no sealing
+  // USB pairing (navlink spec 11.7). Refused unless the wired serial port is
+  // open and UDP is not; the vehicle refuses anything but its USB channel too.
+  void startPairing();
+  void startKeyClear();
+  // Where the link keys live (a folder under AppConfigLocation).
+  void setKeyStoreDir(const QString &dir);
   void setAutoReconnect(bool on);
   void setReconnectInterval(int ms); // base auto-reconnect retry delay
   void setReplayMode(bool on);       // compat shim: setLiveFeed(!on)
@@ -98,6 +106,9 @@ signals:
   void linkOpened(bool ok, const QString &label, bool isUdp);
   // SecureLink::State of the link, as an int (see protocol/SecureLink.h).
   void linkSecurityChanged(int state);
+  // Result of a pairing or key-clear step (PairingService::Outcome as an int).
+  void pairingFinished(int outcome, quint16 windowLeftS, const QString &keyId,
+                       const QString &fingerprint);
   // TX frames (serial + UDP dataSent) for the packet analyzer.
   void txPacket(const QByteArray &pkt);
   // Live export started/stopped (path is empty when stopped) — drives the menu.
@@ -110,6 +121,9 @@ private:
   DroneProtocol *m_protocol = nullptr;
   SerialManager *m_serial = nullptr;
   UdpManager *m_udp = nullptr;
+
+  LinkKeyStore *m_keyStore = nullptr;
+  PairingService *m_pairing = nullptr;
 
   RecordSink m_recorder;
   QElapsedTimer m_elapsed;  // monotonic base for record-frame timestamps

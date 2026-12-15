@@ -74,6 +74,20 @@ public:
   // refused (state Rollback).
   void setKey(const Key &key, const Uid &uid, uint32_t lastBootCtr);
   void clearKey();
+  // Pairing: a key the vehicle has just generated over USB, UID not known yet.
+  // The handshake runs without an expected UID (the USB cable is the trust:
+  // only the vehicle on the cable can have answered), the first authentic reply
+  // pins its UID and onPaired fires. Only call this from the USB pairing flow.
+  void beginPairing(const Key &key);
+  // Give up a pairing that did not complete: forget the key.
+  void abortPairing();
+  bool pairing() const;
+  // The key id of any key (navlink_sec_key_id).
+  static uint32_t keyIdFor(const Key &key);
+  std::function<void(const Uid &uid, uint32_t bootCtr)> onPaired;
+  // The vehicle is keyed under a key id we do not hold (or not the held one):
+  // the owner may look one up and call setKey() from inside this hook.
+  std::function<void(uint32_t keyId)> onKeyWanted;
   bool hasKey() const;
   // The non-secret id of the key held (navlink_sec_key_id), or 0 with no key.
   uint32_t keyId() const;

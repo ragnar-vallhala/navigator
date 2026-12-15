@@ -16,7 +16,9 @@
  */
 #include "DroneProtocol.h"
 
+#include "KeyProvisioning.h"
 #include <QRandomGenerator>
+#include <cstring>
 #include "NavState.h"
 #include <QString>
 #include <cstdint>
@@ -189,6 +191,21 @@ void DroneProtocol::parseBuffer() {
         kV2HeaderLen + static_cast<uint8_t>(m_buffer[2]) + (sealed ? 22 : 2);
     if (m_buffer.size() < total)
       break; // wait for the rest of the frame
+
+    {
+      // KEY_RESULT holds the key in the clear: one path, then wiped.
+      QByteArray head = m_buffer.left(kV2HeaderLen);
+      if (!sealed && KeyProvisioning::isKeyResult(head)) {
+        QByteArray kr = m_buffer.left(total);
+        if (keyResultSink)
+          keyResultSink(kr);
+        KeyProvisioning::wipe(&kr);
+        m_buffer.detach();
+        std::memset(m_buffer.data(), 0, size_t(total));
+        m_buffer.remove(0, total);
+        continue;
+      }
+    }
 
     const QByteArray raw = m_buffer.left(total);
     // The secured link opens a sealed frame, takes the handshake reply, and

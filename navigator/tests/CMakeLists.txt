@@ -1314,6 +1314,7 @@ navigator_test(tst_secure_wiring
     ${SRC}/protocol/DroneProtocol.cpp
     ${SRC}/protocol/NavlinkRouter.cpp
     ${SRC}/protocol/SecureLink.cpp
+    ${SRC}/protocol/KeyProvisioning.cpp
     ${SRC}/params/ParamCodec.cpp
     ${SRC}/params/ParamCatalog.cpp)
 target_sources(tst_secure_wiring PRIVATE ${PARAMS_CATALOG_QRC})
@@ -1324,6 +1325,24 @@ target_link_libraries(tst_secure_wiring PRIVATE navlink_codec navlink_sec)
 # secured-frame layer too.
 foreach(t tst_calibration_widget tst_gyro_notch_widget tst_nav_state
           tst_preflight_widget)
-  target_sources(${t} PRIVATE ${SRC}/protocol/SecureLink.cpp)
+  target_sources(${t} PRIVATE ${SRC}/protocol/SecureLink.cpp
+                              ${SRC}/protocol/KeyProvisioning.cpp
+                              ${SRC}/protocol/LinkKeyStore.cpp
+                              ${SRC}/protocol/PairingService.cpp)
   target_link_libraries(${t} PRIVATE navlink_sec)
 endforeach()
+
+# ---- USB key pairing (KEY_GEN / KEY_RESULT) --------------------------------
+navigator_test(tst_pairing
+    tst_pairing.cpp
+    ${SRC}/protocol/PairingService.cpp
+    ${SRC}/protocol/KeyProvisioning.cpp
+    ${SRC}/protocol/LinkKeyStore.cpp
+    ${SRC}/protocol/DroneProtocol.cpp
+    ${SRC}/protocol/NavlinkRouter.cpp
+    ${SRC}/protocol/SecureLink.cpp
+    ${SRC}/params/ParamCodec.cpp
+    ${SRC}/params/ParamCatalog.cpp)
+target_sources(tst_pairing PRIVATE ${PARAMS_CATALOG_QRC})
+target_include_directories(tst_pairing PRIVATE ${SRC}/params)
+target_link_libraries(tst_pairing PRIVATE navlink_codec navlink_sec)

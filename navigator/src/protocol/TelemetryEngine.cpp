@@ -23,6 +23,8 @@
 #include <QDateTime>
 #include <QMetaType>
 #include <QStringList>
+#include <cstring>
+#include <optional>
 
 TelemetryEngine::TelemetryEngine(QObject *parent)
     : QObject(parent), m_protocol(new DroneProtocol(this)),
@@ -44,6 +46,38 @@ TelemetryEngine::TelemetryEngine(QObject *parent)
       "params::ParamCodec::ValueMsg");
 
   m_elapsed.start();
+
+  // Link keys, and the pairing flow that makes them (spec 11.7). The folder is
+  // set by the app (setKeyStoreDir); until then the store is empty.
+  m_keyStore = new LinkKeyStore(QString());
+  m_pairing = new PairingService(m_protocol, m_keyStore, this);
+  connect(m_pairing, &PairingService::sendFrame, this,
+          &TelemetryEngine::writeRaw);
+  connect(m_pairing, &PairingService::finished, this,
+          [this](PairingService::Outcome o, quint16 w, const QString &id,
+                 const QString &fp) {
+            emit pairingFinished(static_cast<int>(o), w, id, fp);
+          });
+  // A keyed vehicle announces its key id: use the stored key with that id.
+  m_protocol->secureLink().onKeyWanted = [this](uint32_t keyId) {
+    SecureLink &sec = m_protocol->secureLink();
+    for (const SecureLink::Uid &uid : m_keyStore->vehicles()) {
+      std::optional<LinkKeyStore::Record> rec = m_keyStore->load(uid);
+      if (!rec.has_value())
+        continue;
+      if (SecureLink::keyIdFor(rec->key) == keyId) {
+        sec.setKey(rec->key, rec->uid, rec->lastBootCtr);
+        std::memset(rec->key.data(), 0, rec->key.size());
+        break;
+      }
+      std::memset(rec->key.data(), 0, rec->key.size());
+    }
+  };
+  // The rollback watermark survives a restart.
+  m_protocol->secureLink().onBootCounter = [this](uint32_t boot) {
+    const SecureLink::Uid uid = m_protocol->secureLink().vehicleUid();
+    m_keyStore->noteBootCounter(uid, boot);
+  };
 
   // Frames the secured link sends on its own (HELLO, the promoting PING).
   connect(m_protocol, &DroneProtocol::secureFrameToSend, this,
@@ -203,7 +237,9 @@ TelemetryEngine::TelemetryEngine(QObject *parent)
 }
 
 void TelemetryEngine::onLiveBytes(const QByteArray &b) {
-  if (m_recorder.isOpen())
+  // While a key request is outstanding the answer may carry the new key in the
+  // clear: no raw copy of the stream may be kept.
+  if (m_recorder.isOpen() && !m_pairing->quiet())
     m_recorder.writeFrame(quint64(m_elapsed.nsecsElapsed() / 1000), b);
   if (m_acceptLive)
     feedBytes(b);
@@ -291,4 +327,20 @@ void TelemetryEngine::stopExport() {
     m_exporter.close();
   m_exporting = false;
   emit exportStateChanged(false, QString());
+}
+
+void TelemetryEngine::setKeyStoreDir(const QString &dir) {
+  LinkKeyStore *old = m_keyStore;
+  m_keyStore = new LinkKeyStore(dir);
+  m_pairing->setStore(m_keyStore);
+  delete old;
+}
+
+void TelemetryEngine::startPairing() {
+  // A direct USB cable: the wired serial port, and not the network bridge.
+  m_pairing->startPairing(m_serial->isOpen() && !m_udp->isOpen());
+}
+
+void TelemetryEngine::startKeyClear() {
+  m_pairing->startClear(m_serial->isOpen() && !m_udp->isOpen());
 }

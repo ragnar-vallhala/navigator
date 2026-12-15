@@ -116,6 +116,8 @@ QString LinkKeyStore::pathFor(const Uid &uid) const {
 }
 
 bool LinkKeyStore::save(const Record &r) {
+  if (m_dir.isEmpty())
+    return false; // no folder chosen: never write into the working directory
   QDir d(m_dir);
   if (!d.exists() && !d.mkpath(QStringLiteral(".")))
     return false;
@@ -138,6 +140,8 @@ bool LinkKeyStore::save(const Record &r) {
 }
 
 std::optional<LinkKeyStore::Record> LinkKeyStore::load(const Uid &uid) const {
+  if (m_dir.isEmpty())
+    return std::nullopt;
   QFile f(pathFor(uid));
   if (!f.open(QIODevice::ReadOnly))
     return std::nullopt;
@@ -152,6 +156,8 @@ std::optional<LinkKeyStore::Record> LinkKeyStore::load(const Uid &uid) const {
 
 QList<LinkKeyStore::Uid> LinkKeyStore::vehicles() const {
   QList<Uid> out;
+  if (m_dir.isEmpty())
+    return out;
   const QStringList names =
       QDir(m_dir).entryList({QStringLiteral("*.key")}, QDir::Files);
   for (const QString &n : names) {
@@ -180,6 +186,8 @@ bool LinkKeyStore::noteBootCounter(const Uid &uid, uint32_t bootCtr) {
 }
 
 bool LinkKeyStore::remove(const Uid &uid) {
+  if (m_dir.isEmpty())
+    return true;
   const QString p = pathFor(uid);
   {
     QFile f(p);
