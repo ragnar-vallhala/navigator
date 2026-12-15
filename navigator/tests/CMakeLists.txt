@@ -463,6 +463,7 @@ navigator_test(tst_about_dialog
     tst_about_dialog.cpp
     ${SRC}/ui/widgets/AboutDialog.cpp)
 target_include_directories(tst_about_dialog PRIVATE ${SRC}/ui/widgets)
+target_compile_definitions(tst_about_dialog PRIVATE NAVIGATOR_VERSION="${PROJECT_VERSION}")
 
 # ---- Procedural world generation (Phase 0): noise/heightfield/terrain ------
 # Qt-free core; the test just needs QtTest as a harness. Include dir is

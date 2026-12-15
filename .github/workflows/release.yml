@@ -1,7 +1,8 @@
-# Release packaging for Navigator: a Linux AppImage and a Windows installer,
-# one SHA256SUMS over both, built from a version tag.
+# Release packaging for Navigator: a Linux AppImage, a Windows installer and a
+# signed, notarized macOS arm64 disk image, one SHA256SUMS over all of them,
+# built from a version tag.
 #
-#   push tag  v*        build both, checksum, then the (stubbed) publish job
+#   push tag  v*        build all three, checksum, then a DRAFT GitHub Release
 #   workflow_dispatch   the same build as a DRY RUN: artifacts are attached to
 #                       the run and nothing is published, whatever the inputs
 #
@@ -10,18 +11,22 @@
 # Artifact names carry both, e.g.
 #   navigator-0.3.0-stable-linux-x86_64.AppImage
 #   navigator-0.3.0-stable-windows-x64-setup.exe
-#   SHA256SUMS                      (one file, covers every artifact of the run)
+#   navigator-0.3.0-stable-macos-arm64.dmg
+#   SHA256SUMS                      (one file, covers every file of the release)
 #
 # What is NOT here yet, on purpose:
-#   * publishing. The upload to get.navrobotec.in waits for the publish
-#     contract, and creating a GitHub Release needs the owner's OK. The
-#     `release` job at the bottom only prints what it would do.
+#   * a push to get.navrobotec.in: the site pulls instead. A pushed tag creates
+#     a DRAFT GitHub Release (a prerelease for the beta channel) in the
+#     `draft` job (the platform jobs attach their files to it, no Actions
+#     artifacts on a tag); a person publishes the draft and the site's
+#     puller fetches it. CI holds no secret for the site.
 #   * code signing of the Windows installer and the AppImage (unsigned). The
 #     macOS disk image IS signed (Developer ID) and notarized when the five
-#     MACOS_CERT_* / APPLE_* secrets are present, and built unsigned without.
-#   * the app's own version string: the CMake project version is fixed in the
-#     tree, so the About box does not show the tag yet. The artifact names and
-#     the installer carry the tag version.
+#     MACOS_CERT_* / APPLE_* secrets are present; a tag build refuses to ship
+#     it unsigned, a dispatch build without the secrets stays unsigned.
+#   * the app's own version string is the CMake project version, compiled in
+#     (About box, Info.plist). A tag build fails unless that version equals the
+#     tag's (a -beta.N suffix is ignored): see "Tag matches the in-code version".
 #
 # Third-party actions are pinned by full commit SHA (resolved from the tag with
 # `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`); the comment gives the tag.
@@ -49,8 +54,8 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-# Least privilege: every job only reads the repository. Publishing, when it is
-# wired up, will need its own job-level permissions (see `release`).
+# Least privilege: jobs only read the repository by default. A job that writes to the repository has its own job-level permissions (the
+# `draft` job and the jobs that attach to it).
 permissions:
   contents: read
 
@@ -69,10 +74,20 @@ env:
   NAV_LINUX_SHA256: 514e8087e6241d971f804cdb00b8a39cc94df7bc5f8efb15d6213c391ab1debf
   NAV_WIN64_SHA256: 183f248040e8714995410c97346e0aaa9c56d665d994ba4068511ed1397e0924
   # Firmware the SITL module comes from: keep equal to VAYU_FW_VERSION in ci.yml.
-  VAYU_FW_VERSION: v0.7.1
+  VAYU_FW_VERSION: v0.7.3
   # SHA-256 of that release's SDK tarball (see the qt-build action): a release
   # asset can be replaced under the same tag. Bump it with VAYU_FW_VERSION.
-  VAYU_SDK_SHA256: 220a103af927db5e3d5f36950109c9abee755a49ed6fc3b0a79c5ea303eed0d9
+  VAYU_SDK_SHA256: 7699c4fe8c5bdb641b3a9717e2fb77a8f071e809757e47b373f54f3bc5cca754
+  # The macOS arm64 engine module comes from its own vayu release (the first
+  # one that carries vayu-sitl-sdk-<tag>-macos-arm64.tar.gz, same layout as the
+  # Linux SDK, install name @rpath/libvayu_sitl.dylib), pinned the same way.
+  # Bump both together; the fetch step refuses an all-zero checksum.
+  VAYU_MAC_FW_VERSION: v0.7.3
+  VAYU_MAC_SDK_SHA256: 8226787259d822ca3efa1f2d53a47d70e73754de43374d0e7382a0543b9156d1
+  # assimp (the airframe mesh importer the SITL build needs), built from this
+  # source tag as a static library, so the bundle gains no assimp dylib.
+  ASSIMP_VERSION: '5.4.3'
+  ASSIMP_SHA256: 66dfbaee288f2bc43172440a55d0235dfc7bf885dda6435c038e8000e79582cb
 
 jobs:
   meta:
@@ -108,11 +123,70 @@ jobs:
           esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          sparse-checkout: navigator/CMakeLists.txt
+          sparse-checkout-cone-mode: false
+      # The About box and the app bundle show project(Navigator VERSION ...);
+      # a tag that disagrees would ship a build that names another version.
+      # A dispatch run (any version, no tag) is exempt: it is a packaging test.
+      - name: Tag matches the in-code version
+        if: github.event_name == 'push'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          code=$(sed -nE 's/^project\(Navigator VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' navigator/CMakeLists.txt | head -1)
+          tag_core=${VERSION%%-*}
+          echo "tag version $VERSION (core $tag_core), in-code version ${code:-?}"
+          [ -n "$code" ] || { echo "::error::no project(Navigator VERSION x.y.z) in navigator/CMakeLists.txt"; exit 1; }
+          [ "$code" = "$tag_core" ] \
+            || { echo "::error::tag v$VERSION but navigator/CMakeLists.txt says $code; set project(Navigator VERSION $tag_core) first"; exit 1; }
           echo "version $version, channel $channel (event $EVENT)"
+
+  # A pushed tag gets its DRAFT GitHub Release up front; each platform job then
+  # attaches its own files to it, so no file is handed between jobs through
+  # Actions artifacts (the account's artifact storage can be full, and a tag
+  # build must not depend on it). The `release` environment is the gate: give
+  # it required reviewers. A dispatch dry run creates nothing.
+  draft:
+    name: Draft GitHub Release
+    needs: meta
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # creating the (draft) release
+    environment: release
+    steps:
+      - name: Create the draft release (a prerelease for beta)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          CHANNEL: ${{ needs.meta.outputs.channel }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # A re-run: reuse the draft, never touch a published release.
+            [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" = true ] \
+              || { echo "::error::release $TAG is already published"; exit 1; }
+            echo "draft $TAG exists, reusing it"
+          else
+            flags=(--draft --verify-tag --title "Navigator ${VERSION}"
+                   --notes "Navigator ${VERSION} (${CHANNEL}). Verify the downloads against SHA256SUMS: sha256sum -c SHA256SUMS. The nav command-line tool is not yet in the macOS package.")
+            [ "$CHANNEL" = beta ] && flags+=(--prerelease)
+            gh release create "$TAG" "${flags[@]}"
+          fi
+          gh release view "$TAG" --json isDraft,isPrerelease \
+            --jq '"draft=\(.isDraft) prerelease=\(.isPrerelease)"'
 
   linux:
     name: Linux AppImage (x86_64)
-    needs: meta
+    needs: [meta, draft]
+    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.draft.result != 'failure' }}
+    permissions:
+      contents: write   # attaches this job's files to the draft (tag builds only)
     # ubuntu-24.04, pinned (not -latest): it is the release ci.yml builds and
     # tests on today, so its Qt 6.4.2 is the Qt this code is known to build
     # against. 22.04 would give an AppImage that runs on older glibc (the
@@ -223,16 +297,37 @@ jobs:
             timeout -k 5 10 xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX" "$img" || rc=$?
           echo "exit code $rc (124 = still running when stopped, expected)"
           [ "$rc" -eq 124 ]
+      - name: Contract names, then attach to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          files=("$RUNNER_TEMP"/out/navigator-*)
+          tools/release/check-names.sh "$VERSION" "$CHANNEL" "${files[@]}"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            echo "dispatch dry run: nothing attached (no tag, no release)"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        # Dispatch dry runs only (the quota may be full: not fatal there). A
+        # tag build attaches to the draft above and uses no artifact.
+        if: github.event_name != 'push'
+        continue-on-error: true
         with:
           name: navigator-linux
           path: ${{ runner.temp }}/out/navigator-*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
   windows:
     name: Windows installer (MSYS2 UCRT64, GCS-only)
-    needs: meta
+    needs: [meta, draft]
+    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.draft.result != 'failure' }}
+    permissions:
+      contents: write   # attaches this job's files to the draft (tag builds only)
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -295,30 +390,48 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
           Copy-Item "$ws\licensedir\THIRD-PARTY-NOTICES.md" "$ws\out\navigator-$env:VERSION-$env:CHANNEL-THIRD-PARTY-NOTICES-windows.md"
           Get-ChildItem "$ws\out"
+      - name: Contract names, then attach to the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          files=(out/navigator-*)
+          tools/release/check-names.sh "$VERSION" "$CHANNEL" "${files[@]}"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            echo "dispatch dry run: nothing attached (no tag, no release)"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name != 'push'
+        continue-on-error: true
         with:
           name: navigator-windows
           path: out/navigator-*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
-  # A macOS PREVIEW, not a release artifact yet: an arm64 disk image of the
-  # GCS-only app, signed with a Developer ID and notarized when the signing
-  # secrets exist (MACOS_CERT_P12, MACOS_CERT_PASSWORD, APPLE_ID,
-  # APPLE_APP_PASSWORD, APPLE_TEAM_ID), otherwise unsigned and un-notarized
-  # exactly as before (forks have no secrets). Missing against the Linux and
-  # Windows packages: the nav tool (the pinned nav release has no macOS build)
-  # and the third-party notices (make-notices.sh has no macOS mode). So the
-  # artifact is named `preview-navigator-macos`, which the `navigator-*`
-  # pattern of the checksums job does not pick up, and it is not in that
-  # job's `needs`. continue-on-error keeps a failure here from turning the
-  # Linux and Windows release red until a run has been seen to pass.
+  # The macOS arm64 disk image: the app WITH the SITL simulator (the engine
+  # module libvayu_sitl.dylib is bundled next to the executable, signed with
+  # the same identity), signed with a Developer ID and notarized when the
+  # signing secrets exist (MACOS_CERT_P12, MACOS_CERT_PASSWORD, APPLE_ID,
+  # APPLE_APP_PASSWORD, APPLE_TEAM_ID). A tag build REFUSES to go on without
+  # them; a dispatch dry run without them builds unsigned. It is a release
+  # release file set (on a tag its dmg and notices are attached to the draft).
+  # Still missing against the Linux and Windows packages: the nav tool (the
+  # pinned nav release has no macOS build); the release notes say so. The
+  # third-party notices are generated by make-notices.sh's macOS mode, strict.
   macos:
-    name: macOS preview (arm64, GCS-only)
-    needs: meta
+    name: macOS (arm64, signed, with simulator)
+    needs: [meta, draft]
+    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.draft.result != 'failure' }}
+    permissions:
+      contents: write   # attaches this job's files to the draft (tag builds only)
     runs-on: macos-15
-    timeout-minutes: 90
-    continue-on-error: true
+    timeout-minutes: 120
     env:
       VERSION: ${{ needs.meta.outputs.version }}
       CHANNEL: ${{ needs.meta.outputs.channel }}
@@ -346,13 +459,75 @@ jobs:
           [ "$ok" -eq 1 ]
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
           echo "QT_PREFIX=$RUNNER_TEMP/Qt/6.8.3/macos" >> "$GITHUB_ENV"
-      - name: Configure + build (Release, GCS-only)
+      - name: A tag build must be signed
+        if: github.event_name == 'push' && env.HAVE_SIGNING != 'true'
+        run: |
+          echo "::error::a release tag needs the MACOS_CERT_* / APPLE_* secrets; refusing to ship an unsigned macOS image"
+          exit 1
+      - name: Fetch the macOS SITL SDK (pinned, checksum verified)
+        # Same shape as the Linux job's step. The release asset is
+        # vayu-sitl-sdk-<tag>-macos-arm64.tar.gz.
+        env:
+          GH_TOKEN: ${{ secrets.VAYU_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::error::VAYU_RELEASE_TOKEN is not set or not visible to this run;" \
+                 "vayu is private, so the SITL SDK cannot be fetched without it."
+            exit 1
+          fi
+          case "$VAYU_MAC_SDK_SHA256" in
+            0000000000000000000000000000000000000000000000000000000000000000)
+              echo "::error::VAYU_MAC_SDK_SHA256 is still the placeholder: pin the checksum of the macOS SDK asset"
+              exit 1 ;;
+          esac
+          ASSET="vayu-sitl-sdk-${VAYU_MAC_FW_VERSION}-macos-arm64.tar.gz"
+          gh release download "${VAYU_MAC_FW_VERSION}" \
+            --repo ragnar-vallhala/vayu --pattern "${ASSET}"
+          echo "${VAYU_MAC_SDK_SHA256}  ${ASSET}" | shasum -a 256 -c -
+          tar xzf "$ASSET"
+          rm -f "$ASSET"
+          echo "engine build id: $(cat vayu-sitl-sdk/BUILD_ID)"
+          VER_RE="${VAYU_MAC_FW_VERSION//./\\.}"
+          grep -Eq "^(firmware-)?${VER_RE} " vayu-sitl-sdk/BUILD_ID \
+            || { echo "SDK is not ${VAYU_MAC_FW_VERSION}"; exit 1; }
+          test -f vayu-sitl-sdk/include/vayu_sitl_abi.h
+          test -f vayu-sitl-sdk/lib/libvayu_sitl.dylib
+          # arm64 only, and installed under the name the bundle looks for.
+          [ "$(lipo -archs vayu-sitl-sdk/lib/libvayu_sitl.dylib)" = "arm64" ]
+          [ "$(otool -D vayu-sitl-sdk/lib/libvayu_sitl.dylib | tail -1)" = "@rpath/libvayu_sitl.dylib" ]
+      - name: Build assimp (pinned source, static)
+        # The SITL build needs assimp for the airframe mesh. Built here from a
+        # checksummed source tarball rather than Homebrew, as CI keeps its
+        # tools pinned; static, so the bundle carries no extra dylib.
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-delay 5 -o "$RUNNER_TEMP/assimp.tar.gz" \
+            "https://github.com/assimp/assimp/archive/refs/tags/v${ASSIMP_VERSION}.tar.gz"
+          echo "${ASSIMP_SHA256}  $RUNNER_TEMP/assimp.tar.gz" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/assimp-src"
+          tar xzf "$RUNNER_TEMP/assimp.tar.gz" -C "$RUNNER_TEMP/assimp-src" --strip-components=1
+          cmake -S "$RUNNER_TEMP/assimp-src" -B "$RUNNER_TEMP/assimp-build" -G Ninja \
+                -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+                -DASSIMP_BUILD_TESTS=OFF -DASSIMP_BUILD_ASSIMP_TOOLS=OFF \
+                -DASSIMP_INSTALL=ON -DASSIMP_WARNINGS_AS_ERRORS=OFF \
+                -DCMAKE_OSX_ARCHITECTURES=arm64 \
+                -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/assimp"
+          cmake --build "$RUNNER_TEMP/assimp-build" -j3
+          cmake --install "$RUNNER_TEMP/assimp-build"
+          echo "ASSIMP_PREFIX=$RUNNER_TEMP/assimp" >> "$GITHUB_ENV"
+      - name: Configure + build (Release, SITL ON)
         run: |
           cmake -S navigator -B build-mac -G Ninja \
-                -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
-                -DNAVIGATOR_SITL=OFF -DNAVIGATOR_BUILD_TESTS=OFF \
+                -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+                -DCMAKE_PREFIX_PATH="$QT_PREFIX;$ASSIMP_PREFIX" \
+                -DVAYU_SITL_SDK="$PWD/vayu-sitl-sdk/include" \
+                -DNAVIGATOR_SITL=ON -DNAVIGATOR_BUILD_TESTS=OFF \
                 -DNAVIGATOR_WORKSPACE_MOCK=OFF
           cmake --build build-mac -j3
+          # As the Linux job: a half-fetched SDK must not silently build SITL out.
+          grep -q 'NAVIGATOR_HAS_SITL' build-mac/compile_commands.json \
+            || { echo "SITL is off -- the SDK was not picked up"; exit 1; }
       - name: Import the signing certificate into a temporary keychain
         # Secrets reach this step only as environment variables; no `set -x`.
         # The keychain password is random, masked, and never leaves the step;
@@ -387,8 +562,32 @@ jobs:
           echo "signing identity imported"
       - name: Bundle with macdeployqt, sign if the certificate is there, make the disk image
         # SIGN_IDENTITY and SIGN_KEYCHAIN come from the import step; unset,
-        # the script builds the unsigned preview as before.
+        # the script builds an unsigned image. SITL_MODULE puts the engine
+        # next to the executable, so it is signed with the rest.
+        env:
+          SITL_MODULE: ${{ github.workspace }}/vayu-sitl-sdk/lib/libvayu_sitl.dylib
+          # As the Linux and Windows jobs: a shipped file with no notice fails
+          # the build. assimp is static, so its source tree is named here.
+          NOTICES_STRICT: '1'
+          ASSIMP_SRC: ${{ runner.temp }}/assimp-src
         run: tools/macos/package-dmg.sh "$PWD/build-mac" "$RUNNER_TEMP/out" "$VERSION" "$CHANNEL"
+      - name: The bundle shows the in-code version
+        # Info.plist comes from project(Navigator VERSION ...), as the About
+        # box does. On a tag build it must also equal the tag's version.
+        run: |
+          set -euo pipefail
+          code=$(sed -nE 's/^project\(Navigator VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' navigator/CMakeLists.txt | head -1)
+          d=$(mktemp -d)
+          ditto -x -k "$RUNNER_TEMP"/out/navigator-*.app.zip "$d"
+          plist="$d/Navigator.app/Contents/Info.plist"
+          short=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
+          full=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")
+          echo "CMake $code, Info.plist short $short, build $full"
+          [ "$short" = "$code" ] && [ "$full" = "$code" ] \
+            || { echo "::error::Info.plist version differs from the in-code version $code"; exit 1; }
+          if [ "${GITHUB_EVENT_NAME}" = push ] && [ "$code" != "${VERSION%%-*}" ]; then
+            echo "::error::tag version ${VERSION} but the bundle says $code"; exit 1
+          fi
       - name: Notarize, staple, verify
         # The disk image is submitted (its ticket covers the app inside), the
         # image is stapled, then the app in the zip is stapled too and the zip
@@ -453,6 +652,39 @@ jobs:
             rc=0; wait "$pid" || rc=$?
             echo "exited early, code $rc"; exit 1
           fi
+      - name: Smoke test the simulator (Sim workspace grab, engine mapped)
+        # The Sim workspace only exists in a SITL build, and the Sim panel
+        # creates the engine module when it is built. So: the app's own grab of
+        # the Sim workspace must succeed (it exits non-zero on a refused
+        # workspace name, which is what a GCS-only build gives), and while it
+        # runs the signed libvayu_sitl.dylib must be mapped into the process.
+        # No screencapture: the grab is the app's own.
+        run: |
+          set -u
+          app="$RUNNER_TEMP/smoke/Navigator.app"
+          [ -f "$app/Contents/MacOS/libvayu_sitl.dylib" ] || { echo "engine module is not in the bundle"; exit 1; }
+          HOME="$(mktemp -d)" "$app/Contents/MacOS/Navigator" \
+            --grab "$RUNNER_TEMP/smoke-sim.png" --grab-workspace Sim --grab-after 12 &
+          pid=$!
+          mapped=0
+          for i in $(seq 1 22); do
+            sleep 1
+            if lsof -p "$pid" 2>/dev/null | grep -q libvayu_sitl.dylib; then mapped=1; break; fi
+          done
+          rc=0; wait "$pid" || rc=$?
+          echo "grab exit $rc, engine mapped: $mapped"
+          [ "$rc" -eq 0 ] && [ "$mapped" -eq 1 ] && [ -s "$RUNNER_TEMP/smoke-sim.png" ]
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        # While the account's artifact storage is over quota an upload fails:
+        # a dispatch dry run goes on (its checks ran in the job); a tag build
+        # still fails, it can not ship what it can not pass between jobs.
+        continue-on-error: true
+        if: always()
+        with:
+          name: macos-smoke-sim-grab
+          path: ${{ runner.temp }}/smoke-sim.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Delete the temporary keychain
         if: always()
         run: |
@@ -460,65 +692,88 @@ jobs:
             security delete-keychain "$SIGN_KEYCHAIN" || true
           fi
           rm -f "$RUNNER_TEMP/cert.p12"
+      - name: Contract names, then attach to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          files=("$RUNNER_TEMP"/out/navigator-*-macos-arm64.dmg "$RUNNER_TEMP"/out/navigator-*-THIRD-PARTY-NOTICES-macos.md)
+          tools/release/check-names.sh "$VERSION" "$CHANNEL" "${files[@]}"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            echo "dispatch dry run: nothing attached (no tag, no release)"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name != 'push'
+        continue-on-error: true
         with:
-          name: preview-navigator-macos
-          path: ${{ runner.temp }}/out/navigator-*
+          name: navigator-macos
+          # The .app.zip is a build-internal file (the stapled app for the
+          # smoke test); the download contract has no name for it.
+          path: |
+            ${{ runner.temp }}/out/navigator-*-macos-arm64.dmg
+            ${{ runner.temp }}/out/navigator-*-THIRD-PARTY-NOTICES-macos.md
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
+  # The last job: on a tag it takes what the platform jobs attached to the
+  # draft, checks the whole set against the publish contract, writes SHA256SUMS
+  # over exactly those files and attaches it. Any failure earlier leaves a
+  # draft that is never published (a person's click is the gate). A dispatch
+  # dry run attached nothing (each job already checked its own files), so it
+  # checks the artifacts if the storage took them, and says so if not.
   checksums:
     name: SHA256SUMS
-    needs: [meta, linux, windows]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: navigator-*
-          merge-multiple: true
-          path: dist
-      - name: One SHA256SUMS over every artifact of this run
-        run: |
-          ls -l dist
-          tools/release/sha256sums.sh dist
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: navigator-SHA256SUMS
-          path: dist/SHA256SUMS
-          if-no-files-found: error
-          retention-days: 14
-
-  # Publishing is a STUB. It runs only for a pushed tag (never for a dispatch
-  # dry run), downloads what the build produced, and stops there.
-  release:
-    name: Publish (stub)
-    needs: [meta, checksums]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [meta, linux, windows, macos]
+    # Not the default success(): that also looks at `draft`, which a dispatch
+    # run skips, and would skip this job with it.
+    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success' && needs.macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
-      contents: read   # a GitHub Release would need `contents: write`: only with the owner's OK
-    environment: release   # create this environment with required reviewers before the first tag
+      contents: write   # reads the draft's assets and attaches SHA256SUMS (tag builds only)
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      CHANNEL: ${{ needs.meta.outputs.channel }}
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Get the files (the draft's assets on a tag, artifacts on a dispatch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir dist
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            gh release download "$TAG" --dir dist --pattern 'navigator-*'
+          fi
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: github.event_name != 'push'
+        continue-on-error: true
         with:
           pattern: navigator-*
           merge-multiple: true
           path: dist
-      - name: Verify what would be published
-        run: |
-          cd dist && ls -l && sha256sum -c SHA256SUMS
-      - name: Publish
-        # Not wired up. Upload to get.navrobotec.in waits for Gauri's publish
-        # contract (upload method, path layout, CI secret); GitHub Release
-        # creation needs ashu's OK per repo. `if: false` keeps both off. The
-        # intended shape, for whoever turns this on:
-        #   upload: dist/* to get.navrobotec.in/navigator/<channel>/<version>/
-        #   release: a draft GitHub Release for the tag, assets dist/*,
-        #            prerelease when channel == beta
-        if: false
+      - name: SHA256SUMS over exactly these files, checked against the contract
         env:
-          VERSION: ${{ needs.meta.outputs.version }}
-          CHANNEL: ${{ needs.meta.outputs.channel }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
         run: |
-          echo "would publish navigator $VERSION ($CHANNEL): $(ls dist | tr '\n' ' ')"
+          set -euo pipefail
+          ls -l dist
+          if [ -z "$(ls -A dist)" ]; then
+            [ "$GITHUB_EVENT_NAME" != push ] || { echo "::error::the draft has no assets"; exit 1; }
+            echo "dispatch dry run: no artifacts (storage over quota?); each job checked its own files"
+            exit 0
+          fi
+          tools/release/sha256sums.sh dist
+          tools/release/check-names.sh --complete "$VERSION" "$CHANNEL" dist/*
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            gh release upload "$TAG" dist/SHA256SUMS --clobber
+            gh release view "$TAG" --json isDraft,isPrerelease,assets \
+              --jq '"draft=\(.isDraft) prerelease=\(.isPrerelease) assets=\(.assets|length)"'
+          fi

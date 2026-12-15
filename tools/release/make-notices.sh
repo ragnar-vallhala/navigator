@@ -3,14 +3,27 @@
 #
 #   make-notices.sh linux   <licenses-out-dir> <notices-file> <AppDir>
 #   make-notices.sh windows <licenses-out-dir> <notices-file> <dist-dir>
+#   make-notices.sh macos   <licenses-out-dir> <notices-file> <Navigator.app>
 #
 # The "Components in this build" table is derived from the bundle itself, not
 # from a hand-kept list: every shared library / plugin in the bundle is mapped
 # to the package that owns it on the build machine (dpkg on Linux, pacman on
 # MSYS2), and that package's copyright / licence files are copied. Anything it
 # cannot map is listed as UNMAPPED so a human sees it; it is never guessed.
+#
+# macOS has no package manager behind the bundle: Qt is the official binary
+# distribution (aqtinstall), so every Mach-O file is attributed by where it
+# sits in the .app (Qt frameworks and plugins, the docking library, the engine
+# module, Navigator itself), and anything elsewhere is UNMAPPED. assimp is
+# linked statically into Navigator, so it cannot be found by looking at the
+# bundle; a SITL bundle (the engine module is present) therefore REQUIRES
+#   ASSIMP_SRC      the assimp source tree it was built from (its LICENSE is
+#                   copied) and ASSIMP_VERSION
+# and counts as UNMAPPED without them. VAYU_SDK_DIR (optional) is the SDK the
+# engine came from, for its BUILD_ID. This branch uses no bash 4 features:
+# the macOS /bin/bash is 3.2.
 set -euo pipefail
-platform=${1:?linux|windows}; lic=${2:?licenses dir}; notices=${3:?notices file}; root=${4:?bundle root}
+platform=${1:?linux|windows|macos}; lic=${2:?licenses dir}; notices=${3:?notices file}; root=${4:?bundle root}
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 mkdir -p "$lic/third-party"
 cp "$here"/packaging/licenses/*.txt "$lic/"
@@ -58,6 +71,47 @@ if [ "$platform" = linux ]; then
       || echo "no copyright file for $pkg" > "$lic/third-party/$pkg.copyright"
   done
   srcnote="Ubuntu $(. /etc/os-release; echo "$VERSION_ID"): \`apt-get source <source package>\` or \`https://packages.ubuntu.com/source/$(. /etc/os-release; echo "$VERSION_CODENAME")/<source package>\`."
+elif [ "$platform" = macos ]; then
+  fw="$root/Contents/Frameworks"
+  plist() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null || true; }
+  qtver=$(plist "$fw/QtCore.framework/Resources/Info.plist" CFBundleVersion)
+  qtver=${qtver:-unknown}
+  have_engine=0; nplug=0; qtfw=""
+  while IFS= read -r f; do
+    rel=${f#"$root"/Contents/}
+    case "$rel" in
+      MacOS/Navigator|Frameworks/libqtadvanceddocking-qt6*.dylib) ;;
+      MacOS/libvayu_sitl.dylib) have_engine=1 ;;
+      Frameworks/Qt*.framework/*)
+        name=${rel#Frameworks/}; name=${name%%.framework/*}
+        case " $qtfw " in *" $name "*) ;; *) qtfw="$qtfw $name" ;; esac ;;
+      PlugIns/*) nplug=$((nplug+1)) ;;
+      *) echo "UNMAPPED: $f" >&2; unmapped=$((unmapped+1)) ;;
+    esac
+  done < <(find "$root" -type f -exec sh -c 'file -b "$1" | grep -q Mach-O && echo "$1"' _ {} \; | sort)
+  for name in $qtfw; do
+    v=$(plist "$fw/$name.framework/Resources/Info.plist" CFBundleVersion)
+    printf '| %s | %s | official Qt binary distribution, unmodified | LGPL-3.0 (`licenses/LGPL-3.0.txt`); Qt itself contains third-party code with its own licences, listed at https://doc.qt.io/qt-6/licenses-used-in-qt.html |\n' \
+      "$name" "${v:-unknown}" >> "$rows"
+  done
+  printf '| Qt plugins (%s files in PlugIns/) | %s | official Qt binary distribution, unmodified | LGPL-3.0 (`licenses/LGPL-3.0.txt`) |\n' \
+    "$nplug" "$qtver" >> "$rows"
+  printf '| qtadvanceddocking-qt6 | 5.1.1 | https://github.com/githubuser0xFFFF/Qt-Advanced-Docking-System, tag v5.1.1 | LGPL-2.1-or-later (`licenses/LGPL-2.1.txt`) |\n' >> "$rows"
+  if [ "$have_engine" -eq 1 ]; then
+    build_id=$(cat "${VAYU_SDK_DIR:-/nonexistent}/BUILD_ID" 2>/dev/null || echo unknown)
+    printf '| libvayu_sitl (simulator engine) | %s | NAVRobotec Pvt Ltd, vayu SITL SDK | Apache-2.0, as Navigator (`licenses/Apache-2.0.txt`) |\n' \
+      "$build_id" >> "$rows"
+    if [ -f "${ASSIMP_SRC:-/nonexistent}/LICENSE" ] && [ -n "${ASSIMP_VERSION:-}" ]; then
+      mkdir -p "$lic/third-party/assimp"
+      cp "$ASSIMP_SRC/LICENSE" "$lic/third-party/assimp/LICENSE"
+      printf '| assimp (statically linked into Navigator) | %s | https://github.com/assimp/assimp/archive/refs/tags/v%s.tar.gz | BSD-3-Clause, plus the contrib code its LICENSE lists (`licenses/third-party/assimp/LICENSE`) |\n' \
+        "$ASSIMP_VERSION" "$ASSIMP_VERSION" >> "$rows"
+    else
+      echo "UNMAPPED: assimp (SITL bundle without ASSIMP_SRC/ASSIMP_VERSION)" >&2
+      unmapped=$((unmapped+1))
+    fi
+  fi
+  srcnote="Qt: the unmodified official binary packages from download.qt.io; source at \`https://download.qt.io/official_releases/qt/${qtver%.*}/$qtver/submodules/\`. assimp and Qt Advanced Docking System: the upstream tags in the table."
 else
   qtver=$(pacman -Q mingw-w64-ucrt-x86_64-qt6-base 2>/dev/null | awk '{print $2}' || true)
   qtver=${qtver%-*}   # drop the pkgrel; empty means unknown
@@ -98,7 +152,7 @@ fi
   echo "|---|---|---|---|"
   cat "$rows"
   echo
-  echo "Built here from this repository (Apache-2.0 unless noted): Navigator, libvayu_sitl (firmware simulator module, Linux only), Qt Advanced Docking System (LGPL-2.1+, above)."
+  echo "Built here from this repository (Apache-2.0 unless noted): Navigator, libvayu_sitl (firmware simulator module, Linux and macOS only), Qt Advanced Docking System (LGPL-2.1+, above)."
   [ "$unmapped" -eq 0 ] || echo "UNMAPPED files (not attributed to a package): $unmapped, see the build log."
 } > "$notices"
 echo "wrote $notices ($(grep -c '^| ' "$rows") packages, $unmapped unmapped)"

@@ -2,7 +2,7 @@
 
 ## Release status
 
-There is no packaged release. The repository has no git tags, locally or on the remote. `project(Navigator VERSION 1.0.0)` in `navigator/CMakeLists.txt` sets the compiled-in version string, but no installer, archive or binary is published from this repository. You build from source. The `stable` branch exists and is meant to carry releases (see Branches below), but a branch is not a release artifact.
+There is no packaged release. The repository has no git tags, locally or on the remote. `project(Navigator VERSION 0.9.0)` in `navigator/CMakeLists.txt` sets the compiled-in version string, but no installer, archive or binary is published from this repository. You build from source. The `stable` branch exists and is meant to carry releases (see Branches below), but a branch is not a release artifact.
 
 ## What you need
 

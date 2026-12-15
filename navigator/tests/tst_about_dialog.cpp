@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 #include <QLabel>
+#include <QRegularExpression>
 #include <QtTest>
 
 #include "AboutDialog.h"
@@ -27,6 +28,7 @@ class TstAboutDialog : public QObject {
 private slots:
   void showsAppName();
   void docsPathIsEmptyOrExists();
+  void showsTheBuildVersion();
 };
 
 void TstAboutDialog::showsAppName() {
@@ -34,6 +36,24 @@ void TstAboutDialog::showsAppName() {
   bool found = false;
   for (auto *l : dlg.findChildren<QLabel *>())
     if (l->text().contains("Navigator")) {
+      found = true;
+      break;
+    }
+  QVERIFY(found);
+}
+
+// The About box shows the version compiled in from project(Navigator VERSION
+// ...), never the "dev" fallback, so a tag build is told apart from a scratch
+// one. release.yml checks that same CMake version against the tag.
+void TstAboutDialog::showsTheBuildVersion() {
+  const QString v = QStringLiteral(NAVIGATOR_VERSION);
+  QVERIFY(QRegularExpression(QStringLiteral("^\\d+\\.\\d+\\.\\d+$"))
+              .match(v)
+              .hasMatch());
+  AboutDialog dlg;
+  bool found = false;
+  for (auto *l : dlg.findChildren<QLabel *>())
+    if (l->text().contains(QStringLiteral("<b>Version</b> ") + v)) {
       found = true;
       break;
     }
