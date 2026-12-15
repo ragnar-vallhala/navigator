@@ -42,6 +42,17 @@ endif()
 add_library(navlink_codec STATIC ${NAVLINK_GEN}/c/navlink_msgs.c)
 target_include_directories(navlink_codec SYSTEM PUBLIC ${NAVLINK_GEN}/c)
 
+# The secured-frame layer of the pinned navlink (spec section 11): vendored
+# Monocypher plus navlink_sec/navlink_sess. Only SecureLink.cpp includes it.
+add_library(navlink_sec STATIC
+    ${NAVLINK_DIR}/sec/navlink_sec.c
+    ${NAVLINK_DIR}/sec/navlink_sess.c
+    ${NAVLINK_DIR}/vendor/monocypher/monocypher.c)
+target_include_directories(navlink_sec SYSTEM PUBLIC
+    ${NAVLINK_DIR}/sec ${NAVLINK_DIR}/vendor/monocypher)
+set_target_properties(navlink_sec PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_compile_definitions(navlink_sec PRIVATE BLAKE2_NO_UNROLLING)
+
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
@@ -154,6 +165,7 @@ set(GCS_SOURCES
     src/ui/widgets/PacketAnalyzerWidget.cpp
     src/ui/main/SettingsWidget.cpp
     src/protocol/PacketDissector.cpp
+    src/protocol/SecureLink.cpp
     src/protocol/TimeSyncEstimator.cpp
     src/ui/widgets/PacketDetailWidget.cpp
     src/ui/widgets/HexView.cpp
@@ -510,6 +522,7 @@ target_link_libraries(Navigator PRIVATE
     Qt6::OpenGLWidgets
     Qt6::Concurrent
     navlink_codec   # NavLink v2 generated codec (PUBLIC include comes with it)
+    navlink_sec     # secured-frame layer; only SecureLink.cpp includes it
 )
 
 # Surfaced in the About dialog (FR-UX-22).

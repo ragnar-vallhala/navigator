@@ -1295,3 +1295,9 @@ target_compile_definitions(tst_webp_decode PRIVATE
 # ---- Shadow quality setting: default and save/load round-trip (no GL) -------
 navigator_test(tst_shadow_quality_setting tst_shadow_quality_setting.cpp)
 target_include_directories(tst_shadow_quality_setting PRIVATE ${SRC}/vsim)
+
+# ---- Secured NavLink: SecureLink against navlink's own fc half -------------
+navigator_test(tst_secure_link
+    tst_secure_link.cpp
+    ${SRC}/protocol/SecureLink.cpp)
+target_link_libraries(tst_secure_link PRIVATE navlink_codec navlink_sec)
