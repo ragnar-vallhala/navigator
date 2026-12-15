@@ -62,6 +62,7 @@ struct SecureLink::Impl {
   Key key{};
   Uid uid{};
   bool haveKey = false;
+  bool pairing = false; // handshaking for the first time, UID not pinned yet
   uint32_t lastBoot = 0;
 
   State st = State::Unsecured;
@@ -138,7 +139,39 @@ void SecureLink::setKey(const Key &key, const Uid &uid, uint32_t lastBootCtr) {
     d->wantHello = true;
 }
 
+uint32_t SecureLink::keyIdFor(const Key &key) {
+  return navlink_sec_key_id(key.data());
+}
+
+bool SecureLink::pairing() const { return d->pairing; }
+
+void SecureLink::beginPairing(const Key &key) {
+  d->wipeSession();
+  d->key = key;
+  d->uid.fill(0);
+  d->haveKey = true;
+  d->pairing = true;
+  d->lastBoot = 0;
+  d->everKeyed = true;
+  d->vehicleKeyed = true;
+  d->capsSeen = true;
+  d->haveOpen = false;
+  d->awaitingPromote = false;
+  d->haveHello = false;
+  d->badReplies = 0;
+  d->wantHello = true;
+  SET_STATE(State::Handshaking);
+}
+
+void SecureLink::abortPairing() {
+  if (!d->pairing)
+    return;
+  d->pairing = false;
+  clearKey();
+}
+
 void SecureLink::clearKey() {
+  d->pairing = false;
   d->wipeSession();
   secureZero(d->key.data(), d->key.size());
   d->haveKey = false;
@@ -178,6 +211,8 @@ void SecureLink::onCapabilities(uint8_t secModes, uint32_t keyId) {
     SET_STATE(State::KeyDamaged);
     return;
   }
+  if ((!d->haveKey || keyId != this->keyId()) && onKeyWanted)
+    onKeyWanted(keyId); // may call setKey() with the matching key
   if (!d->haveKey) {
     SET_STATE(State::KeyMissing);
     return;
@@ -268,6 +303,13 @@ QByteArray SecureLink::receive(const QByteArray &frame, uint32_t nowMs) {
       return {};
     }
     std::memcpy(d->vuid.data(), info.uid, 12);
+    if (d->pairing) {
+      // First authentic reply on the pairing cable: this is the vehicle.
+      std::memcpy(d->uid.data(), info.uid, 12);
+      d->pairing = false;
+      if (onPaired)
+        onPaired(d->uid, info.fc_boot_ctr);
+    }
     d->lastBoot = info.fc_boot_ctr;
     if (onBootCounter)
       onBootCounter(info.fc_boot_ctr);
@@ -402,8 +444,8 @@ QByteArrayList SecureLink::tick(uint32_t nowMs) {
     for (int i = 0; nonce[15] == 0 && i < 16; ++i)
       d->rnd(nonce, sizeof nonce);
     uint8_t hello[NAVLINK_HS_HELLO_LEN];
-    if (navlink_gcs_hello(&d->g, nonce, d->uid.data(), hello) ==
-        NAVLINK_HS_HELLO_LEN) {
+    if (navlink_gcs_hello(&d->g, nonce, d->pairing ? nullptr : d->uid.data(),
+                          hello) == NAVLINK_HS_HELLO_LEN) {
       uint8_t f[NAVLINK_MAX_FRAME];
       const size_t n =
           navlink_frame(f, NAVLINK_MSGID_HS_HELLO, hello, NAVLINK_HS_HELLO_LEN,

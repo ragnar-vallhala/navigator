@@ -25,6 +25,7 @@
 #include <QObject>
 #include <QString>
 #include <QTimer>
+#include <functional>
 
 /**
  * Decodes the binary NavLink v2 telemetry stream emitted by the Vayu firmware
@@ -52,6 +53,10 @@ public:
   // What to write for a frame the GCS built: sealed, unchanged, or empty when it
   // must not be sent (the link is keyed and not secured yet).
   QByteArray secureTransmit(const QByteArray &frame);
+  // Where an unsealed KEY_RESULT goes (it carries the new key in the clear): it
+  // never reaches the router, the packet signals or the dissector. Unset, or
+  // when nothing is waiting for one, it is dropped. The sink must wipe it.
+  std::function<void(const QByteArray &frame)> keyResultSink;
   // Milliseconds on the clock SecureLink uses.
   uint32_t secureNowMs() const;
 

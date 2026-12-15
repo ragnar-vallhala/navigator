@@ -108,6 +108,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   // it can move to the worker; deleted when the worker finishes (a cross-thread
   // ~QObject from MainWindow's dtor would crash).
   m_engine = new TelemetryEngine();
+  // The per-vehicle link keys (NavLink secured link) live under the app config.
+  m_engine->setKeyStoreDir(
+      QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation) +
+      QStringLiteral("/link-keys"));
   m_worker = new QThread(this);
   m_worker->setObjectName("telemetry");
   m_engine->moveToThread(m_worker);
@@ -156,8 +160,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
             if (now == SourceState::Sim) {
               m_tsEst.reset(); // a (re)started firmware: fresh clock
               startTimeSync();
-            }
-            else if (was == SourceState::Sim)
+            } else if (was == SourceState::Sim)
               stopTimeSync();
             if (m_toolbar) {
               m_toolbar->setReplayMode(now == SourceState::Replay);
@@ -270,7 +273,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   connect(m_applier, &params::ParamApplier::finished, this,
           [this](const params::ParamApplier::Result &r) {
             const bool sim = m_source.state() == SourceState::Sim;
-            m_logPanel->appendLog(QStringLiteral("[GCS] Gains: %1").arg(r.text));
+            m_logPanel->appendLog(
+                QStringLiteral("[GCS] Gains: %1").arg(r.text));
             if (r.ok) {
               Notify::ok(this, sim ? tr("Applied gains to sim")
                                    : tr("Applied gains to firmware"));
@@ -461,90 +465,91 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   // AT-1: the autotune tab proposes gains; applying to firmware is an explicit
   // operator action. Turn the proposal into CMD_SET_PID frames and send them
   // over the live link (sendToFc refuses in replay; we also require a link).
-  connect(m_simulatorWidget, &SimulatorWidget::applyPidGainsRequested, this,
-          [this](const QVector<PidSetCmd> &cmds) {
-            // Two apply targets, picked by what's live:
-            //   Fc        -> send CMD_SET_PID over the live link (real board).
-            //   sim core  -> apply in-process to the in-app firmware, which
-            //                persists to 0:pid.bin so the tune survives a sim
-            //                restart (same path the real FC uses; no link).
-            // A live FC link wins. Otherwise, if the in-process firmware has
-            // been started this session (true even in the Idle window right
-            // after an autotune run), apply there.
-            const SourceState st = m_source.state();
-            if (st == SourceState::Fc || st == SourceState::Sim) {
-              // A vehicle that offers PARAMS takes the gains as parameters (one
-              // commit, one result); one that does not takes the old command.
-              switch (autotune_params::routeFor(m_params->client().state())) {
-              case autotune_params::Route::Params:
-                applyPidGainsAsParams(cmds);
-                return;
-              case autotune_params::Route::NotReady:
-                m_logPanel->appendLog(
-                    "[GCS] Apply gains ignored — the vehicle's parameters are "
-                    "not loaded");
-                Notify::warn(this, tr("The vehicle's parameters are not loaded "
-                                      "yet — try again in a moment"));
-                return;
-              case autotune_params::Route::Legacy:
-                break;
-              }
-              // Legacy CMD_SET_PID: gains are locked while armed (as the
-              // parameters are), and nothing that is not a gain goes out. The
-              // whole batch is checked first, so a bad slot sends no slot.
-              if (m_linkLost) {
-                m_logPanel->appendLog(
-                    "[GCS] Apply gains refused — link lost (stale state)");
-                Notify::warn(this, tr("Link lost — gains not sent"));
-                return;
-              }
-              if (m_armed) {
-                m_logPanel->appendLog(
-                    "[GCS] Apply gains refused — the vehicle is armed");
-                Notify::warn(this, tr("Disarm before applying gains"));
-                return;
-              }
-              for (const PidSetCmd &c : cmds) {
-                if (!armgate::pidGainsValid(c.kp, c.ki, c.kd, c.kff)) {
-                  m_logPanel->appendLog(
-                      "[GCS] Apply gains refused — a gain is not a finite, "
-                      "non-negative number");
-                  Notify::error(this, tr("Invalid gain value — nothing was "
-                                         "sent"));
-                  return;
-                }
-              }
-              const uint32_t now =
-                  static_cast<uint32_t>(QDateTime::currentMSecsSinceEpoch());
-              for (const PidSetCmd &c : cmds)
-                sendToFc(CommandCodec::encodeSetPid(
-                    c.controller, c.axis, c.kp, c.ki, c.kd, c.kff, 42, now));
-              const bool sim = st == SourceState::Sim;
-              m_logPanel->appendLog(
-                  QString("[GCS] Applied %1 PID slot(s) to %2 (CMD_SET_PID)")
-                      .arg(cmds.size())
-                      .arg(sim ? "sim" : "firmware"));
-              Notify::ok(this, sim ? tr("Applied gains to sim")
-                                   : tr("Applied gains to firmware"));
-              m_simulatorWidget->notifyPidGainsSent();
-              return;
-            }
-#ifdef NAVIGATOR_HAS_SITL
-            // A stopped sim is not commandable. It used to be: the gains were
-            // poked straight into the in-process firmware, which also skipped the
-            // persistence and gating a real apply goes through. Start the sim and
-            // apply again.
-            if (m_simulatorWidget && m_simulatorWidget->sitlCoreStarted()) {
-              m_logPanel->appendLog(
-                  "[GCS] Sim is not running — start it to apply gains");
-              Notify::warn(this, tr("Start the sim to apply gains"));
-              return;
-            }
-#endif
+  connect(
+      m_simulatorWidget, &SimulatorWidget::applyPidGainsRequested, this,
+      [this](const QVector<PidSetCmd> &cmds) {
+        // Two apply targets, picked by what's live:
+        //   Fc        -> send CMD_SET_PID over the live link (real board).
+        //   sim core  -> apply in-process to the in-app firmware, which
+        //                persists to 0:pid.bin so the tune survives a sim
+        //                restart (same path the real FC uses; no link).
+        // A live FC link wins. Otherwise, if the in-process firmware has
+        // been started this session (true even in the Idle window right
+        // after an autotune run), apply there.
+        const SourceState st = m_source.state();
+        if (st == SourceState::Fc || st == SourceState::Sim) {
+          // A vehicle that offers PARAMS takes the gains as parameters (one
+          // commit, one result); one that does not takes the old command.
+          switch (autotune_params::routeFor(m_params->client().state())) {
+          case autotune_params::Route::Params:
+            applyPidGainsAsParams(cmds);
+            return;
+          case autotune_params::Route::NotReady:
             m_logPanel->appendLog(
-                "[GCS] Apply gains ignored — connect an FC or start the sim");
-            Notify::warn(this, tr("No FC link or sim — can't apply gains"));
-          });
+                "[GCS] Apply gains ignored — the vehicle's parameters are "
+                "not loaded");
+            Notify::warn(this, tr("The vehicle's parameters are not loaded "
+                                  "yet — try again in a moment"));
+            return;
+          case autotune_params::Route::Legacy:
+            break;
+          }
+          // Legacy CMD_SET_PID: gains are locked while armed (as the
+          // parameters are), and nothing that is not a gain goes out. The
+          // whole batch is checked first, so a bad slot sends no slot.
+          if (m_linkLost) {
+            m_logPanel->appendLog(
+                "[GCS] Apply gains refused — link lost (stale state)");
+            Notify::warn(this, tr("Link lost — gains not sent"));
+            return;
+          }
+          if (m_armed) {
+            m_logPanel->appendLog(
+                "[GCS] Apply gains refused — the vehicle is armed");
+            Notify::warn(this, tr("Disarm before applying gains"));
+            return;
+          }
+          for (const PidSetCmd &c : cmds) {
+            if (!armgate::pidGainsValid(c.kp, c.ki, c.kd, c.kff)) {
+              m_logPanel->appendLog(
+                  "[GCS] Apply gains refused — a gain is not a finite, "
+                  "non-negative number");
+              Notify::error(this, tr("Invalid gain value — nothing was "
+                                     "sent"));
+              return;
+            }
+          }
+          const uint32_t now =
+              static_cast<uint32_t>(QDateTime::currentMSecsSinceEpoch());
+          for (const PidSetCmd &c : cmds)
+            sendToFc(CommandCodec::encodeSetPid(c.controller, c.axis, c.kp,
+                                                c.ki, c.kd, c.kff, 42, now));
+          const bool sim = st == SourceState::Sim;
+          m_logPanel->appendLog(
+              QString("[GCS] Applied %1 PID slot(s) to %2 (CMD_SET_PID)")
+                  .arg(cmds.size())
+                  .arg(sim ? "sim" : "firmware"));
+          Notify::ok(this, sim ? tr("Applied gains to sim")
+                               : tr("Applied gains to firmware"));
+          m_simulatorWidget->notifyPidGainsSent();
+          return;
+        }
+#ifdef NAVIGATOR_HAS_SITL
+        // A stopped sim is not commandable. It used to be: the gains were
+        // poked straight into the in-process firmware, which also skipped the
+        // persistence and gating a real apply goes through. Start the sim and
+        // apply again.
+        if (m_simulatorWidget && m_simulatorWidget->sitlCoreStarted()) {
+          m_logPanel->appendLog(
+              "[GCS] Sim is not running — start it to apply gains");
+          Notify::warn(this, tr("Start the sim to apply gains"));
+          return;
+        }
+#endif
+        m_logPanel->appendLog(
+            "[GCS] Apply gains ignored — connect an FC or start the sim");
+        Notify::warn(this, tr("No FC link or sim — can't apply gains"));
+      });
   // Reflect the firmware's reported flight mode (stabilise/acro + RC/GCS source)
   // back onto the simulator's Acro toggle.
   connect(m_engine->protocol(), &DroneProtocol::flightModeReceived,
@@ -873,14 +878,14 @@ void MainWindow::buildMenuBar() {
 
   // There is no View menu: the old pages are built-in workspaces (Workspaces
   // menu, DockShell::builtins()) with the same Ctrl+1..6/8 keys.
-  QAction *fullscreen = m_cmds->add(
-      "window.fullscreen", "&Fullscreen", "Window", QKeySequence(Qt::Key_F11),
-      CmdContext::Always, [this] {
-        if (isFullScreen())
-          showNormal();
-        else
-          showFullScreen();
-      });
+  QAction *fullscreen =
+      m_cmds->add("window.fullscreen", "&Fullscreen", "Window",
+                  QKeySequence(Qt::Key_F11), CmdContext::Always, [this] {
+                    if (isFullScreen())
+                      showNormal();
+                    else
+                      showFullScreen();
+                  });
 
   // ---- Flight ----
   QMenu *flightMenu = menu->addMenu("F&light");
@@ -893,10 +898,9 @@ void MainWindow::buildMenuBar() {
                                [this] { requestArm(); });
     arm->setIcon(ui::svgIcon(ui::Icon::Arm));
     flightMenu->addAction(arm);
-    QAction *disarm = m_cmds->add("flight.disarm", "&Disarm", "Flight",
-                                  QKeySequence("Ctrl+Shift+D"),
-                                  CmdContext::Always,
-                                  [this] { requestDisarm(); });
+    QAction *disarm = m_cmds->add(
+        "flight.disarm", "&Disarm", "Flight", QKeySequence("Ctrl+Shift+D"),
+        CmdContext::Always, [this] { requestDisarm(); });
     disarm->setIcon(ui::svgIcon(ui::Icon::Arm));
     flightMenu->addAction(disarm);
   }
@@ -1034,13 +1038,17 @@ void MainWindow::exitReplay() {
 void MainWindow::applyPidGainsAsParams(const QVector<PidSetCmd> &cmds) {
   QVector<params::ParamApplier::Item> items;
   QString why;
-  if (!autotune_params::pidCmdsToItems(cmds, m_params->catalog(), items, &why) ||
+  if (!autotune_params::pidCmdsToItems(cmds, m_params->catalog(), items,
+                                       &why) ||
       !m_applier->apply(items, &why)) {
-    m_logPanel->appendLog(QStringLiteral("[GCS] Gains not applied: %1").arg(why));
+    m_logPanel->appendLog(
+        QStringLiteral("[GCS] Gains not applied: %1").arg(why));
     Notify::warn(this, tr("Gains not applied: %1").arg(why));
     return;
   }
-  m_logPanel->appendLog(QStringLiteral("[GCS] Applying %1 gain(s) as parameters").arg(items.size()));
+  m_logPanel->appendLog(
+      QStringLiteral("[GCS] Applying %1 gain(s) as parameters")
+          .arg(items.size()));
 }
 #endif
 
@@ -1321,7 +1329,8 @@ void MainWindow::requestDisarm() {
   // On the ground (or already off) disarm goes at once. In ARMED (still
   // climbing or hovering low), IN_AIR / FAILSAFE or an unknown state it cuts the motors of a possibly flying aircraft, so it
   // needs an explicit Yes; Cancel is the default and Enter does not confirm.
-  if (armgate::disarmPolicy(m_lastPushedState) == armgate::DisarmPolicy::Confirm) {
+  if (armgate::disarmPolicy(m_lastPushedState) ==
+      armgate::DisarmPolicy::Confirm) {
     QMessageBox box(QMessageBox::Warning, tr("Confirm DISARM"),
                     tr("The vehicle may be in flight (state: %1).\n\nDISARM "
                        "stops the motors immediately and the aircraft will "
@@ -1329,7 +1338,8 @@ void MainWindow::requestDisarm() {
                         .arg(m_lastPushedState.isEmpty() ? tr("unknown")
                                                          : m_lastPushedState),
                     QMessageBox::NoButton, this);
-    QPushButton *yes = box.addButton(tr("Stop motors"), QMessageBox::DestructiveRole);
+    QPushButton *yes =
+        box.addButton(tr("Stop motors"), QMessageBox::DestructiveRole);
     QPushButton *no = box.addButton(tr("Cancel"), QMessageBox::RejectRole);
     box.setDefaultButton(no);
     box.setEscapeButton(no);
@@ -1813,9 +1823,8 @@ void MainWindow::onUiTimer() {
     // Counts are evidence of the divider whether or not a pack is PRESENT.
     const uint8_t f = s.battery.flags;
     m_batteryCalibDialog->setLive(
-        s.battery.counts,
-        battFresh && (f & NAVLINK_BATTERY_FLAGS_CONVERTED) &&
-            !(f & NAVLINK_BATTERY_FLAGS_RAILED));
+        s.battery.counts, battFresh && (f & NAVLINK_BATTERY_FLAGS_CONVERTED) &&
+                              !(f & NAVLINK_BATTERY_FLAGS_RAILED));
   }
   if (!battFresh) {
     m_battery.reset();
@@ -1837,9 +1846,8 @@ void MainWindow::onUiTimer() {
       announceBattery(alert);
     if (b.pack) {
       const QString volts = QString("%1 V").arg(b.volts, 0, 'f', 1);
-      const QString cells =
-          QString("%1S%2").arg(b.cells).arg(b.cellsInferred ? tr(" (auto)")
-                                                             : QString());
+      const QString cells = QString("%1S%2").arg(b.cells).arg(
+          b.cellsInferred ? tr(" (auto)") : QString());
       m_imuPanel->setBattery(b.percent, volts + QStringLiteral(" · ") + cells);
       m_motorWidget->setBattery(QString("%1 · %2S · %3%")
                                     .arg(volts)
@@ -1847,8 +1855,8 @@ void MainWindow::onUiTimer() {
                                     .arg(b.percent, 0, 'f', 0));
     } else {
       // Not a pack: say why, with the reading the flags are judging.
-      const QString why = QString("%1 (%2 V)").arg(b.status).arg(
-          b.volts, 0, 'f', 1);
+      const QString why =
+          QString("%1 (%2 V)").arg(b.status).arg(b.volts, 0, 'f', 1);
       m_imuPanel->setBatteryUnavailable(why);
       m_motorWidget->setBattery(why);
     }
@@ -1861,10 +1869,9 @@ void MainWindow::onUiTimer() {
       m_armRefusal.reset();
     m_lastFailsafe = s.failsafe;
     m_failsafeSeen = true;
-    m_motorWidget->setFailsafe(
-        failsafe::statusLine(true, s.armed, s.failsafe).remove(
-            QStringLiteral("Failsafe: ")),
-        failsafe::isAlarm(s.failsafe));
+    m_motorWidget->setFailsafe(failsafe::statusLine(true, s.armed, s.failsafe)
+                                   .remove(QStringLiteral("Failsafe: ")),
+                               failsafe::isAlarm(s.failsafe));
   } else {
     m_failsafeSeen = false;
     m_armRefusal.reset(); // the next refusal is news
@@ -1918,8 +1925,7 @@ void MainWindow::onUiTimer() {
     // the GPS course over the ground (north-referenced), and is left unknown
     // when too slow to mean anything.
     if (m_mapWidget) {
-      const QString line =
-          gpsstatus::statusLine(gpsFresh, s.gps, fsFlags);
+      const QString line = gpsstatus::statusLine(gpsFresh, s.gps, fsFlags);
       if (gpsFresh && gpsstatus::hasPosition(s.gps)) {
         const double vn = s.gps.velNedMmS[0] / 1000.0;
         const double ve = s.gps.velNedMmS[1] / 1000.0;
@@ -2069,10 +2075,12 @@ void MainWindow::updateLiveBlinker() {
     if (m_toolbar)
       m_toolbar->setArmEnabled(!lost && m_source.txAllowed());
     if (m_calibrationWidget)
-      m_calibrationWidget->setVehicleState(lost ? QString() : m_lastPushedState);
+      m_calibrationWidget->setVehicleState(lost ? QString()
+                                                : m_lastPushedState);
     if (lost)
-      m_logPanel->appendLog("[GCS] Link lost — ARM/DISARM and calibration "
-                            "commands are disabled until the heartbeat returns");
+      m_logPanel->appendLog(
+          "[GCS] Link lost — ARM/DISARM and calibration "
+          "commands are disabled until the heartbeat returns");
     if (m_statusBar) {
       if (lost)
         m_statusBar->setError(
@@ -2090,15 +2098,16 @@ void MainWindow::onHeartbeatReceived(uint64_t timestamp, uint8_t deviceId) {
   switch (CommandCodec::observeHeartbeat(deviceId)) {
   case CommandCodec::TargetEvent::Latched:
     m_foreignSysid = -1;
-    m_logPanel->appendLog(QStringLiteral("[GCS] commanding vehicle %1").arg(deviceId));
+    m_logPanel->appendLog(
+        QStringLiteral("[GCS] commanding vehicle %1").arg(deviceId));
     break;
   case CommandCodec::TargetEvent::Conflict:
     if (m_foreignSysid != deviceId) { // once per craft, not once per heartbeat
       m_foreignSysid = deviceId;
-      const QString msg =
-          tr("Heartbeat from another vehicle (id %1): still commanding vehicle %2")
-              .arg(deviceId)
-              .arg(CommandCodec::targetSys());
+      const QString msg = tr("Heartbeat from another vehicle (id %1): still "
+                             "commanding vehicle %2")
+                              .arg(deviceId)
+                              .arg(CommandCodec::targetSys());
       m_logPanel->appendLog(QStringLiteral("[GCS] ") + msg);
       Notify::warn(this, msg);
     }
@@ -2208,7 +2217,8 @@ void MainWindow::onTimeSyncResponse(quint8 seq, quint64 t1, quint64 t2,
   if (m_syncLocked != relax) {
     m_syncLocked = relax;
     if (m_params)
-      m_params->onSynced(relax); // the sync edge starts (or ends) the table read
+      m_params->onSynced(
+          relax); // the sync edge starts (or ends) the table read
 #ifdef NAVIGATOR_HAS_SITL
     if (m_simulatorWidget)
       m_simulatorWidget->setTimeSynced(relax);
@@ -2315,8 +2325,8 @@ void MainWindow::restoreUiState() {
   if (!isMaximized() && !isFullScreen()) {
     if (const QScreen *scr = screen()) {
       const QRect want(pos(), size());
-      const QRect fit = windowfit::fitRect(want, scr->availableGeometry(),
-                                           minimumSize());
+      const QRect fit =
+          windowfit::fitRect(want, scr->availableGeometry(), minimumSize());
       if (fit != want) {
         resize(fit.size());
         move(fit.topLeft());
@@ -2444,14 +2454,14 @@ void MainWindow::announceFailsafe(const FailsafeStatusData &now, bool armed) {
   if (!notReady.isEmpty())
     m_logPanel->appendLog("[FC] " + notReady);
 
-  const FailsafeStatusData before = m_failsafeSeen ? m_lastFailsafe
-                                                   : FailsafeStatusData{};
+  const FailsafeStatusData before =
+      m_failsafeSeen ? m_lastFailsafe : FailsafeStatusData{};
   if (!failsafe::shouldAnnounce(before, now))
     return;
   const QString msg = failsafe::statusLine(true, armed, now)
                           .remove(QStringLiteral("Failsafe: "));
-  const bool severe = now.battLevel >= NAVLINK_BATT_LEVEL_LAND ||
-                      failsafe::isLanding(now);
+  const bool severe =
+      now.battLevel >= NAVLINK_BATT_LEVEL_LAND || failsafe::isLanding(now);
   m_logPanel->appendLog("[FC] " + msg);
   if (severe)
     Notify::error(this, msg);
