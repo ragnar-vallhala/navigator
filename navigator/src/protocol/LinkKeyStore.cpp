@@ -92,8 +92,16 @@ LinkKeyStore::LinkKeyStore(const QString &dir) : m_dir(dir) {}
 QString LinkKeyStore::describe(Protection p) {
   switch (p) {
   case Protection::FilePermissionsOnly:
+#ifdef Q_OS_WIN
+    // QFile::setPermissions does not touch NTFS ACLs: the file is protected by
+    // living in the user's own profile folder, nothing more.
+    return QStringLiteral("Keys are kept in a file in your Windows user "
+                          "profile, protected by your Windows account. They "
+                          "are not encrypted by the Windows credential store.");
+#else
     return QStringLiteral("Keys are kept in files only you can read. They are "
                           "not encrypted by the operating system keychain.");
+#endif
   }
   return {};
 }

@@ -60,7 +60,9 @@ public:
   QList<Uid> vehicles() const;
   // Raise the stored boot counter. Never lowers it. False if no such record.
   bool noteBootCounter(const Uid &uid, uint32_t bootCtr);
-  // Overwrite then delete. True if it is gone afterwards.
+  // Overwrite then delete. True if it is gone afterwards. This is NOT a secure
+  // erase: SSDs and copy-on-write filesystems may keep old blocks, so the UI
+  // must not promise one.
   bool remove(const Uid &uid);
 
   // What the pilot reads. keyIdText: "A1B2-C3D4". fingerprint: four words from a
