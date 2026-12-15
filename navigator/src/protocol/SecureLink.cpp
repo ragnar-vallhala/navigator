@@ -33,6 +33,8 @@ constexpr int kHdr = 10;
 constexpr uint32_t kHelloRetryMs = 2000;
 constexpr uint32_t kPingRetryMs = 1000;
 constexpr int kBadRepliesToMismatch = 3;
+// A verified session counts as live this long after its last sealed frame.
+constexpr uint32_t kSessionLapseMs = 3000;
 
 // The messages that never travel sealed (spec 11): the handshake itself and the
 // two a peer needs before it has a session.
@@ -64,6 +66,9 @@ struct SecureLink::Impl {
 
   State st = State::Unsecured;
   bool vehicleKeyed = false;
+  bool capsSeen = false;   // a CAPABILITIES has been taken this run
+  uint32_t lastOpenMs = 0; // when a sealed frame last verified
+  bool haveOpen = false;
   bool everKeyed = false;
   bool downgrade = false;
   Uid vuid{};
@@ -119,8 +124,15 @@ void SecureLink::setKey(const Key &key, const Uid &uid, uint32_t lastBootCtr) {
   d->wantHello = false;
   d->haveHello = false;
   d->badReplies = 0;
-  // Re-evaluate against what the vehicle last said: the caller sends the next
-  // CAPABILITIES through onCapabilities().
+  // Holding a key for this vehicle means it was keyed: a cleartext CAPABILITIES
+  // that says otherwise (forged, or a vehicle that lost its key) is a downgrade,
+  // never a reason to talk in the clear. Only clearKey(), the user's own act,
+  // forgets that. Until a CAPABILITIES has been heard, assume the vehicle is
+  // keyed and handshake.
+  d->everKeyed = true;
+  d->haveOpen = false;
+  if (!d->capsSeen)
+    d->vehicleKeyed = true;
   SET_STATE(d->vehicleKeyed ? State::Handshaking : State::Unsecured);
   if (d->vehicleKeyed)
     d->wantHello = true;
@@ -147,6 +159,7 @@ uint32_t SecureLink::keyId() const {
 void SecureLink::onCapabilities(uint8_t secModes, uint32_t keyId) {
   const bool keyed = (secModes & kModeEncrypt) != 0 &&
                      (secModes & kModeNone) == 0 && keyId != 0;
+  d->capsSeen = true;
   d->vehicleKeyed = keyed;
   if (!keyed) {
     if (d->everKeyed) {
@@ -176,7 +189,6 @@ void SecureLink::onCapabilities(uint8_t secModes, uint32_t keyId) {
 }
 
 QByteArray SecureLink::receive(const QByteArray &frame, uint32_t nowMs) {
-  (void)nowMs;
   if (frame.size() < kHdr)
     return {};
   const auto *b = reinterpret_cast<const uint8_t *>(frame.constData());
@@ -202,6 +214,8 @@ QByteArray SecureLink::receive(const QByteArray &frame, uint32_t nowMs) {
       return {};
     }
     ++d->c.opened;
+    d->lastOpenMs = nowMs;
+    d->haveOpen = true;
     if (d->awaitingPromote || d->st == State::Handshaking) {
       d->awaitingPromote = false;
       d->badReplies = 0;
@@ -268,14 +282,27 @@ QByteArray SecureLink::receive(const QByteArray &frame, uint32_t nowMs) {
     // protocol_version u8, sec_modes u8, _pad u16, incompat u32, key_id u32.
     const uint32_t kid = uint32_t(p[8]) | (uint32_t(p[9]) << 8) |
                          (uint32_t(p[10]) << 16) | (uint32_t(p[11]) << 24);
+    // While a verified session is live, an unauthenticated CAPABILITIES that
+    // contradicts it must not end it: count it and carry on. It is acted on once
+    // the session has lapsed.
+    if (d->st == State::Secured && d->haveOpen &&
+        nowMs - d->lastOpenMs < kSessionLapseMs) {
+      const bool keyedNow = (p[1] & kModeEncrypt) != 0 &&
+                            (p[1] & kModeNone) == 0 && kid != 0 &&
+                            kid != 0xFFFFFFFFu;
+      if (!keyedNow || kid != keyId()) {
+        ++d->c.capsContradicted;
+        return frame;
+      }
+    }
     onCapabilities(p[1], kid);
     return frame;
   }
 
-  // Keyed and talking: anything unsealed beyond what is exempt is refused
-  // (strict mode, spec 11.8), so a forged cleartext frame cannot reach the UI.
-  const bool onSecured = d->st == State::Secured || d->awaitingPromote;
-  if (onSecured && !exemptMsgid(id)) {
+  // Anything unsealed beyond what is exempt is refused whenever the vehicle is
+  // keyed or was (strict mode, spec 11.8), so a forged cleartext frame cannot
+  // reach the UI. Only a vehicle never seen keyed gets plain traffic.
+  if (d->st != State::Unsecured && !exemptMsgid(id)) {
     ++d->c.dropped;
     return {};
   }

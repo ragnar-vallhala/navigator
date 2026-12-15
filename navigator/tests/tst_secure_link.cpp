@@ -310,6 +310,51 @@ private slots:
     QVERIFY(!l.downgradeSeen());
   }
 
+  void aKeyHeldMeansDowngradeAfterARestart() {
+    // A fresh process: key loaded from the store, no CAPABILITIES heard yet.
+    SecureLink l;
+    l.setRandom(fillRandom);
+    l.setKey(key, uid, 0);
+    QCOMPARE(l.state(), SecureLink::State::Handshaking);
+    QVERIFY(l.transmit(pingFrame(1), now).isEmpty()); // nothing in the clear
+    // One forged cleartext CAPABILITIES claiming "unkeyed".
+    const QByteArray forged = capsFrame(SecureLink::kModeNone, 0);
+    QCOMPARE(l.receive(forged, now), forged);
+    QVERIFY(l.downgradeSeen());
+    QVERIFY(l.state() != SecureLink::State::Unsecured);
+    QCOMPARE(l.state(), SecureLink::State::KeyMismatch);
+    QVERIFY(l.transmit(pingFrame(1), now).isEmpty());
+    // and a forged cleartext non-exempt frame never reaches the UI
+    QVERIFY(l.receive(pingFrame(2), now).isEmpty());
+  }
+
+  void aForgedCapabilitiesDoesNotKillALiveSession() {
+    SecureLink l;
+    l.setRandom(fillRandom);
+    l.setKey(key, uid, 0);
+    Vehicle v(key, uid, 3);
+    connect(l, v);
+    now += 500;
+    QVERIFY(!l.receive(v.seal(pingFrame(60)), now).isEmpty()); // live now
+    const QByteArray unkeyed = capsFrame(SecureLink::kModeNone, 0);
+    const QByteArray other =
+        capsFrame(SecureLink::kModeEncrypt, l.keyId() ^ 1u);
+    now += 500;
+    l.receive(unkeyed, now);
+    l.receive(other, now);
+    QCOMPARE(l.state(), SecureLink::State::Secured);
+    QCOMPARE(l.counters().capsContradicted, 2u);
+    QVERIFY(!l.transmit(pingFrame(61), now).isEmpty()); // still sending
+    // A caps that agrees changes nothing and is not counted.
+    l.receive(capsFrame(SecureLink::kModeEncrypt, l.keyId()), now);
+    QCOMPARE(l.counters().capsContradicted, 2u);
+    // Once the session has lapsed (no sealed frame for 3 s) it is acted on.
+    now += 3500;
+    l.receive(unkeyed, now);
+    QCOMPARE(l.state(), SecureLink::State::KeyMismatch);
+    QVERIFY(l.downgradeSeen());
+  }
+
   void aLostPromotingFrameTriggersANewHello() {
     SecureLink l;
     l.setRandom(fillRandom);
