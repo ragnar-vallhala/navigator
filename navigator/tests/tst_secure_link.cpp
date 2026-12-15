@@ -234,6 +234,22 @@ private slots:
     QCOMPARE(l.counters().dropped, before + 1);
   }
 
+  void aClearHeartbeatIsTakenUntilTheFirstSealedFrameVerifies() {
+    SecureLink l;
+    l.setRandom(fillRandom);
+    l.setKey(key, uid, 0);
+    const uint8_t hb[8] = {1, 0, 0, 0, 0, 0, 0, 0};
+    const QByteArray beat = frameOf(NAVLINK_MSGID_HEARTBEAT, hb, sizeof hb, 5);
+    Vehicle v(key, uid, 3);
+    l.onCapabilities(SecureLink::kModeEncrypt, l.keyId());
+    const QByteArrayList hello = l.tick(now);
+    l.receive(v.answer(hello[0], now), now);
+    // Reply taken, no sealed vehicle frame yet: the vehicle still sends in the
+    // clear (navlink spec 11.8), so it is not live and the heartbeat is taken.
+    QCOMPARE(l.receive(beat, now), beat);
+    QCOMPARE(l.counters().heartbeatsDropped, 0u);
+  }
+
   void aClearHeartbeatIsDroppedOnceTheSessionIsLive() {
     SecureLink l;
     l.setRandom(fillRandom);
@@ -251,6 +267,25 @@ private slots:
     // CAPABILITIES stays allowed in the clear.
     const QByteArray caps = capsFrame(SecureLink::kModeEncrypt, l.keyId());
     QCOMPARE(l.receive(caps, now), caps);
+  }
+
+  void ourOwnHeartbeatIsSealedOnceTheSessionIsLive() {
+    SecureLink l;
+    l.setRandom(fillRandom);
+    l.setKey(key, uid, 0);
+    const uint8_t hb[8] = {1, 0, 0, 0, 0, 0, 0, 0};
+    const QByteArray beat = frameOf(NAVLINK_MSGID_HEARTBEAT, hb, sizeof hb, 5);
+    // Before a session: in the clear, with the handshake.
+    QCOMPARE(l.transmit(beat, now), beat);
+    Vehicle v(key, uid, 3);
+    connect(l, v);
+    const QByteArray out = l.transmit(beat, now);
+    QVERIFY(out != beat);
+    QCOMPARE(uint8_t(out[3]), uint8_t(NAVLINK_SEC_IFLAG_ENCRYPTED));
+    QVERIFY(v.open(out, now));
+    // CAPABILITIES (and the handshake) are still sent in the clear.
+    const QByteArray caps = capsFrame(SecureLink::kModeEncrypt, l.keyId());
+    QCOMPARE(l.transmit(caps, now), caps);
   }
 
   void aWrongKeyVehicleEndsAsKeyMismatchOnlyAfterRepeats() {

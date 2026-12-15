@@ -299,10 +299,11 @@ QByteArray SecureLink::receive(const QByteArray &frame, uint32_t nowMs) {
     return frame;
   }
 
-  // Once a session is live (or about to be), the vehicle seals its HEARTBEAT:
+  // Once a session is live (a sealed vehicle frame has verified under it; until
+  // then the vehicle still sends in the clear, navlink spec 11.8) it seals its
+  // HEARTBEAT:
   // a cleartext one is forged or stale and could fake the state the UI shows.
-  if (id == NAVLINK_MSGID_HEARTBEAT &&
-      (d->st == State::Secured || d->awaitingPromote)) {
+  if (id == NAVLINK_MSGID_HEARTBEAT && d->st == State::Secured) {
     ++d->c.heartbeatsDropped;
     return {};
   }
@@ -321,7 +322,11 @@ QByteArray SecureLink::transmit(const QByteArray &clearFrame, uint32_t nowMs) {
     return {};
   const auto *b = reinterpret_cast<const uint8_t *>(clearFrame.constData());
   const uint32_t id = msgidOf(clearFrame);
-  if (exemptMsgid(id))
+  // Once a session is live (or about to be) our own HEARTBEAT is sealed like
+  // every other frame: the vehicle drops a cleartext one and would count it as
+  // no link activity. Before that it goes in the clear with the handshake.
+  const bool sessionLive = d->st == State::Secured || d->awaitingPromote;
+  if (exemptMsgid(id) && !(id == NAVLINK_MSGID_HEARTBEAT && sessionLive))
     return clearFrame;
   if (d->st == State::Unsecured)
     return clearFrame;
