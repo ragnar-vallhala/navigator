@@ -1307,3 +1307,23 @@ navigator_test(tst_link_key_store
     ${SRC}/protocol/LinkKeyStore.cpp
     ${SRC}/protocol/SecureLink.cpp)
 target_link_libraries(tst_link_key_store PRIVATE navlink_codec navlink_sec)
+
+# ---- Secured NavLink wired into the parser: sealed frames in, router out ---
+navigator_test(tst_secure_wiring
+    tst_secure_wiring.cpp
+    ${SRC}/protocol/DroneProtocol.cpp
+    ${SRC}/protocol/NavlinkRouter.cpp
+    ${SRC}/protocol/SecureLink.cpp
+    ${SRC}/params/ParamCodec.cpp
+    ${SRC}/params/ParamCatalog.cpp)
+target_sources(tst_secure_wiring PRIVATE ${PARAMS_CATALOG_QRC})
+target_include_directories(tst_secure_wiring PRIVATE ${SRC}/params)
+target_link_libraries(tst_secure_wiring PRIVATE navlink_codec navlink_sec)
+
+# DroneProtocol owns a SecureLink, so every test that compiles it needs the
+# secured-frame layer too.
+foreach(t tst_calibration_widget tst_gyro_notch_widget tst_nav_state
+          tst_preflight_widget)
+  target_sources(${t} PRIVATE ${SRC}/protocol/SecureLink.cpp)
+  target_link_libraries(${t} PRIVATE navlink_sec)
+endforeach()

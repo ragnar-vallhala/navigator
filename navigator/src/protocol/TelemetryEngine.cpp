@@ -40,9 +40,16 @@ TelemetryEngine::TelemetryEngine(QObject *parent)
   qRegisterMetaType<CalibrationUpdate>("CalibrationUpdate");
   qRegisterMetaType<PerfReport>("PerfReport");
   qRegisterMetaType<FaultEvent>("FaultEvent");
-  qRegisterMetaType<params::ParamCodec::ValueMsg>("params::ParamCodec::ValueMsg");
+  qRegisterMetaType<params::ParamCodec::ValueMsg>(
+      "params::ParamCodec::ValueMsg");
 
   m_elapsed.start();
+
+  // Frames the secured link sends on its own (HELLO, the promoting PING).
+  connect(m_protocol, &DroneProtocol::secureFrameToSend, this,
+          &TelemetryEngine::writeRaw);
+  connect(m_protocol, &DroneProtocol::linkSecurityChanged, this,
+          &TelemetryEngine::linkSecurityChanged);
 
   // --- Live transports → parser. Both transports are children of the engine,
   // so after moveToThread() these are same-thread (direct) connections and the
@@ -60,12 +67,11 @@ TelemetryEngine::TelemetryEngine(QObject *parent)
               m_protocol->flushPendingLog();
             emit connectionStateChanged(c, /*isUdp=*/false);
           });
-  connect(m_udp, &UdpManager::connectionStateChanged, this,
-          [this](bool c) {
-            if (!c)
-              m_protocol->flushPendingLog();
-            emit connectionStateChanged(c, /*isUdp=*/true);
-          });
+  connect(m_udp, &UdpManager::connectionStateChanged, this, [this](bool c) {
+    if (!c)
+      m_protocol->flushPendingLog();
+    emit connectionStateChanged(c, /*isUdp=*/true);
+  });
   connect(m_serial, &SerialManager::errorOccurred, this,
           [this](const QString &m) { emit errorOccurred(m, /*isUdp=*/false); });
   connect(m_udp, &UdpManager::errorOccurred, this,
@@ -230,7 +236,16 @@ void TelemetryEngine::closeLinks() {
   m_serial->close();
 }
 
-void TelemetryEngine::send(const QByteArray &pkt) {
+void TelemetryEngine::send(const QByteArray &frame) {
+  // The secured link seals it (or lets it through, or refuses it: a keyed vehicle
+  // we have no session with gets nothing in the clear).
+  const QByteArray pkt = m_protocol->secureTransmit(frame);
+  if (pkt.isEmpty())
+    return;
+  writeRaw(pkt);
+}
+
+void TelemetryEngine::writeRaw(const QByteArray &pkt) {
   // Route to the active transport: UDP (ESP bridge) wins, else the wired serial.
   if (m_udp->isOpen())
     m_udp->write(pkt);

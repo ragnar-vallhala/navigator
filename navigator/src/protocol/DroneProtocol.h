@@ -18,8 +18,10 @@
 
 #include "NavlinkRouter.h"
 #include "ParamValueMsg.h"
+#include "SecureLink.h"
 #include "Types.h"
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -44,7 +46,21 @@ public slots:
   // Link went down / closed: emit any half-received STATUSTEXT as incomplete.
   void flushPendingLog();
 
+public:
+  // The secured link (navlink spec 11). Same thread as processData().
+  SecureLink &secureLink() { return m_sec; }
+  // What to write for a frame the GCS built: sealed, unchanged, or empty when it
+  // must not be sent (the link is keyed and not secured yet).
+  QByteArray secureTransmit(const QByteArray &frame);
+  // Milliseconds on the clock SecureLink uses.
+  uint32_t secureNowMs() const;
+
 signals:
+  // Frames SecureLink wants on the wire by itself: HS_HELLO, the promoting PING.
+  // Written raw by the engine (already sealed or exempt).
+  void secureFrameToSend(const QByteArray &frame);
+  // The link security state changed (SecureLink::State as an int).
+  void linkSecurityChanged(int state);
   void imuReceived(const ImuData &data);
   void attitudeReceived(const AttitudeData &data);
   void rcReceived(const RcData &data);
@@ -88,6 +104,9 @@ signals:
 private:
   QByteArray m_buffer;
   QTimer *m_flushTimer = nullptr; // stale STATUSTEXT groups, router thread
+  QTimer *m_secTimer = nullptr;   // SecureLink handshake / resync, 1 Hz
+  QElapsedTimer m_secClock;
+  SecureLink m_sec;
   void parseBuffer();
 
   // NavLink v2 receive path (navlink/INTEGRATION.md). parseBuffer() demuxes v2
