@@ -123,26 +123,31 @@ jobs:
           esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "version $version, channel $channel (event $EVENT)"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          sparse-checkout: navigator/CMakeLists.txt
+          sparse-checkout: |
+            navigator/CMakeLists.txt
+            tools/release
+            .github/workflows/release.yml
           sparse-checkout-cone-mode: false
       # The About box and the app bundle show project(Navigator VERSION ...);
       # a tag that disagrees would ship a build that names another version.
       # A dispatch run (any version, no tag) is exempt: it is a packaging test.
+      # Steps that only a tag reaches (this job's version check, the draft, the
+      # attach and checksum steps) are the ones a dry run can not test, so
+      # these run on every event: the meta path as a v0.9.0 tag, and a lint of
+      # every run block for a variable it never sets.
+      - name: Self-check the release workflow
+        run: |
+          tools/release/test-release-meta.sh
+          python3 -I tools/release/lint-workflow-vars.py .github/workflows/release.yml
       - name: Tag matches the in-code version
         if: github.event_name == 'push'
         env:
           VERSION: ${{ steps.v.outputs.version }}
         run: |
-          set -euo pipefail
-          code=$(sed -nE 's/^project\(Navigator VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' navigator/CMakeLists.txt | head -1)
-          tag_core=${VERSION%%-*}
-          echo "tag version $VERSION (core $tag_core), in-code version ${code:-?}"
-          [ -n "$code" ] || { echo "::error::no project(Navigator VERSION x.y.z) in navigator/CMakeLists.txt"; exit 1; }
-          [ "$code" = "$tag_core" ] \
-            || { echo "::error::tag v$VERSION but navigator/CMakeLists.txt says $code; set project(Navigator VERSION $tag_core) first"; exit 1; }
-          echo "version $version, channel $channel (event $EVENT)"
+          tools/release/check-tag-version.sh "$VERSION"
 
   # A pushed tag gets its DRAFT GitHub Release up front; each platform job then
   # attaches its own files to it, so no file is handed between jobs through
