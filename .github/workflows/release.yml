@@ -73,17 +73,16 @@ env:
   NAV_LINUX_SHA256: 514e8087e6241d971f804cdb00b8a39cc94df7bc5f8efb15d6213c391ab1debf
   NAV_WIN64_SHA256: 183f248040e8714995410c97346e0aaa9c56d665d994ba4068511ed1397e0924
   # Firmware the SITL module comes from: keep equal to VAYU_FW_VERSION in ci.yml.
-  VAYU_FW_VERSION: v0.7.1
+  VAYU_FW_VERSION: v0.7.3
   # SHA-256 of that release's SDK tarball (see the qt-build action): a release
   # asset can be replaced under the same tag. Bump it with VAYU_FW_VERSION.
-  VAYU_SDK_SHA256: 220a103af927db5e3d5f36950109c9abee755a49ed6fc3b0a79c5ea303eed0d9
+  VAYU_SDK_SHA256: 7699c4fe8c5bdb641b3a9717e2fb77a8f071e809757e47b373f54f3bc5cca754
   # The macOS arm64 engine module comes from its own vayu release (the first
   # one that carries vayu-sitl-sdk-<tag>-macos-arm64.tar.gz, same layout as the
   # Linux SDK, install name @rpath/libvayu_sitl.dylib), pinned the same way.
-  # The sha256 is a PLACEHOLDER until that asset exists: the fetch step refuses
-  # to run with it. Bump both together.
-  VAYU_MAC_FW_VERSION: v0.7.2
-  VAYU_MAC_SDK_SHA256: 0000000000000000000000000000000000000000000000000000000000000000
+  # Bump both together; the fetch step refuses an all-zero checksum.
+  VAYU_MAC_FW_VERSION: v0.7.3
+  VAYU_MAC_SDK_SHA256: 8226787259d822ca3efa1f2d53a47d70e73754de43374d0e7382a0543b9156d1
   # assimp (the airframe mesh importer the SITL build needs), built from this
   # source tag as a static library, so the bundle gains no assimp dylib.
   ASSIMP_VERSION: '5.4.3'
@@ -258,11 +257,15 @@ jobs:
           echo "exit code $rc (124 = still running when stopped, expected)"
           [ "$rc" -eq 124 ]
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        # While the account's artifact storage is over quota an upload fails:
+        # a dispatch dry run goes on (its checks ran in the job); a tag build
+        # still fails, it can not ship what it can not pass between jobs.
+        continue-on-error: ${{ github.event_name != 'push' }}
         with:
           name: navigator-linux
           path: ${{ runner.temp }}/out/navigator-*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
   windows:
     name: Windows installer (MSYS2 UCRT64, GCS-only)
@@ -330,11 +333,15 @@ jobs:
           Copy-Item "$ws\licensedir\THIRD-PARTY-NOTICES.md" "$ws\out\navigator-$env:VERSION-$env:CHANNEL-THIRD-PARTY-NOTICES-windows.md"
           Get-ChildItem "$ws\out"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        # While the account's artifact storage is over quota an upload fails:
+        # a dispatch dry run goes on (its checks ran in the job); a tag build
+        # still fails, it can not ship what it can not pass between jobs.
+        continue-on-error: ${{ github.event_name != 'push' }}
         with:
           name: navigator-windows
           path: out/navigator-*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
   # The macOS arm64 disk image: the app WITH the SITL simulator (the engine
   # module libvayu_sitl.dylib is bundled next to the executable, signed with
@@ -594,12 +601,16 @@ jobs:
           echo "grab exit $rc, engine mapped: $mapped"
           [ "$rc" -eq 0 ] && [ "$mapped" -eq 1 ] && [ -s "$RUNNER_TEMP/smoke-sim.png" ]
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        # While the account's artifact storage is over quota an upload fails:
+        # a dispatch dry run goes on (its checks ran in the job); a tag build
+        # still fails, it can not ship what it can not pass between jobs.
+        continue-on-error: ${{ github.event_name != 'push' }}
         if: always()
         with:
           name: macos-smoke-sim-grab
           path: ${{ runner.temp }}/smoke-sim.png
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 7
       - name: Delete the temporary keychain
         if: always()
         run: |
@@ -608,6 +619,10 @@ jobs:
           fi
           rm -f "$RUNNER_TEMP/cert.p12"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        # While the account's artifact storage is over quota an upload fails:
+        # a dispatch dry run goes on (its checks ran in the job); a tag build
+        # still fails, it can not ship what it can not pass between jobs.
+        continue-on-error: ${{ github.event_name != 'push' }}
         with:
           name: navigator-macos
           # The .app.zip is a build-internal file (the stapled app for the
@@ -616,7 +631,7 @@ jobs:
             ${{ runner.temp }}/out/navigator-*-macos-arm64.dmg
             ${{ runner.temp }}/out/navigator-*-THIRD-PARTY-NOTICES-macos.md
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
   checksums:
     name: SHA256SUMS
@@ -669,11 +684,15 @@ jobs:
           done < SHA256SUMS
           echo "$n files, $total bytes, names match the contract"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        # While the account's artifact storage is over quota an upload fails:
+        # a dispatch dry run goes on (its checks ran in the job); a tag build
+        # still fails, it can not ship what it can not pass between jobs.
+        continue-on-error: ${{ github.event_name != 'push' }}
         with:
           name: navigator-SHA256SUMS
           path: dist/SHA256SUMS
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
   # Publishing: a pushed tag (never a dispatch dry run) gets a DRAFT GitHub
   # Release holding every artifact plus SHA256SUMS; a person reviews and
