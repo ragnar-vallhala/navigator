@@ -12,12 +12,13 @@
 #   navigator-0.3.0-stable-linux-x86_64.AppImage
 #   navigator-0.3.0-stable-windows-x64-setup.exe
 #   navigator-0.3.0-stable-macos-arm64.dmg
-#   SHA256SUMS                      (one file, covers every artifact of the run)
+#   SHA256SUMS                      (one file, covers every file of the release)
 #
 # What is NOT here yet, on purpose:
 #   * a push to get.navrobotec.in: the site pulls instead. A pushed tag creates
 #     a DRAFT GitHub Release (a prerelease for the beta channel) in the
-#     `release` job at the bottom; a person publishes the draft and the site's
+#     `draft` job (the platform jobs attach their files to it, no Actions
+#     artifacts on a tag); a person publishes the draft and the site's
 #     puller fetches it. CI holds no secret for the site.
 #   * code signing of the Windows installer and the AppImage (unsigned). The
 #     macOS disk image IS signed (Developer ID) and notarized when the five
@@ -53,8 +54,8 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-# Least privilege: every job only reads the repository. Publishing, when it is
-# wired up, will need its own job-level permissions (see `release`).
+# Least privilege: jobs only read the repository by default. A job that writes to the repository has its own job-level permissions (the
+# `draft` job and the jobs that attach to it).
 permissions:
   contents: read
 
@@ -143,9 +144,49 @@ jobs:
             || { echo "::error::tag v$VERSION but navigator/CMakeLists.txt says $code; set project(Navigator VERSION $tag_core) first"; exit 1; }
           echo "version $version, channel $channel (event $EVENT)"
 
+  # A pushed tag gets its DRAFT GitHub Release up front; each platform job then
+  # attaches its own files to it, so no file is handed between jobs through
+  # Actions artifacts (the account's artifact storage can be full, and a tag
+  # build must not depend on it). The `release` environment is the gate: give
+  # it required reviewers. A dispatch dry run creates nothing.
+  draft:
+    name: Draft GitHub Release
+    needs: meta
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # creating the (draft) release
+    environment: release
+    steps:
+      - name: Create the draft release (a prerelease for beta)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          CHANNEL: ${{ needs.meta.outputs.channel }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # A re-run: reuse the draft, never touch a published release.
+            [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" = true ] \
+              || { echo "::error::release $TAG is already published"; exit 1; }
+            echo "draft $TAG exists, reusing it"
+          else
+            flags=(--draft --verify-tag --title "Navigator ${VERSION}"
+                   --notes "Navigator ${VERSION} (${CHANNEL}). Verify the downloads against SHA256SUMS: sha256sum -c SHA256SUMS. The nav command-line tool is not yet in the macOS package.")
+            [ "$CHANNEL" = beta ] && flags+=(--prerelease)
+            gh release create "$TAG" "${flags[@]}"
+          fi
+          gh release view "$TAG" --json isDraft,isPrerelease \
+            --jq '"draft=\(.isDraft) prerelease=\(.isPrerelease)"'
+
   linux:
     name: Linux AppImage (x86_64)
-    needs: meta
+    needs: [meta, draft]
+    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.draft.result != 'failure' }}
+    permissions:
+      contents: write   # attaches this job's files to the draft (tag builds only)
     # ubuntu-24.04, pinned (not -latest): it is the release ci.yml builds and
     # tests on today, so its Qt 6.4.2 is the Qt this code is known to build
     # against. 22.04 would give an AppImage that runs on older glibc (the
@@ -256,11 +297,25 @@ jobs:
             timeout -k 5 10 xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX" "$img" || rc=$?
           echo "exit code $rc (124 = still running when stopped, expected)"
           [ "$rc" -eq 124 ]
+      - name: Contract names, then attach to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          files=("$RUNNER_TEMP"/out/navigator-*)
+          tools/release/check-names.sh "$VERSION" "$CHANNEL" "${files[@]}"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            echo "dispatch dry run: nothing attached (no tag, no release)"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        # While the account's artifact storage is over quota an upload fails:
-        # a dispatch dry run goes on (its checks ran in the job); a tag build
-        # still fails, it can not ship what it can not pass between jobs.
-        continue-on-error: ${{ github.event_name != 'push' }}
+        # Dispatch dry runs only (the quota may be full: not fatal there). A
+        # tag build attaches to the draft above and uses no artifact.
+        if: github.event_name != 'push'
+        continue-on-error: true
         with:
           name: navigator-linux
           path: ${{ runner.temp }}/out/navigator-*
@@ -269,7 +324,10 @@ jobs:
 
   windows:
     name: Windows installer (MSYS2 UCRT64, GCS-only)
-    needs: meta
+    needs: [meta, draft]
+    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.draft.result != 'failure' }}
+    permissions:
+      contents: write   # attaches this job's files to the draft (tag builds only)
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -332,11 +390,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
           Copy-Item "$ws\licensedir\THIRD-PARTY-NOTICES.md" "$ws\out\navigator-$env:VERSION-$env:CHANNEL-THIRD-PARTY-NOTICES-windows.md"
           Get-ChildItem "$ws\out"
+      - name: Contract names, then attach to the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          files=(out/navigator-*)
+          tools/release/check-names.sh "$VERSION" "$CHANNEL" "${files[@]}"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            echo "dispatch dry run: nothing attached (no tag, no release)"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        # While the account's artifact storage is over quota an upload fails:
-        # a dispatch dry run goes on (its checks ran in the job); a tag build
-        # still fails, it can not ship what it can not pass between jobs.
-        continue-on-error: ${{ github.event_name != 'push' }}
+        if: github.event_name != 'push'
+        continue-on-error: true
         with:
           name: navigator-windows
           path: out/navigator-*
@@ -349,13 +420,16 @@ jobs:
   # signing secrets exist (MACOS_CERT_P12, MACOS_CERT_PASSWORD, APPLE_ID,
   # APPLE_APP_PASSWORD, APPLE_TEAM_ID). A tag build REFUSES to go on without
   # them; a dispatch dry run without them builds unsigned. It is a release
-  # artifact (`navigator-macos`, so the checksums and release jobs take it).
+  # release file set (on a tag its dmg and notices are attached to the draft).
   # Still missing against the Linux and Windows packages: the nav tool (the
   # pinned nav release has no macOS build); the release notes say so. The
   # third-party notices are generated by make-notices.sh's macOS mode, strict.
   macos:
     name: macOS (arm64, signed, with simulator)
-    needs: meta
+    needs: [meta, draft]
+    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.draft.result != 'failure' }}
+    permissions:
+      contents: write   # attaches this job's files to the draft (tag builds only)
     runs-on: macos-15
     timeout-minutes: 120
     env:
@@ -604,7 +678,7 @@ jobs:
         # While the account's artifact storage is over quota an upload fails:
         # a dispatch dry run goes on (its checks ran in the job); a tag build
         # still fails, it can not ship what it can not pass between jobs.
-        continue-on-error: ${{ github.event_name != 'push' }}
+        continue-on-error: true
         if: always()
         with:
           name: macos-smoke-sim-grab
@@ -618,11 +692,23 @@ jobs:
             security delete-keychain "$SIGN_KEYCHAIN" || true
           fi
           rm -f "$RUNNER_TEMP/cert.p12"
+      - name: Contract names, then attach to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          files=("$RUNNER_TEMP"/out/navigator-*-macos-arm64.dmg "$RUNNER_TEMP"/out/navigator-*-THIRD-PARTY-NOTICES-macos.md)
+          tools/release/check-names.sh "$VERSION" "$CHANNEL" "${files[@]}"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            echo "dispatch dry run: nothing attached (no tag, no release)"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        # While the account's artifact storage is over quota an upload fails:
-        # a dispatch dry run goes on (its checks ran in the job); a tag build
-        # still fails, it can not ship what it can not pass between jobs.
-        continue-on-error: ${{ github.event_name != 'push' }}
+        if: github.event_name != 'push'
+        continue-on-error: true
         with:
           name: navigator-macos
           # The .app.zip is a build-internal file (the stapled app for the
@@ -633,101 +719,58 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The last job: on a tag it takes what the platform jobs attached to the
+  # draft, checks the whole set against the publish contract, writes SHA256SUMS
+  # over exactly those files and attaches it. Any failure earlier leaves a
+  # draft that is never published (a person's click is the gate). A dispatch
+  # dry run attached nothing (each job already checked its own files), so it
+  # checks the artifacts if the storage took them, and says so if not.
   checksums:
     name: SHA256SUMS
     needs: [meta, linux, windows, macos]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # reads the draft's assets and attaches SHA256SUMS (tag builds only)
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      CHANNEL: ${{ needs.meta.outputs.channel }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: navigator-*
-          merge-multiple: true
-          path: dist
-      - name: One SHA256SUMS over every artifact of this run
-        run: |
-          ls -l dist
-          tools/release/sha256sums.sh dist
-      - name: File names match the get.navrobotec.in publish contract
-        # The site's puller refuses a release with any other file name, or
-        # with names that disagree with the tag, so a bad set is caught here
-        # (dispatch runs too), not after the tag. Caps: 300 MB a file, 800 MB.
-        env:
-          VERSION: ${{ needs.meta.outputs.version }}
-          CHANNEL: ${{ needs.meta.outputs.channel }}
-        run: |
-          set -euo pipefail
-          cd dist
-          total=0; n=0
-          for f in *; do
-            case "$f" in
-              "navigator-${VERSION}-${CHANNEL}-linux-x86_64.AppImage" \
-              | "navigator-${VERSION}-${CHANNEL}-windows-x64-setup.exe" \
-              | "navigator-${VERSION}-${CHANNEL}-macos-arm64.dmg" \
-              | "navigator-${VERSION}-${CHANNEL}-THIRD-PARTY-NOTICES-linux.md" \
-              | "navigator-${VERSION}-${CHANNEL}-THIRD-PARTY-NOTICES-windows.md" \
-              | "navigator-${VERSION}-${CHANNEL}-THIRD-PARTY-NOTICES-macos.md" \
-              | SHA256SUMS) ;;
-              *) echo "::error::'$f' is not a name the publish contract allows"; exit 1 ;;
-            esac
-            size=$(stat -c %s "$f"); total=$((total + size)); n=$((n + 1))
-            [ "$size" -le 314572800 ] || { echo "::error::$f is over 300 MB"; exit 1; }
-          done
-          [ "$total" -le 838860800 ] || { echo "::error::release is over 800 MB"; exit 1; }
-          for want in linux-x86_64.AppImage windows-x64-setup.exe macos-arm64.dmg \
-                      THIRD-PARTY-NOTICES-linux.md THIRD-PARTY-NOTICES-windows.md \
-                      THIRD-PARTY-NOTICES-macos.md; do
-            [ -f "navigator-${VERSION}-${CHANNEL}-${want}" ] || { echo "::error::missing ${want}"; exit 1; }
-          done
-          while read -r _ name; do
-            [ -f "${name#\*}" ] || { echo "::error::SHA256SUMS lists a missing file: $name"; exit 1; }
-          done < SHA256SUMS
-          echo "$n files, $total bytes, names match the contract"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        # While the account's artifact storage is over quota an upload fails:
-        # a dispatch dry run goes on (its checks ran in the job); a tag build
-        # still fails, it can not ship what it can not pass between jobs.
-        continue-on-error: ${{ github.event_name != 'push' }}
-        with:
-          name: navigator-SHA256SUMS
-          path: dist/SHA256SUMS
-          if-no-files-found: error
-          retention-days: 7
-
-  # Publishing: a pushed tag (never a dispatch dry run) gets a DRAFT GitHub
-  # Release holding every artifact plus SHA256SUMS; a person reviews and
-  # publishes the draft. It is a prerelease when the channel is beta. CI
-  # uploads nothing to get.navrobotec.in and holds no secret for it: the site
-  # pulls published releases itself (PUBLISH-CONTRACT-navigator.md).
-  release:
-    name: Draft GitHub Release
-    needs: [meta, checksums]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write   # creating the (draft) release; nothing else in this workflow has it
-    environment: release   # create this environment with required reviewers before the first tag
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: navigator-*
-          merge-multiple: true
-          path: dist
-      - name: Verify what will be attached
-        run: |
-          cd dist && ls -l && sha256sum -c SHA256SUMS
-      - name: Create the draft release
+      - name: Get the files (the draft's assets on a tag, artifacts on a dispatch)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.meta.outputs.version }}
-          CHANNEL: ${{ needs.meta.outputs.channel }}
         run: |
           set -euo pipefail
-          flags=(--draft --verify-tag --title "Navigator ${VERSION}"
-                 --notes "Navigator ${VERSION} (${CHANNEL}). Verify the downloads against SHA256SUMS: sha256sum -c SHA256SUMS. The nav command-line tool is not yet in the macOS package.")
-          [ "$CHANNEL" = beta ] && flags+=(--prerelease)
-          gh release create "$TAG" "${flags[@]}" dist/*
-          gh release view "$TAG" --json isDraft,isPrerelease,assets \
-            --jq '"draft=\(.isDraft) prerelease=\(.isPrerelease) assets=\(.assets|length)"'
+          mkdir dist
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            gh release download "$TAG" --dir dist --pattern 'navigator-*'
+          fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: github.event_name != 'push'
+        continue-on-error: true
+        with:
+          pattern: navigator-*
+          merge-multiple: true
+          path: dist
+      - name: SHA256SUMS over exactly these files, checked against the contract
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ls -l dist
+          if [ -z "$(ls -A dist)" ]; then
+            [ "$GITHUB_EVENT_NAME" != push ] || { echo "::error::the draft has no assets"; exit 1; }
+            echo "dispatch dry run: no artifacts (storage over quota?); each job checked its own files"
+            exit 0
+          fi
+          tools/release/sha256sums.sh dist
+          tools/release/check-names.sh --complete "$VERSION" "$CHANNEL" dist/*
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            gh release upload "$TAG" dist/SHA256SUMS --clobber
+            gh release view "$TAG" --json isDraft,isPrerelease,assets \
+              --jq '"draft=\(.isDraft) prerelease=\(.isPrerelease) assets=\(.assets|length)"'
+          fi
