@@ -173,6 +173,11 @@ void SecureLink::onCapabilities(uint8_t secModes, uint32_t keyId) {
     return;
   }
   d->everKeyed = true;
+  if (keyId == 0xFFFFFFFFu) {
+    // The vehicle's CLOSED marker: keyed, record damaged, no handshake possible.
+    SET_STATE(State::KeyDamaged);
+    return;
+  }
   if (!d->haveKey) {
     SET_STATE(State::KeyMissing);
     return;
@@ -363,7 +368,8 @@ QByteArrayList SecureLink::tick(uint32_t nowMs) {
   QByteArrayList out;
   if (!d->haveKey || !d->vehicleKeyed)
     return out;
-  if (d->st == State::KeyMissing || d->st == State::Rollback)
+  if (d->st == State::KeyMissing || d->st == State::Rollback ||
+      d->st == State::KeyDamaged)
     return out;
 
   // The switch did not take: the vehicle never saw a sealed frame it could use.

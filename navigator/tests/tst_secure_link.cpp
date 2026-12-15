@@ -163,6 +163,19 @@ private slots:
     QCOMPARE(l.counters().unsent, 1u);
   }
 
+  void aDamagedKeyRecordIsReportedAndNeverHandshaken() {
+    SecureLink l;
+    l.setRandom(fillRandom);
+    l.setKey(key, uid, 0);
+    l.onCapabilities(SecureLink::kModeEncrypt, 0xFFFFFFFFu);
+    QCOMPARE(l.state(), SecureLink::State::KeyDamaged);
+    QVERIFY(l.tick(now).isEmpty()); // it answers no HELLO: do not send one
+    QVERIFY(l.transmit(pingFrame(1), now).isEmpty());
+    // a later CAPABILITIES with a sane id recovers (re-keyed, key held)
+    l.onCapabilities(SecureLink::kModeEncrypt, l.keyId());
+    QCOMPARE(l.state(), SecureLink::State::Handshaking);
+  }
+
   void differentKeyIdIsKeyMismatch() {
     SecureLink l;
     l.setRandom(fillRandom);
