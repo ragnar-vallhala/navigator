@@ -53,8 +53,10 @@ public:
     WrongVehicle, // authentic reply, but not the vehicle this key is paired to
     Rollback,     // authentic reply with a boot counter below the last seen:
                   // a replayed or restored vehicle; refused
-    Handshaking,  // HELLO sent, no secured frame verified yet
-    Secured,      // frames verify both ways
+    KeyDamaged, // keyed, but its key record is damaged (answers no HELLO): re-key
+                // over USB
+    Handshaking, // HELLO sent, no secured frame verified yet
+    Secured,     // frames verify both ways
   };
 
   // The vehicle's side of CAPABILITIES: sec_modes bitmask (spec 17) and key id.

@@ -1301,3 +1301,9 @@ navigator_test(tst_secure_link
     tst_secure_link.cpp
     ${SRC}/protocol/SecureLink.cpp)
 target_link_libraries(tst_secure_link PRIVATE navlink_codec navlink_sec)
+
+navigator_test(tst_link_key_store
+    tst_link_key_store.cpp
+    ${SRC}/protocol/LinkKeyStore.cpp
+    ${SRC}/protocol/SecureLink.cpp)
+target_link_libraries(tst_link_key_store PRIVATE navlink_codec navlink_sec)

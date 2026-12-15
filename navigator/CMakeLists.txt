@@ -166,6 +166,7 @@ set(GCS_SOURCES
     src/ui/main/SettingsWidget.cpp
     src/protocol/PacketDissector.cpp
     src/protocol/SecureLink.cpp
+    src/protocol/LinkKeyStore.cpp
     src/protocol/TimeSyncEstimator.cpp
     src/ui/widgets/PacketDetailWidget.cpp
     src/ui/widgets/HexView.cpp

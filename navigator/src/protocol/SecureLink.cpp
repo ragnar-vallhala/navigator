@@ -173,6 +173,11 @@ void SecureLink::onCapabilities(uint8_t secModes, uint32_t keyId) {
     return;
   }
   d->everKeyed = true;
+  if (keyId == 0xFFFFFFFFu) {
+    // The vehicle's CLOSED marker: keyed, record damaged, no handshake possible.
+    SET_STATE(State::KeyDamaged);
+    return;
+  }
   if (!d->haveKey) {
     SET_STATE(State::KeyMissing);
     return;
@@ -363,7 +368,8 @@ QByteArrayList SecureLink::tick(uint32_t nowMs) {
   QByteArrayList out;
   if (!d->haveKey || !d->vehicleKeyed)
     return out;
-  if (d->st == State::KeyMissing || d->st == State::Rollback)
+  if (d->st == State::KeyMissing || d->st == State::Rollback ||
+      d->st == State::KeyDamaged)
     return out;
 
   // The switch did not take: the vehicle never saw a sealed frame it could use.
@@ -389,6 +395,12 @@ QByteArrayList SecureLink::tick(uint32_t nowMs) {
     }
     uint8_t nonce[16];
     d->rnd(nonce, sizeof nonce);
+    // navlink_frame() drops trailing zero bytes from a payload (spec 5.6), so a
+    // nonce ending in 0x00 would go out shorter than 16 bytes. Receivers must
+    // zero-extend, but do not depend on it: draw again until the last byte is
+    // set. Costs under one bit of the 128.
+    for (int i = 0; nonce[15] == 0 && i < 16; ++i)
+      d->rnd(nonce, sizeof nonce);
     uint8_t hello[NAVLINK_HS_HELLO_LEN];
     if (navlink_gcs_hello(&d->g, nonce, d->uid.data(), hello) ==
         NAVLINK_HS_HELLO_LEN) {
@@ -442,6 +454,9 @@ QString SecureLink::describe(State s) {
   case State::KeyMismatch:
     return QStringLiteral("Key mismatch: the vehicle does not accept this key. "
                           "Commands unavailable.");
+  case State::KeyDamaged:
+    return QStringLiteral("Vehicle is keyed but its key is damaged: re-key it "
+                          "over USB. Commands unavailable.");
   case State::WrongVehicle:
     return QStringLiteral(
         "A different vehicle answered. Commands unavailable.");
