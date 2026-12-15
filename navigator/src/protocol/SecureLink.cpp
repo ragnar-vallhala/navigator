@@ -299,6 +299,13 @@ QByteArray SecureLink::receive(const QByteArray &frame, uint32_t nowMs) {
     return frame;
   }
 
+  // Once a session is live (or about to be), the vehicle seals its HEARTBEAT:
+  // a cleartext one is forged or stale and could fake the state the UI shows.
+  if (id == NAVLINK_MSGID_HEARTBEAT &&
+      (d->st == State::Secured || d->awaitingPromote)) {
+    ++d->c.heartbeatsDropped;
+    return {};
+  }
   // Anything unsealed beyond what is exempt is refused whenever the vehicle is
   // keyed or was (strict mode, spec 11.8), so a forged cleartext frame cannot
   // reach the UI. Only a vehicle never seen keyed gets plain traffic.

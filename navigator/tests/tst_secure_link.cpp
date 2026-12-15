@@ -234,6 +234,25 @@ private slots:
     QCOMPARE(l.counters().dropped, before + 1);
   }
 
+  void aClearHeartbeatIsDroppedOnceTheSessionIsLive() {
+    SecureLink l;
+    l.setRandom(fillRandom);
+    l.setKey(key, uid, 0);
+    const uint8_t hb[8] = {1, 0, 0, 0, 0, 0, 0, 0};
+    const QByteArray beat = frameOf(NAVLINK_MSGID_HEARTBEAT, hb, sizeof hb, 5);
+    // Not secured yet: it passes (the vehicle may not have a session).
+    QCOMPARE(l.receive(beat, now), beat);
+    Vehicle v(key, uid, 3);
+    connect(l, v);
+    QVERIFY(l.receive(beat, now).isEmpty());
+    QCOMPARE(l.counters().heartbeatsDropped, 1u);
+    // The sealed one is taken.
+    QCOMPARE(l.receive(v.seal(beat), now), beat);
+    // CAPABILITIES stays allowed in the clear.
+    const QByteArray caps = capsFrame(SecureLink::kModeEncrypt, l.keyId());
+    QCOMPARE(l.receive(caps, now), caps);
+  }
+
   void aWrongKeyVehicleEndsAsKeyMismatchOnlyAfterRepeats() {
     SecureLink l;
     l.setRandom(fillRandom);

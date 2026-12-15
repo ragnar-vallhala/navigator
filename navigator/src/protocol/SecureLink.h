@@ -125,6 +125,7 @@ public:
     uint32_t handshakes = 0; // HELLOs sent
     uint32_t sealed = 0;
     uint32_t opened = 0;
+    uint32_t heartbeatsDropped = 0; // cleartext HEARTBEAT on a live session
     uint32_t capsContradicted =
         0; // unsealed CAPABILITIES ignored: live session
   };
