@@ -342,10 +342,13 @@ void RealTimeGraph::paintEvent(QPaintEvent *event) {
     m_lastPaintStale = true; // let the repaint pump idle until data resumes
     QFont f = painter.font();
     f.setBold(true);
-    f.setPixelSize(std::max(18, height() / 3));
+    // A short mark ("NA") fills the plot; a phrase has to fit its width.
+    f.setPixelSize(m_noDataText.size() > 2 ? std::clamp(height() / 6, 12, 24)
+                                           : std::max(18, height() / 3));
     painter.setFont(f);
-    painter.setPen(QColor(0xE8, 0xF0, 0xFE, 40)); // faded watermark
-    painter.drawText(rect(), Qt::AlignCenter, QStringLiteral("NA"));
+    painter.setPen(QColor(0xE8, 0xF0, 0xFE,
+                          m_noDataText.size() > 2 ? 90 : 40)); // watermark
+    painter.drawText(rect(), Qt::AlignCenter, m_noDataText);
     return;
   }
   m_lastPaintStale = false; // live data on screen → keep animating
