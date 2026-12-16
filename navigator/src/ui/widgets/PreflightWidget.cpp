@@ -17,7 +17,6 @@
 #include "PreflightWidget.h"
 
 #include "../core/Notify.h"
-#include "CollapsibleSection.h"
 #include "ParamApplier.h"
 #include "ParamClient.h"
 #include "ParamRoute.h"
@@ -27,23 +26,52 @@
 #include <QBrush>
 #include <QCheckBox>
 #include <QColor>
-#include <QDialog>
-#include <QDialogButtonBox>
+#include <QEvent>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
-#include <QPlainTextEdit>
+#include <QLineEdit>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSettings>
 #include <QSpinBox>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace {
 
 const char *const kItemsKey = "preflight/manualItems";
+const char *const kOptionalChecksKey = "preflight/optionalChecks";
+const char *const kOptionalItemsKey = "preflight/optionalItems";
+
+QStringList stored(const char *key, const QStringList &fallback) {
+  const QSettings st;
+  return st.contains(QLatin1String(key))
+             ? st.value(QLatin1String(key)).toStringList()
+             : fallback;
+}
+
+// A click on the row (not on its tick box) opens or closes its drawer.
+class RowClicks : public QObject {
+public:
+  RowClicks(QToolButton *toggle, QObject *parent)
+      : QObject(parent), m_toggle(toggle) {}
+  bool eventFilter(QObject *o, QEvent *e) override {
+    if (e->type() == QEvent::MouseButtonRelease &&
+        static_cast<QMouseEvent *>(e)->button() == Qt::LeftButton) {
+      m_toggle->click();
+      return true;
+    }
+    return QObject::eventFilter(o, e);
+  }
+
+private:
+  QToolButton *m_toggle;
+};
 
 // Row fills. Dark enough for white text on the app's theme.
 const char *fillFor(preflight::Status s) {
@@ -60,23 +88,6 @@ const char *fillFor(preflight::Status s) {
     break;
   }
   return "#434B57";
-}
-
-// One checklist row: the text on the left, the tick box on the right.
-QFrame *makeRow(QWidget *parent, QLabel **text, QCheckBox **tick) {
-  auto *row = new QFrame(parent);
-  row->setObjectName(QStringLiteral("preflightRow"));
-  auto *h = new QHBoxLayout(row);
-  h->setContentsMargins(8, 3, 8, 3);
-  h->setSpacing(8);
-  *text = new QLabel(row);
-  (*text)->setWordWrap(true);
-  (*text)->setTextFormat(Qt::RichText);
-  (*text)->setStyleSheet(QStringLiteral("color:white;"));
-  h->addWidget(*text, 1);
-  *tick = new QCheckBox(row);
-  h->addWidget(*tick);
-  return row;
 }
 
 void paintRow(QFrame *row, const char *fill) {
@@ -100,14 +111,14 @@ QString bannerColour(preflight::Verdict v) {
 // The switchable checks, in the order the panel lists them.
 struct SwitchableCheck {
   uint16_t bit;
-  const char *label;
+  const char *id;
 };
 const SwitchableCheck kSwitchableChecks[5] = {
-    {NAVLINK_PREFLIGHT_CHECK_LEVEL, "Craft level"},
-    {NAVLINK_PREFLIGHT_CHECK_STILL, "Craft still"},
-    {NAVLINK_PREFLIGHT_CHECK_BARO, "Barometer"},
-    {NAVLINK_PREFLIGHT_CHECK_RC, "RC receiver"},
-    {NAVLINK_PREFLIGHT_CHECK_GPS, "GPS"}};
+    {NAVLINK_PREFLIGHT_CHECK_LEVEL, "level"},
+    {NAVLINK_PREFLIGHT_CHECK_STILL, "still"},
+    {NAVLINK_PREFLIGHT_CHECK_BARO, "baro"},
+    {NAVLINK_PREFLIGHT_CHECK_RC, "rc"},
+    {NAVLINK_PREFLIGHT_CHECK_GPS, "gps"}};
 
 QDoubleSpinBox *limitBox(const QString &suffix, int decimals, double step,
                          QWidget *parent) {
@@ -150,13 +161,21 @@ PreflightWidget::PreflightWidget(QWidget *parent) : QWidget(parent) {
   auto *outer = new QVBoxLayout(inner);
   outer->setContentsMargins(2, 2, 2, 2);
   outer->setSpacing(8);
+  createControls();
+  m_optionalChecks = stored(kOptionalChecksKey, defaultOptionalChecks());
+  m_optionalItems = stored(kOptionalItemsKey, defaultOptionalItems());
+
   auto *rowsHost = new QWidget(inner);
   m_rows = new QVBoxLayout(rowsHost);
   m_rows->setContentsMargins(0, 0, 0, 0);
   m_rows->setSpacing(2);
-  m_rows->addStretch(1);
   outer->setSpacing(2);
   outer->addWidget(rowsHost);
+  // Every known check has its row from the start: the drawers hold the
+  // controls that show the vehicle's values.
+  for (const char *id : {"link", "state", "imu", "level", "still", "baro",
+                         "battery", "rc", "gps", "fcarm", "failsafe"})
+    autoRow(QString::fromLatin1(id));
 
   auto *manualHost = new QWidget(inner);
   m_manualRows = new QVBoxLayout(manualHost);
@@ -166,32 +185,206 @@ PreflightWidget::PreflightWidget(QWidget *parent) : QWidget(parent) {
 
   auto *buttons = new QHBoxLayout;
   auto *reset = new QPushButton(tr("Untick all"), inner);
-  auto *edit = new QPushButton(tr("Edit checklist…"), inner);
+  auto *add = new QPushButton(tr("Add item…"), inner);
   buttons->addStretch(1);
   buttons->addWidget(reset);
-  buttons->addWidget(edit);
+  buttons->addWidget(add);
   outer->addLayout(buttons);
   connect(reset, &QPushButton::clicked, this, [this] { resetManual(); });
-  connect(edit, &QPushButton::clicked, this, [this] { editManualItems(); });
-
-  buildSettings(outer);
+  connect(add, &QPushButton::clicked, this, [this] {
+    const QString item = QInputDialog::getText(this, tr("Add checklist item"),
+                                               tr("What to check:"));
+    if (!item.trimmed().isEmpty())
+      setManualItems(m_manualItems + QStringList{item});
+  });
   outer->addStretch(1);
   scroll->setWidget(inner);
   lay->addWidget(scroll, 1);
 
   setMinimumSize(200, 140);
-  const QSettings st;
-  m_manualItems = st.contains(QLatin1String(kItemsKey))
-                      ? st.value(QLatin1String(kItemsKey)).toStringList()
-                      : defaultManualItems();
+  m_manualItems = stored(kItemsKey, defaultManualItems());
+  setNote(tr("Connect to a vehicle to change these."));
+  updateApplyEnabled();
   buildManualRows();
   setChecks({}); // nothing judged yet: not ready
 }
 
+void PreflightWidget::createControls() {
+  for (int i = 0; i < 5; ++i) {
+    m_run[i] = new QCheckBox(tr("Run this check before an arm"), this);
+    m_run[i]->setChecked(true);
+    m_run[i]->setToolTip(
+        tr("Off: the vehicle does not run this check before an arm"));
+  }
+  m_levelWarn = limitBox(QStringLiteral(" °"), 1, 0.5, this);
+  m_levelFail = limitBox(QStringLiteral(" °"), 1, 0.5, this);
+  m_accWarn = limitBox(QStringLiteral(" m/s²"), 2, 0.1, this);
+  m_accFail = limitBox(QStringLiteral(" m/s²"), 2, 0.1, this);
+  m_still = limitBox(QStringLiteral(" °/s"), 2, 0.1, this);
+  m_hacc = limitBox(QStringLiteral(" m"), 1, 0.5, this);
+  m_sats = new QSpinBox(this);
+  m_sats->setRange(0, 100);
+
+  // Until a vehicle reports its own, show the defaults the checks use.
+  const preflight::Limits d;
+  m_levelWarn->setValue(d.levelWarnDeg);
+  m_levelFail->setValue(d.levelFailDeg);
+  m_accWarn->setValue(d.accWarnMs2);
+  m_accFail->setValue(d.accFailMs2);
+  m_still->setValue(d.stillDps);
+  m_sats->setValue(d.gpsMinSats);
+  m_hacc->setValue(d.gpsMaxHAccM);
+
+  const auto edited = [this] {
+    if (!m_filling)
+      m_dirty = true;
+  };
+  for (QCheckBox *c : m_run)
+    connect(c, &QCheckBox::toggled, this, edited);
+  for (QDoubleSpinBox *b :
+       {m_levelWarn, m_levelFail, m_accWarn, m_accFail, m_still, m_hacc})
+    connect(b, &QDoubleSpinBox::valueChanged, this, edited);
+  connect(m_sats, &QSpinBox::valueChanged, this, edited);
+}
+
+// A row: chevron, text, tick box, and under them the (closed) drawer.
+PreflightWidget::Row PreflightWidget::makeRow() {
+  Row r;
+  r.item = new QWidget(this);
+  auto *v = new QVBoxLayout(r.item);
+  v->setContentsMargins(0, 0, 0, 0);
+  v->setSpacing(0);
+
+  r.frame = new QFrame(r.item);
+  r.frame->setObjectName(QStringLiteral("preflightRow"));
+  auto *h = new QHBoxLayout(r.frame);
+  h->setContentsMargins(4, 3, 8, 3);
+  h->setSpacing(6);
+  auto *toggle = new QToolButton(r.frame);
+  toggle->setArrowType(Qt::RightArrow);
+  toggle->setCheckable(true);
+  toggle->setAutoRaise(true);
+  toggle->setToolTip(tr("Settings"));
+  toggle->setStyleSheet(
+      QStringLiteral("QToolButton { background: transparent; border: none; }"));
+  h->addWidget(toggle);
+  r.text = new QLabel(r.frame);
+  r.text->setWordWrap(true);
+  r.text->setTextFormat(Qt::RichText);
+  r.text->setStyleSheet(QStringLiteral("color:white;"));
+  h->addWidget(r.text, 1);
+  r.tick = new QCheckBox(r.frame);
+  h->addWidget(r.tick);
+  v->addWidget(r.frame);
+
+  r.drawer = new QWidget(r.item);
+  auto *form = new QFormLayout(r.drawer);
+  form->setContentsMargins(28, 4, 8, 6);
+  r.drawer->hide();
+  v->addWidget(r.drawer);
+
+  QWidget *drawer = r.drawer;
+  connect(toggle, &QToolButton::toggled, r.item, [toggle, drawer](bool on) {
+    toggle->setArrowType(on ? Qt::DownArrow : Qt::RightArrow);
+    drawer->setVisible(on);
+  });
+  auto *clicks = new RowClicks(toggle, r.item);
+  r.frame->installEventFilter(clicks);
+  r.text->installEventFilter(clicks);
+  return r;
+}
+
+PreflightWidget::Row &PreflightWidget::autoRow(const QString &id) {
+  auto it = m_autoRows.find(id);
+  if (it != m_autoRows.end())
+    return it.value();
+  Row r = makeRow();
+  // Ticked by the measurement, never by hand.
+  r.tick->setAttribute(Qt::WA_TransparentForMouseEvents);
+  r.tick->setFocusPolicy(Qt::NoFocus);
+  buildDrawer(id, r);
+  r.item->hide();
+  return m_autoRows.insert(id, r).value();
+}
+
+void PreflightWidget::buildDrawer(const QString &id, Row &r) {
+  auto *form = static_cast<QFormLayout *>(r.drawer->layout());
+  const auto say = [&](const QString &text) {
+    auto *l = new QLabel(text, r.drawer);
+    l->setWordWrap(true);
+    l->setStyleSheet(QStringLiteral("color:#9AA4B2;"));
+    form->addRow(l);
+  };
+  if (preflight::canBeOptional(id)) {
+    r.required = new QCheckBox(tr("Required for \"Ready to arm\""), r.drawer);
+    r.required->setChecked(!m_optionalChecks.contains(id));
+    form->addRow(r.required);
+    connect(r.required, &QCheckBox::toggled, this,
+            [this, id](bool on) { setCheckOptional(id, !on); });
+  }
+
+  int run = -1;
+  for (int i = 0; i < 5; ++i)
+    if (id == QLatin1String(kSwitchableChecks[i].id))
+      run = i;
+  if (run >= 0)
+    form->addRow(m_run[run]);
+
+  bool writes = run >= 0;
+  if (id == QLatin1String("level")) {
+    form->addRow(tr("Warn above"), m_levelWarn);
+    form->addRow(tr("Refuse above"), m_levelFail);
+  } else if (id == QLatin1String("still")) {
+    form->addRow(tr("Gyro rate below"), m_still);
+  } else if (id == QLatin1String("gps")) {
+    form->addRow(tr("Satellites at least"), m_sats);
+    form->addRow(tr("Accuracy within"), m_hacc);
+  } else if (id == QLatin1String("imu")) {
+    form->addRow(tr("Off 1 g: warn above"), m_accWarn);
+    form->addRow(tr("Off 1 g: refuse above"), m_accFail);
+    writes = true;
+  } else if (id == QLatin1String("link")) {
+    say(tr("Attitude and IMU must both be streaming. Always required."));
+  } else if (id == QLatin1String("state")) {
+    say(tr("The flight controller's state: not armed, not in failsafe."));
+  } else if (id == QLatin1String("battery")) {
+    say(tr("The flight controller judges the battery level."));
+  } else if (id == QLatin1String("fcarm")) {
+    say(tr("The flight controller's own answer. Always required."));
+  } else if (id == QLatin1String("failsafe")) {
+    say(tr("A stored failsafe setting is less safe than the default. Change "
+           "it in the Failsafes panel."));
+  }
+  if (!writes)
+    return;
+  auto *note = new QLabel(r.drawer);
+  note->setWordWrap(true);
+  note->setStyleSheet(QStringLiteral("color:#9AA4B2;"));
+  form->addRow(note);
+  m_notes.push_back(note);
+  auto *apply = new QPushButton(tr("Apply to vehicle"), r.drawer);
+  form->addRow(apply);
+  m_applyButtons.push_back(apply);
+  connect(apply, &QPushButton::clicked, this, [this] { onApply(); });
+}
+
+void PreflightWidget::setNote(const QString &text) {
+  for (QLabel *l : m_notes)
+    l->setText(text);
+}
+
 void PreflightWidget::setChecks(const QVector<preflight::Check> &checks) {
+  m_checks = checks;
+  refreshChecks();
+}
+
+void PreflightWidget::refreshChecks() {
+  QVector<preflight::Check> checks = m_checks;
+  preflight::applyOptional(checks, m_optionalChecks);
   QString sig;
   for (const preflight::Check &c : checks)
     sig += c.id + QLatin1Char(':') + QString::number(int(c.status)) +
+           QLatin1Char(':') + QString::number(int(c.required)) +
            QLatin1Char(':') + c.detail + QLatin1Char('\n');
   if (sig == m_signature && !m_signature.isEmpty())
     return;
@@ -201,37 +394,27 @@ void PreflightWidget::setChecks(const QVector<preflight::Check> &checks) {
                                : preflight::verdict(checks);
   refreshBanner();
 
-  // Same checks as before, only their values moved: update the rows where they
-  // are. Rebuilding them shrinks the scroll area for a moment and the view
-  // would snap back to the top, away from the settings below.
-  bool sameShape = checks.size() == m_rowWidgets.size();
-  for (int i = 0; sameShape && i < checks.size(); ++i)
-    sameShape = m_rowWidgets[i].id == checks[i].id;
-  if (sameShape) {
-    for (int i = 0; i < checks.size(); ++i)
-      fillRow(m_rowWidgets[i], checks[i]);
-    return;
-  }
-
-  // Drop the old rows (everything but the trailing stretch) and build anew.
-  while (m_rows->count() > 1) {
-    QLayoutItem *it = m_rows->takeAt(0);
-    delete it->widget();
-    delete it;
-  }
-  m_rowWidgets.clear();
-  m_rowCount = 0;
+  QStringList ids;
   for (const preflight::Check &c : checks) {
-    Row r;
-    r.id = c.id;
-    r.frame = makeRow(nullptr, &r.text, &r.tick);
-    // Ticked by the measurement, never by hand.
-    r.tick->setAttribute(Qt::WA_TransparentForMouseEvents);
-    r.tick->setFocusPolicy(Qt::NoFocus);
-    fillRow(r, c);
-    m_rowWidgets.push_back(r);
-    m_rows->insertWidget(m_rowCount++, r.frame);
+    ids << c.id;
+    fillRow(autoRow(c.id), c);
   }
+  // The rows are moved only when the set of checks changes, so a scrolled view
+  // does not jump while the values update.
+  if (ids == m_shown)
+    return;
+  for (const QString &id : m_shown) {
+    const Row &r = autoRow(id);
+    m_rows->removeWidget(r.item);
+    r.item->hide();
+  }
+  for (const QString &id : ids) {
+    const Row &r = autoRow(id);
+    m_rows->addWidget(r.item);
+    r.item->show();
+  }
+  m_shown = ids;
+  m_rowCount = ids.size();
 }
 
 void PreflightWidget::fillRow(const Row &r, const preflight::Check &c) const {
@@ -245,10 +428,15 @@ void PreflightWidget::fillRow(const Row &r, const preflight::Check &c) const {
 }
 
 QCheckBox *PreflightWidget::autoBox(const QString &id) const {
-  for (const Row &r : m_rowWidgets)
-    if (r.id == id)
-      return r.tick;
-  return nullptr;
+  return m_autoRows.value(id).tick;
+}
+
+QCheckBox *PreflightWidget::requiredBox(const QString &id) const {
+  return m_autoRows.value(id).required;
+}
+
+QWidget *PreflightWidget::drawer(const QString &id) const {
+  return m_autoRows.value(id).drawer;
 }
 
 QStringList PreflightWidget::defaultManualItems() {
@@ -257,26 +445,104 @@ QStringList PreflightWidget::defaultManualItems() {
           tr("Transmitter switches set"),    tr("Flying area clear")};
 }
 
+QStringList PreflightWidget::defaultOptionalChecks() {
+  return {QStringLiteral("gps"), QStringLiteral("baro"),
+          QStringLiteral("still")};
+}
+
+QStringList PreflightWidget::defaultOptionalItems() {
+  return {tr("Antennas secured")};
+}
+
+void PreflightWidget::setCheckOptional(const QString &id, bool optional) {
+  m_optionalChecks.removeAll(id);
+  if (optional)
+    m_optionalChecks << id;
+  QSettings().setValue(QLatin1String(kOptionalChecksKey), m_optionalChecks);
+  if (QCheckBox *b = requiredBox(id))
+    b->setChecked(!optional);
+  refreshChecks();
+}
+
+void PreflightWidget::setItemOptional(const QString &item, bool optional) {
+  m_optionalItems.removeAll(item);
+  if (optional)
+    m_optionalItems << item;
+  QSettings().setValue(QLatin1String(kOptionalItemsKey), m_optionalItems);
+  buildManualRows();
+}
+
 void PreflightWidget::buildManualRows() {
+  QStringList ticked;
+  for (const QCheckBox *b : m_manualBoxes)
+    if (b->isChecked())
+      ticked << b->accessibleName();
   while (QLayoutItem *it = m_manualRows->takeAt(0)) {
-    delete it->widget();
+    if (QWidget *w = it->widget()) {
+      w->hide();
+      w->deleteLater(); // one of its own controls may be asking for this
+    }
     delete it;
   }
   m_manualBoxes.clear();
   for (const QString &item : m_manualItems) {
-    QLabel *text = nullptr;
-    QCheckBox *tick = nullptr;
-    QFrame *row = makeRow(nullptr, &text, &tick);
-    text->setText(item.toHtmlEscaped());
-    tick->setAccessibleName(item);
-    paintRow(row, fillFor(preflight::Status::Fail));
-    connect(tick, &QCheckBox::toggled, this, [this, row](bool on) {
-      paintRow(row,
-               fillFor(on ? preflight::Status::Pass : preflight::Status::Fail));
+    Row r = makeRow();
+    const bool optional = m_optionalItems.contains(item);
+    r.text->setText(item.toHtmlEscaped() +
+                    (optional ? tr(" (optional)") : QString()));
+    r.tick->setAccessibleName(item);
+    r.tick->setChecked(ticked.contains(item));
+    const char *open =
+        fillFor(optional ? preflight::Status::Info : preflight::Status::Fail);
+    paintRow(r.frame,
+             r.tick->isChecked() ? fillFor(preflight::Status::Pass) : open);
+    QFrame *frame = r.frame;
+    connect(r.tick, &QCheckBox::toggled, this, [this, frame, open](bool on) {
+      paintRow(frame, on ? fillFor(preflight::Status::Pass) : open);
       refreshBanner();
     });
-    m_manualBoxes.push_back(tick);
-    m_manualRows->addWidget(row);
+
+    auto *form = static_cast<QFormLayout *>(r.drawer->layout());
+    auto *name = new QLineEdit(item, r.drawer);
+    form->addRow(tr("Text"), name);
+    auto *required =
+        new QCheckBox(tr("Required for \"Ready to arm\""), r.drawer);
+    required->setChecked(!optional);
+    form->addRow(required);
+    auto *remove = new QPushButton(tr("Remove item"), r.drawer);
+    form->addRow(remove);
+    connect(required, &QCheckBox::toggled, this,
+            [this, item](bool on) { setItemOptional(item, !on); });
+    connect(name, &QLineEdit::editingFinished, this, [this, name, item] {
+      const QString to = name->text().trimmed();
+      if (to.isEmpty() || to == item || m_manualItems.contains(to))
+        return;
+      QStringList items = m_manualItems;
+      items.replace(items.indexOf(item), to);
+      if (m_optionalItems.removeAll(item))
+        m_optionalItems << to;
+      if (m_openItems.removeAll(item))
+        m_openItems << to;
+      QSettings().setValue(QLatin1String(kOptionalItemsKey), m_optionalItems);
+      setManualItems(items);
+    });
+    connect(remove, &QPushButton::clicked, this, [this, item] {
+      QStringList items = m_manualItems;
+      items.removeAll(item);
+      setManualItems(items);
+    });
+
+    auto *toggle = r.frame->findChild<QToolButton *>();
+    connect(toggle, &QToolButton::toggled, this, [this, item](bool on) {
+      m_openItems.removeAll(item);
+      if (on)
+        m_openItems << item;
+    });
+    toggle->setChecked(m_openItems.contains(item));
+
+    m_manualBoxes.push_back(r.tick);
+    m_manualRows->addWidget(r.item);
+    r.item->show();
   }
   refreshBanner();
 }
@@ -284,7 +550,7 @@ void PreflightWidget::buildManualRows() {
 void PreflightWidget::setManualItems(const QStringList &items) {
   QStringList clean;
   for (const QString &i : items)
-    if (!i.trimmed().isEmpty())
+    if (!i.trimmed().isEmpty() && !clean.contains(i.trimmed()))
       clean << i.trimmed();
   m_manualItems = clean;
   QSettings().setValue(QLatin1String(kItemsKey), clean);
@@ -294,7 +560,7 @@ void PreflightWidget::setManualItems(const QStringList &items) {
 int PreflightWidget::manualPending() const {
   int n = 0;
   for (const QCheckBox *b : m_manualBoxes)
-    if (!b->isChecked())
+    if (!b->isChecked() && !m_optionalItems.contains(b->accessibleName()))
       ++n;
   return n;
 }
@@ -323,111 +589,6 @@ void PreflightWidget::refreshBanner() {
 }
 
 QString PreflightWidget::bannerText() const { return m_banner->text(); }
-
-void PreflightWidget::editManualItems() {
-  QDialog d(this);
-  d.setWindowTitle(tr("Edit checklist"));
-  auto *lay = new QVBoxLayout(&d);
-  lay->addWidget(new QLabel(tr("Your own items, one per line."), &d));
-  auto *edit = new QPlainTextEdit(m_manualItems.join(QLatin1Char('\n')), &d);
-  lay->addWidget(edit);
-  auto *bb =
-      new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel |
-                               QDialogButtonBox::RestoreDefaults,
-                           &d);
-  lay->addWidget(bb);
-  connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-  connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-  connect(bb->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked,
-          edit, [edit] {
-            edit->setPlainText(defaultManualItems().join(QLatin1Char('\n')));
-          });
-  d.resize(360, 300);
-  if (d.exec() == QDialog::Accepted)
-    setManualItems(edit->toPlainText().split(QLatin1Char('\n')));
-}
-
-void PreflightWidget::buildSettings(QVBoxLayout *lay) {
-  m_settings = new CollapsibleSection(tr("Settings"), this);
-  auto *body = new QWidget;
-  auto *form = new QFormLayout(body);
-  form->setContentsMargins(6, 4, 6, 6);
-
-  m_note = new QLabel(body);
-  m_note->setWordWrap(true);
-  m_note->setStyleSheet(QStringLiteral("color:#9AA4B2;"));
-  form->addRow(m_note);
-
-  auto *runs = new QWidget(body);
-  auto *rl = new QVBoxLayout(runs);
-  rl->setContentsMargins(0, 0, 0, 0);
-  rl->setSpacing(2);
-  for (int i = 0; i < 5; ++i) {
-    m_run[i] = new QCheckBox(tr(kSwitchableChecks[i].label), runs);
-    m_run[i]->setChecked(true);
-    m_run[i]->setToolTip(
-        tr("Off: the vehicle does not run this check before an arm"));
-    rl->addWidget(m_run[i]);
-  }
-  auto *fixed = new QLabel(tr("Always run: telemetry link, vehicle state, IMU, "
-                              "battery, FC arm permission"),
-                           runs);
-  fixed->setWordWrap(true);
-  fixed->setStyleSheet(QStringLiteral("color:#7A8594;"));
-  rl->addWidget(fixed);
-  form->addRow(tr("Run checks"), runs);
-
-  m_levelWarn = limitBox(QStringLiteral(" °"), 1, 0.5, body);
-  m_levelFail = limitBox(QStringLiteral(" °"), 1, 0.5, body);
-  m_accWarn = limitBox(QStringLiteral(" m/s²"), 2, 0.1, body);
-  m_accFail = limitBox(QStringLiteral(" m/s²"), 2, 0.1, body);
-  m_still = limitBox(QStringLiteral(" °/s"), 2, 0.1, body);
-  m_hacc = limitBox(QStringLiteral(" m"), 1, 0.5, body);
-  m_sats = new QSpinBox(body);
-  m_sats->setRange(0, 100);
-  form->addRow(tr("Level: warn above"), m_levelWarn);
-  form->addRow(tr("Level: refuse above"), m_levelFail);
-  form->addRow(tr("Accel off 1 g: warn above"), m_accWarn);
-  form->addRow(tr("Accel off 1 g: refuse above"), m_accFail);
-  form->addRow(tr("Still: gyro rate below"), m_still);
-  form->addRow(tr("GPS: satellites at least"), m_sats);
-  form->addRow(tr("GPS: accuracy within"), m_hacc);
-
-  m_apply = new QPushButton(tr("Apply to vehicle"), body);
-  form->addRow(m_apply);
-
-  m_settings->setContentWidget(body);
-  m_settings->setExpanded(false);
-  lay->addWidget(m_settings);
-
-  // Until a vehicle reports its own, show the defaults the checks use.
-  {
-    const preflight::Limits d;
-    m_filling = true;
-    m_levelWarn->setValue(d.levelWarnDeg);
-    m_levelFail->setValue(d.levelFailDeg);
-    m_accWarn->setValue(d.accWarnMs2);
-    m_accFail->setValue(d.accFailMs2);
-    m_still->setValue(d.stillDps);
-    m_sats->setValue(d.gpsMinSats);
-    m_hacc->setValue(d.gpsMaxHAccM);
-    m_filling = false;
-  }
-
-  const auto edited = [this] {
-    if (!m_filling)
-      m_dirty = true;
-  };
-  for (QCheckBox *c : m_run)
-    connect(c, &QCheckBox::toggled, this, edited);
-  for (QDoubleSpinBox *b :
-       {m_levelWarn, m_levelFail, m_accWarn, m_accFail, m_still, m_hacc})
-    connect(b, &QDoubleSpinBox::valueChanged, this, edited);
-  connect(m_sats, &QSpinBox::valueChanged, this, edited);
-  connect(m_apply, &QPushButton::clicked, this, [this] { onApply(); });
-  m_note->setText(tr("Connect to a vehicle to change these."));
-  updateApplyEnabled();
-}
 
 void PreflightWidget::setParams(params::ParamService *svc) {
   m_params = svc;
@@ -461,8 +622,10 @@ void PreflightWidget::setConnected(bool connected) {
 }
 
 void PreflightWidget::updateApplyEnabled() {
-  m_apply->setEnabled(m_connected && !m_busy && !m_armed);
-  m_apply->setToolTip(m_armed ? tr("Locked while armed") : QString());
+  for (QPushButton *b : m_applyButtons) {
+    b->setEnabled(m_connected && !m_busy && !m_armed);
+    b->setToolTip(m_armed ? tr("Locked while armed") : QString());
+  }
 }
 
 void PreflightWidget::setArmed(bool armed) {
@@ -474,7 +637,9 @@ void PreflightWidget::setArmed(bool armed) {
   updateApplyEnabled();
 }
 
-QString PreflightWidget::applyToolTip() const { return m_apply->toolTip(); }
+QString PreflightWidget::applyToolTip() const {
+  return m_applyButtons.value(0)->toolTip();
+}
 
 void PreflightWidget::setBusy(bool busy) {
   m_busy = busy;
@@ -496,11 +661,9 @@ void PreflightWidget::syncFromVehicle() {
     return;
   const bool ready =
       params::routeFor(m_params->client().state()) == params::Route::Params;
-  m_note->setText(
-      ready
-          ? tr("The vehicle's own preflight limits. A check switched off here "
-               "is not run before an arm.")
-          : tr("Connect to a vehicle with parameters to change these."));
+  setNote(ready ? tr("The vehicle's own values. A check switched off here is "
+                     "not run before an arm.")
+                : tr("Connect to a vehicle with parameters to change these."));
   if (!ready)
     return;
   const auto &cat = m_params->catalog();

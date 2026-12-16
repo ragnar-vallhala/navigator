@@ -32,6 +32,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
+#include <QToolButton>
 #include <QThread>
 
 extern "C" {
@@ -181,6 +182,8 @@ private slots:
   void manualItemsHoldTheVerdictUntilTicked();
   void manualTicksClearOnANewLinkAndAfterADisarm();
   void anEditedListIsKept();
+  void everyRowOpensItsOwnSettings();
+  void anOptionalCheckOrItemDoesNotHoldReadyBack();
   void initTestCase();
   void init();
 };
@@ -482,6 +485,46 @@ void TstPreflightWidget::anEditedListIsKept() {
   again.setManualItems({}); // none at all is a choice too
   PreflightWidget empty;
   QVERIFY(empty.manualItems().isEmpty());
+}
+
+void TstPreflightWidget::everyRowOpensItsOwnSettings() {
+  PreflightWidget w;
+  w.setChecks(oneCheck(preflight::Status::Pass));
+  w.show();
+  QVERIFY(!w.drawer(QStringLiteral("imu"))->isVisible());
+  w.drawer(QStringLiteral("imu"))
+      ->parentWidget()
+      ->findChild<QToolButton *>()
+      ->click();
+  QVERIFY(w.drawer(QStringLiteral("imu"))->isVisible());
+  // the link and the FC's answer cannot be waved through
+  QVERIFY(!w.requiredBox(QStringLiteral("link")));
+  QVERIFY(!w.requiredBox(QStringLiteral("fcarm")));
+  QVERIFY(w.requiredBox(QStringLiteral("imu"))->isChecked());
+  QVERIFY(!w.requiredBox(QStringLiteral("gps"))->isChecked());
+}
+
+void TstPreflightWidget::anOptionalCheckOrItemDoesNotHoldReadyBack() {
+  {
+    PreflightWidget w;
+    w.setManualItems({QStringLiteral("props")});
+    w.setChecks(oneCheck(preflight::Status::Fail));
+    QCOMPARE(w.bannerText(), QStringLiteral("Not ready"));
+    w.setCheckOptional(QStringLiteral("imu"), true);
+    QCOMPARE(w.bannerText(), QStringLiteral("Confirm 1 checklist item"));
+    w.setItemOptional(QStringLiteral("props"), true);
+    // the failed optional check is still worth a look
+    QCOMPARE(w.bannerText(), QStringLiteral("Check the warnings"));
+  }
+  PreflightWidget again; // the choice is kept
+  QVERIFY(!again.requiredBox(QStringLiteral("imu"))->isChecked());
+  QCOMPARE(again.manualPending(), 0);
+
+  // a GPS asked for and never heard is unknown, not fine
+  QVector<preflight::Check> gps = {preflight::checkGps(VehicleState{}, 5000)};
+  preflight::applyOptional(gps, {});
+  QCOMPARE(gps[0].status, preflight::Status::Unknown);
+  QVERIFY(gps[0].required);
 }
 
 QTEST_MAIN(TstPreflightWidget)
