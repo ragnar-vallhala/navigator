@@ -2,7 +2,9 @@
 
 ## Release status
 
-There is no packaged release. The repository has no git tags, locally or on the remote. `project(Navigator VERSION 0.9.0)` in `navigator/CMakeLists.txt` sets the compiled-in version string, but no installer, archive or binary is published from this repository. You build from source. The `stable` branch exists and is meant to carry releases (see Branches below), but a branch is not a release artifact.
+v0.9.0 is released, with a Linux x86_64 AppImage, a Windows x64 installer and a signed macOS arm64 disk image. Download them from [navrobotec.in/download](https://navrobotec.in/download); the files and their `SHA256SUMS` are served from `get.navrobotec.in`. The Linux and macOS packages include the simulator; the Windows installer does not.
+
+A pushed `v*` tag runs `.github/workflows/release.yml`, which builds the three packages into a draft GitHub release; a person publishes it and the website fetches it. The tag must match `project(Navigator VERSION ...)` in `navigator/CMakeLists.txt`. The rest of this chapter is about building from source.
 
 ## What you need
 
@@ -35,12 +37,12 @@ Even with `NAVIGATOR_SITL=ON`, a missing SDK is only a CMake warning ("SITL feat
 
 ## The simulator needs a firmware release
 
-Navigator contains no firmware and no physics. The simulator is a shared library, `libvayu_sitl`, built in the separate `vayu` repository and loaded at run time. Navigator compiles against two of its headers. The root `README.md` gives the fetch command; CI pins v0.7.1.
+Navigator contains no firmware and no physics. The simulator is a shared library, `libvayu_sitl`, built in the separate `vayu` repository and loaded at run time. Navigator compiles against two of its headers. The root `README.md` gives the fetch command; CI pins v0.7.3.
 
 ```
-gh release download v0.7.1 --repo ragnar-vallhala/vayu \
-    --pattern 'vayu-sitl-sdk-v0.7.1-linux-x86_64.tar.gz'
-tar xzf vayu-sitl-sdk-v0.7.1-linux-x86_64.tar.gz
+gh release download v0.7.3 --repo ragnar-vallhala/vayu \
+    --pattern 'vayu-sitl-sdk-v0.7.3-linux-x86_64.tar.gz'
+tar xzf vayu-sitl-sdk-v0.7.3-linux-x86_64.tar.gz
 ```
 
 The `vayu` repository is private, so the download needs a GitHub login with access. At run time the module is searched for in this order: `$VAYU_SITL_MODULE`, beside the executable, `../lib` from the executable, then sibling `build_sitl_rtos` and `build_sitl` directories. A module with a different ABI version is refused at load.
@@ -85,7 +87,7 @@ Changes reach `main` by pull request. A release is a pull request from `main` to
 
 Gap: no document says which Qt6 versions are supported; CI uses whatever the Ubuntu runner provides.
 
-Gap: nothing describes an install step (`cmake --install`) or packaging; none is defined in the CMake files read.
+Gap: there is no `cmake --install` step. Packaging is done by scripts under `tools/`, called from `release.yml`.
 
 ## Sources
 
@@ -96,11 +98,11 @@ Gap: nothing describes an install step (`cmake --install`) or packaging; none is
 
 ## Checked against the code
 
-- No tags locally or on the remote -> `git tag -l` and `git ls-remote --tags origin` both empty
+- Release packages and tag trigger -> .github/workflows/release.yml, tag `v0.9.0`
 - Requirements and options -> navigator/CMakeLists.txt
 - `NAVIGATOR_FETCH_ADS` default ON -> navigator/tools/workspace_mock/CMakeLists.txt
 - 44 test targets, with conditions -> navigator/tests/CMakeLists.txt
 - Module search order -> navigator/src/vsim/SitlModule.cpp, comment in navigator/CMakeLists.txt
-- CI jobs, pinned v0.7.1 -> .github/workflows/ci.yml
+- CI jobs, pinned v0.7.3 -> .github/workflows/ci.yml
 - Commit rules -> tools/dev/lint_commits.sh
 - Windows job uses `-DNAVIGATOR_SITL=OFF` -> .github/workflows/ci.yml

@@ -10,7 +10,7 @@ Navigator links no firmware. It compiles against the SDK headers (`vayu_sitl_abi
 
 ## What the firmware release provides
 
-The README section "The simulator needs a firmware release" says nothing here builds firmware. The `vayu` repository ships a release asset (CI builds against v0.3.0; a rolling `sitl-sdk-latest` also exists). The README example downloads `vayu-sitl-sdk-v0.3.0-linux-x86_64.tar.gz`, which unpacks to `./vayu-sitl-sdk/`. The repository is private, so the download needs a GitHub login with access. The README names two runtime files:
+The README section "The simulator needs a firmware release" says nothing here builds firmware. The `vayu` repository ships a release asset (CI builds against v0.7.3; a rolling `sitl-sdk-latest` also exists). The README example downloads `vayu-sitl-sdk-v0.7.3-linux-x86_64.tar.gz`, which unpacks to `./vayu-sitl-sdk/`. The repository is private, so the download needs a GitHub login with access. The README names two runtime files:
 
 - `lib/libvayu_sitl.so`, loaded by the app.
 - `bin/vayu_sitl_rtos`, used by the headless SDK and the autotuner (Chapter 8), found through `$VAYU_SITL_RTOS_BIN`.
@@ -64,7 +64,7 @@ Placement waits for collision. A reset or a "place vehicle" request is held (`m_
 
 Gap: the ABI version number and the contents of the release (beyond the files the README names) are defined by the firmware repository, not this one.
 
-Gap: the README shows only a Linux x86_64 asset; the repository does not say which release assets exist for Windows.
+Gap: the README example fetches the Linux x86_64 asset. The release workflow also uses a macOS arm64 asset. There is no Windows asset, so there is no simulator on Windows.
 
 `gcs-architecture.md` section 5 is out of date. It describes a linked `libvayu_sitl_core` started with `vayu_sitl_start`, a child process `vsim_d` started with `posix_spawnp`, and a pose FIFO at 60 Hz. The code has no `posix_spawn` call and no `vsim_d` launch. The engine is loaded with `QLibrary`, and pose comes from `get_pose`; the FIFO exists only in attach mode. The CMake option text says "needs a POSIX host", but the SITL block links `winmm` on Windows and `SimWorker` has a Windows branch.
 
