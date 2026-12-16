@@ -16,9 +16,11 @@
  */
 #pragma once
 
-// PreflightWidget.h — the preflight checklist: one row per check with its
-// status and the measured value, and a verdict banner on top. The rules live in
-// core/Preflight.h; this only shows them. Below the list a collapsed Settings
+// PreflightWidget.h — the preflight checklist, laid out like Mission Planner's:
+// one coloured row per item with a tick box. Automatic rows show a measured
+// value and tick themselves when it passes (the rules live in core/Preflight.h);
+// manual rows are things only the pilot can see, ticked by hand, and the list of
+// them is the user's to edit. Below the list a collapsed Settings
 // section holds the vehicle's preflight limits and which switchable checks run
 // (navlink PRE_* parameters): it shows the vehicle's values and writes them back
 // through ParamApplier as one apply.
@@ -33,6 +35,7 @@ class QCheckBox;
 class QDoubleSpinBox;
 class QLabel;
 class QFrame;
+class QHBoxLayout;
 class QPushButton;
 class QScrollArea;
 class QSpinBox;
@@ -55,7 +58,15 @@ public:
   void setChecks(const QVector<preflight::Check> &checks);
 
   preflight::Verdict verdict() const { return m_verdict; }
-  int rowCount() const { return m_rowCount; }
+  int rowCount() const { return m_rowCount; } // automatic rows
+
+  // The pilot's own items. Saved in the settings; blank lines are dropped.
+  static QStringList defaultManualItems();
+  QStringList manualItems() const { return m_manualItems; }
+  void setManualItems(const QStringList &items);
+  // Items not ticked yet, and untick everything.
+  int manualPending() const;
+  void resetManual();
 
   // The vehicle's parameters: the settings show its values and Apply writes them.
   void setParams(params::ParamService *svc);
@@ -68,6 +79,9 @@ public:
   void setArmed(bool armed);
 
   // For tests.
+  QCheckBox *manualBox(int i) const { return m_manualBoxes.value(i); }
+  QCheckBox *autoBox(const QString &id) const;
+  QString bannerText() const;
   QString disabledBannerText() const;
   bool disabledBannerVisible() const;
   QCheckBox *checkBox(uint16_t bit) const;
@@ -85,6 +99,9 @@ private:
   void setBusy(bool busy);
   void updateApplyEnabled();
   void buildSettings(QVBoxLayout *lay);
+  void buildManualRows();
+  void refreshBanner();
+  void editManualItems();
 
   params::ParamService *m_params = nullptr;
   params::ParamApplier *m_applier = nullptr;
@@ -109,8 +126,9 @@ private:
 
   struct Row {
     QString id;
-    QFrame *dot = nullptr;
+    QFrame *frame = nullptr;
     QLabel *text = nullptr;
+    QCheckBox *tick = nullptr;
   };
   void fillRow(const Row &r, const preflight::Check &c) const;
 
@@ -120,5 +138,8 @@ private:
   QVector<Row> m_rowWidgets;
   int m_rowCount = 0;
   QString m_signature;
+  QStringList m_manualItems;
+  QVector<QCheckBox *> m_manualBoxes;
+  QVBoxLayout *m_manualRows = nullptr;
   preflight::Verdict m_verdict = preflight::Verdict::NotReady;
 };

@@ -27,32 +27,62 @@
 #include <QBrush>
 #include <QCheckBox>
 #include <QColor>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSettings>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
 namespace {
 
-const char *colourFor(preflight::Status s) {
+const char *const kItemsKey = "preflight/manualItems";
+
+// Row fills. Dark enough for white text on the app's theme.
+const char *fillFor(preflight::Status s) {
   switch (s) {
   case preflight::Status::Pass:
-    return "#4CAF50";
+    return "#245C32";
   case preflight::Status::Warn:
-    return "#E5A50A";
+    return "#6E5300";
   case preflight::Status::Fail:
-    return "#E5534B";
+    return "#7D2B28";
   case preflight::Status::Info:
-    return "#7A8594";
+    return "#2F3540";
   case preflight::Status::Unknown:
     break;
   }
-  return "#5C6672";
+  return "#434B57";
+}
+
+// One checklist row: the text on the left, the tick box on the right.
+QFrame *makeRow(QWidget *parent, QLabel **text, QCheckBox **tick) {
+  auto *row = new QFrame(parent);
+  row->setObjectName(QStringLiteral("preflightRow"));
+  auto *h = new QHBoxLayout(row);
+  h->setContentsMargins(8, 3, 8, 3);
+  h->setSpacing(8);
+  *text = new QLabel(row);
+  (*text)->setWordWrap(true);
+  (*text)->setTextFormat(Qt::RichText);
+  (*text)->setStyleSheet(QStringLiteral("color:white;"));
+  h->addWidget(*text, 1);
+  *tick = new QCheckBox(row);
+  h->addWidget(*tick);
+  return row;
+}
+
+void paintRow(QFrame *row, const char *fill) {
+  row->setStyleSheet(QStringLiteral("QFrame#preflightRow { background: %1; "
+                                    "border-radius: 3px; }")
+                         .arg(QString::fromLatin1(fill)));
 }
 
 QString bannerColour(preflight::Verdict v) {
@@ -123,15 +153,38 @@ PreflightWidget::PreflightWidget(QWidget *parent) : QWidget(parent) {
   auto *rowsHost = new QWidget(inner);
   m_rows = new QVBoxLayout(rowsHost);
   m_rows->setContentsMargins(0, 0, 0, 0);
-  m_rows->setSpacing(8);
+  m_rows->setSpacing(2);
   m_rows->addStretch(1);
+  outer->setSpacing(2);
   outer->addWidget(rowsHost);
+
+  auto *manualHost = new QWidget(inner);
+  m_manualRows = new QVBoxLayout(manualHost);
+  m_manualRows->setContentsMargins(0, 0, 0, 0);
+  m_manualRows->setSpacing(2);
+  outer->addWidget(manualHost);
+
+  auto *buttons = new QHBoxLayout;
+  auto *reset = new QPushButton(tr("Untick all"), inner);
+  auto *edit = new QPushButton(tr("Edit checklist…"), inner);
+  buttons->addStretch(1);
+  buttons->addWidget(reset);
+  buttons->addWidget(edit);
+  outer->addLayout(buttons);
+  connect(reset, &QPushButton::clicked, this, [this] { resetManual(); });
+  connect(edit, &QPushButton::clicked, this, [this] { editManualItems(); });
+
   buildSettings(outer);
   outer->addStretch(1);
   scroll->setWidget(inner);
   lay->addWidget(scroll, 1);
 
   setMinimumSize(200, 140);
+  const QSettings st;
+  m_manualItems = st.contains(QLatin1String(kItemsKey))
+                      ? st.value(QLatin1String(kItemsKey)).toStringList()
+                      : defaultManualItems();
+  buildManualRows();
   setChecks({}); // nothing judged yet: not ready
 }
 
@@ -146,12 +199,7 @@ void PreflightWidget::setChecks(const QVector<preflight::Check> &checks) {
 
   m_verdict = checks.isEmpty() ? preflight::Verdict::NotReady
                                : preflight::verdict(checks);
-  m_banner->setText(preflight::verdictText(m_verdict));
-  m_banner->setStyleSheet(
-      QStringLiteral(
-          "QLabel { background: %1; color: white; font-weight: bold; "
-          "border-radius: 4px; padding: 4px; }")
-          .arg(bannerColour(m_verdict)));
+  refreshBanner();
 
   // Same checks as before, only their values moved: update the rows where they
   // are. Rebuilding them shrinks the scroll area for a moment and the view
@@ -174,37 +222,129 @@ void PreflightWidget::setChecks(const QVector<preflight::Check> &checks) {
   m_rowWidgets.clear();
   m_rowCount = 0;
   for (const preflight::Check &c : checks) {
-    auto *row = new QWidget;
-    auto *h = new QHBoxLayout(row);
-    h->setContentsMargins(0, 0, 0, 0);
-    h->setSpacing(8);
-
-    auto *dot = new QFrame(row);
-    dot->setFixedSize(12, 12);
-    h->addWidget(dot, 0, Qt::AlignTop);
-
-    auto *text = new QLabel(row);
-    text->setWordWrap(true);
-    text->setTextFormat(Qt::RichText);
-    h->addWidget(text, 1);
-
-    const Row r{c.id, dot, text};
+    Row r;
+    r.id = c.id;
+    r.frame = makeRow(nullptr, &r.text, &r.tick);
+    // Ticked by the measurement, never by hand.
+    r.tick->setAttribute(Qt::WA_TransparentForMouseEvents);
+    r.tick->setFocusPolicy(Qt::NoFocus);
     fillRow(r, c);
     m_rowWidgets.push_back(r);
-    m_rows->insertWidget(m_rowCount++, row);
+    m_rows->insertWidget(m_rowCount++, r.frame);
   }
 }
 
 void PreflightWidget::fillRow(const Row &r, const preflight::Check &c) const {
-  r.dot->setStyleSheet(
-      QStringLiteral("QFrame { background: %1; border-radius: 6px; }")
-          .arg(QString::fromLatin1(colourFor(c.status))));
-  r.text->setText(
-      QStringLiteral("<b>%1</b>%2<br><span style=\"color:#9AA4B2\">%3</span>")
-          .arg(c.name.toHtmlEscaped(),
-               c.required ? QString() : QObject::tr(" (optional)"),
-               c.detail.toHtmlEscaped()));
+  paintRow(r.frame, fillFor(c.status));
+  r.tick->setChecked(c.status == preflight::Status::Pass);
+  r.text->setText(QStringLiteral("<b>%1</b>%2: %3")
+                      .arg(c.name.toHtmlEscaped(),
+                           c.required ? QString() : QObject::tr(" (optional)"),
+                           c.detail.toHtmlEscaped()));
   r.text->setToolTip(c.detail);
+}
+
+QCheckBox *PreflightWidget::autoBox(const QString &id) const {
+  for (const Row &r : m_rowWidgets)
+    if (r.id == id)
+      return r.tick;
+  return nullptr;
+}
+
+QStringList PreflightWidget::defaultManualItems() {
+  return {tr("Propellers fitted and tight"), tr("Frame and arms tight"),
+          tr("Battery strapped down"),       tr("Antennas secured"),
+          tr("Transmitter switches set"),    tr("Flying area clear")};
+}
+
+void PreflightWidget::buildManualRows() {
+  while (QLayoutItem *it = m_manualRows->takeAt(0)) {
+    delete it->widget();
+    delete it;
+  }
+  m_manualBoxes.clear();
+  for (const QString &item : m_manualItems) {
+    QLabel *text = nullptr;
+    QCheckBox *tick = nullptr;
+    QFrame *row = makeRow(nullptr, &text, &tick);
+    text->setText(item.toHtmlEscaped());
+    tick->setAccessibleName(item);
+    paintRow(row, fillFor(preflight::Status::Fail));
+    connect(tick, &QCheckBox::toggled, this, [this, row](bool on) {
+      paintRow(row,
+               fillFor(on ? preflight::Status::Pass : preflight::Status::Fail));
+      refreshBanner();
+    });
+    m_manualBoxes.push_back(tick);
+    m_manualRows->addWidget(row);
+  }
+  refreshBanner();
+}
+
+void PreflightWidget::setManualItems(const QStringList &items) {
+  QStringList clean;
+  for (const QString &i : items)
+    if (!i.trimmed().isEmpty())
+      clean << i.trimmed();
+  m_manualItems = clean;
+  QSettings().setValue(QLatin1String(kItemsKey), clean);
+  buildManualRows();
+}
+
+int PreflightWidget::manualPending() const {
+  int n = 0;
+  for (const QCheckBox *b : m_manualBoxes)
+    if (!b->isChecked())
+      ++n;
+  return n;
+}
+
+void PreflightWidget::resetManual() {
+  for (QCheckBox *b : m_manualBoxes)
+    b->setChecked(false);
+}
+
+// The measured verdict first; with it clear, the items still to confirm.
+void PreflightWidget::refreshBanner() {
+  preflight::Verdict v = m_verdict;
+  QString text = preflight::verdictText(v);
+  const int pending = manualPending();
+  if (v != preflight::Verdict::NotReady && pending > 0) {
+    v = preflight::Verdict::Caution;
+    text = pending == 1 ? tr("Confirm 1 checklist item")
+                        : tr("Confirm %1 checklist items").arg(pending);
+  }
+  m_banner->setText(text);
+  m_banner->setStyleSheet(
+      QStringLiteral(
+          "QLabel { background: %1; color: white; font-weight: bold; "
+          "border-radius: 4px; padding: 4px; }")
+          .arg(bannerColour(v)));
+}
+
+QString PreflightWidget::bannerText() const { return m_banner->text(); }
+
+void PreflightWidget::editManualItems() {
+  QDialog d(this);
+  d.setWindowTitle(tr("Edit checklist"));
+  auto *lay = new QVBoxLayout(&d);
+  lay->addWidget(new QLabel(tr("Your own items, one per line."), &d));
+  auto *edit = new QPlainTextEdit(m_manualItems.join(QLatin1Char('\n')), &d);
+  lay->addWidget(edit);
+  auto *bb =
+      new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel |
+                               QDialogButtonBox::RestoreDefaults,
+                           &d);
+  lay->addWidget(bb);
+  connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+  connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+  connect(bb->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked,
+          edit, [edit] {
+            edit->setPlainText(defaultManualItems().join(QLatin1Char('\n')));
+          });
+  d.resize(360, 300);
+  if (d.exec() == QDialog::Accepted)
+    setManualItems(edit->toPlainText().split(QLatin1Char('\n')));
 }
 
 void PreflightWidget::buildSettings(QVBoxLayout *lay) {
@@ -314,6 +454,8 @@ void PreflightWidget::setParams(params::ParamService *svc) {
 }
 
 void PreflightWidget::setConnected(bool connected) {
+  if (connected && !m_connected)
+    resetManual(); // a new link may be a new craft
   m_connected = connected;
   updateApplyEnabled();
 }
@@ -326,6 +468,8 @@ void PreflightWidget::updateApplyEnabled() {
 void PreflightWidget::setArmed(bool armed) {
   if (armed == m_armed)
     return;
+  if (!armed)
+    resetManual(); // the flight is over: check again before the next
   m_armed = armed;
   updateApplyEnabled();
 }

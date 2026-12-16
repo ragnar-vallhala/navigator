@@ -31,6 +31,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSettings>
 #include <QThread>
 
 extern "C" {
@@ -176,6 +177,12 @@ private slots:
   void theStatusBarLineStandsApartFromThePanel();
   void theStatusBarNamesTheRealProtocolAndKeys();
   void aScrolledViewStaysPutWhileValuesUpdate();
+  void aRowTicksItselfOnlyOnAPass();
+  void manualItemsHoldTheVerdictUntilTicked();
+  void manualTicksClearOnANewLinkAndAfterADisarm();
+  void anEditedListIsKept();
+  void initTestCase();
+  void init();
 };
 
 void TstPreflightWidget::showsTheDefaultLimitsBeforeAVehicleReports() {
@@ -407,6 +414,74 @@ void TstPreflightWidget::theStatusBarLineStandsApartFromThePanel() {
   QVERIFY(bar.checksLine().contains(QLatin1String("unknown")));
   bar.setChecksLine(QString());
   QVERIFY(!bar.checksLineVisible());
+}
+
+// The checklist is saved in the settings: keep the test's out of the user's.
+void TstPreflightWidget::initTestCase() {
+  QCoreApplication::setOrganizationName(QStringLiteral("navigator-test"));
+  QCoreApplication::setApplicationName(QStringLiteral("tst_preflight_widget"));
+}
+
+void TstPreflightWidget::init() { QSettings().clear(); }
+
+static QVector<preflight::Check> oneCheck(preflight::Status s) {
+  preflight::Check c;
+  c.id = QStringLiteral("imu");
+  c.name = QStringLiteral("IMU");
+  c.status = s;
+  return {c};
+}
+
+void TstPreflightWidget::aRowTicksItselfOnlyOnAPass() {
+  PreflightWidget w;
+  using S = preflight::Status;
+  for (S s : {S::Pass, S::Warn, S::Fail, S::Unknown, S::Info}) {
+    w.setChecks(oneCheck(s));
+    QCOMPARE(w.autoBox(QStringLiteral("imu"))->isChecked(), s == S::Pass);
+  }
+}
+
+void TstPreflightWidget::manualItemsHoldTheVerdictUntilTicked() {
+  PreflightWidget w;
+  w.setManualItems({QStringLiteral("props"), QStringLiteral("straps")});
+  w.setChecks(oneCheck(preflight::Status::Pass));
+  QCOMPARE(w.bannerText(), QStringLiteral("Confirm 2 checklist items"));
+  w.manualBox(0)->setChecked(true);
+  QCOMPARE(w.bannerText(), QStringLiteral("Confirm 1 checklist item"));
+  w.manualBox(1)->setChecked(true);
+  QCOMPARE(w.bannerText(), QStringLiteral("Ready to arm"));
+  // ticks never outrank a failed measurement
+  w.setChecks(oneCheck(preflight::Status::Fail));
+  QCOMPARE(w.bannerText(), QStringLiteral("Not ready"));
+}
+
+void TstPreflightWidget::manualTicksClearOnANewLinkAndAfterADisarm() {
+  PreflightWidget w;
+  w.setConnected(true);
+  w.manualBox(0)->setChecked(true);
+  w.setArmed(true);
+  QVERIFY(w.manualBox(0)->isChecked()); // arming keeps them
+  w.setArmed(false);
+  QVERIFY(!w.manualBox(0)->isChecked());
+  w.manualBox(0)->setChecked(true);
+  w.setConnected(true); // the same link
+  QVERIFY(w.manualBox(0)->isChecked());
+  w.setConnected(false);
+  w.setConnected(true);
+  QVERIFY(!w.manualBox(0)->isChecked());
+}
+
+void TstPreflightWidget::anEditedListIsKept() {
+  {
+    PreflightWidget w;
+    QCOMPARE(w.manualItems(), PreflightWidget::defaultManualItems());
+    w.setManualItems({QStringLiteral(" props "), QString()});
+  }
+  PreflightWidget again;
+  QCOMPARE(again.manualItems(), QStringList{QStringLiteral("props")});
+  again.setManualItems({}); // none at all is a choice too
+  PreflightWidget empty;
+  QVERIFY(empty.manualItems().isEmpty());
 }
 
 QTEST_MAIN(TstPreflightWidget)
