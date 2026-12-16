@@ -21,6 +21,7 @@
 
 #include "../../core/Theme.h"
 #include "../../vsim/ProceduralWorld.h"
+#include "core/ui/ButtonIcons.h"
 
 #include <QAbstractSpinBox>
 #include <QCheckBox>
@@ -280,9 +281,11 @@ void WorldEditorWidget::buildUi() {
   {
     auto *row = new QHBoxLayout();
     auto *save = new ui::GhostButton(tr("Save…"), this);
+    ui::setButtonIcon(save, ui::Icon::Save);
     save->setToolTip(tr("Export the world (environment + obstacles) to a "
                         "portable .vworld file."));
     auto *load = new ui::GhostButton(tr("Load…"), this);
+    ui::setButtonIcon(load, ui::Icon::FolderOpen);
     load->setToolTip(tr("Import a .vworld file."));
     row->addWidget(save);
     row->addWidget(load);
@@ -353,6 +356,7 @@ void WorldEditorWidget::buildTerrainSection(QVBoxLayout *root) {
          "trees that the simulator collides with. If you have placed "
          "obstacles yourself you are asked before they are replaced."));
   resetBtn_ = new ui::GhostButton(tr("Reset"), body);
+  ui::setButtonIcon(resetBtn_, ui::Icon::Reset);
   resetBtn_->setToolTip(tr("Put the terrain knobs back to the preset's own "
                            "values (your obstacles are kept)."));
   resetBtn_->setEnabled(false);
@@ -362,8 +366,10 @@ void WorldEditorWidget::buildTerrainSection(QVBoxLayout *root) {
   procSeed_->setValue(static_cast<int>(cfg_.proceduralSeed));
   procSeed_->setToolTip(tr("Random seed: the same seed gives the same world."));
   diceBtn_ = new ui::GhostButton(tr("New seed"), body);
+  ui::setButtonIcon(diceBtn_, ui::Icon::Dice);
   diceBtn_->setToolTip(tr("Pick a random seed and rebuild the world."));
   undoBtn_ = new ui::GhostButton(tr("Undo"), body);
+  ui::setButtonIcon(undoBtn_, ui::Icon::Undo);
   undoBtn_->setToolTip(tr("Go back one step after a preset or seed change."));
   undoBtn_->setEnabled(false);
 
@@ -385,10 +391,12 @@ void WorldEditorWidget::buildTerrainSection(QVBoxLayout *root) {
     // Saved worlds: listed in the preset picker after the built-ins.
     auto *prow = new QHBoxLayout();
     savePresetBtn_ = new ui::GhostButton(tr("Save as preset…"), body);
+    ui::setButtonIcon(savePresetBtn_, ui::Icon::Save);
     savePresetBtn_->setToolTip(
         tr("Save the current world under a name; it is then listed in the "
            "World picker after the built-ins."));
     delPresetBtn_ = new ui::GhostButton(tr("Delete preset"), body);
+    ui::setButtonIcon(delPresetBtn_, ui::Icon::Trash);
     delPresetBtn_->setToolTip(
         tr("Delete the selected user preset (built-in presets cannot be "
            "deleted)."));
@@ -1351,9 +1359,11 @@ void WorldEditorWidget::buildWorldMeshSection(QVBoxLayout *root) {
   {
     auto *row = new QHBoxLayout();
     auto *imp = new ui::GhostButton(tr("Import…"), body);
+    ui::setButtonIcon(imp, ui::Icon::Import);
     imp->setToolTip(tr("Import a world mesh (.glb/.gltf/.obj/.stl/.blend). "
                        "Rendered now; collision is a later phase."));
     auto *clr = new ui::DangerButton(tr("Clear"), body);
+    ui::setButtonIcon(clr, ui::Icon::Clear);
     connect(imp, &QPushButton::clicked, this,
             &WorldEditorWidget::onImportWorldMesh);
     connect(clr, &QPushButton::clicked, this,
@@ -1598,10 +1608,14 @@ void WorldEditorWidget::buildObstacleSection(QVBoxLayout *root) {
 
   {
     auto *btns = new QHBoxLayout();
-    auto *addBox = new ui::GhostButton(tr("+ Box"));
-    auto *addSph = new ui::GhostButton(tr("+ Sphere"));
-    auto *addCyl = new ui::GhostButton(tr("+ Cyl"));
+    auto *addBox = new ui::GhostButton(tr("Box"));
+    ui::setButtonIcon(addBox, ui::Icon::Plus);
+    auto *addSph = new ui::GhostButton(tr("Sphere"));
+    ui::setButtonIcon(addSph, ui::Icon::Plus);
+    auto *addCyl = new ui::GhostButton(tr("Cyl"));
+    ui::setButtonIcon(addCyl, ui::Icon::Plus);
     auto *del = new ui::DangerButton(tr("Remove"));
+    ui::setButtonIcon(del, ui::Icon::Trash);
     connect(addBox, &QPushButton::clicked, this,
             [this] { onAddObstacle(vsim::Obstacle::Box); });
     connect(addSph, &QPushButton::clicked, this,

@@ -113,7 +113,8 @@ private slots:
   }
 
   void iconTintsByState() {
-    const QIcon icon = ui::icon(ui::Icon::Plus, {Qt::red, Qt::blue, Qt::green});
+    const QIcon icon =
+        ui::icon(ui::Icon::Plus, {Qt::red, Qt::blue, Qt::green, Qt::yellow});
     QVERIFY(!icon.isNull());
     auto colour = [&icon](QIcon::Mode mode) {
       return ink(icon.pixmap(QSize(48, 48), 1.0, mode).toImage());
@@ -122,6 +123,9 @@ private slots:
     QCOMPARE(colour(QIcon::Disabled), QColor(Qt::blue));
     QCOMPARE(colour(QIcon::Selected), QColor(Qt::green));
     QCOMPARE(colour(QIcon::Active), QColor(Qt::green));
+    QCOMPARE(ink(icon.pixmap(QSize(48, 48), 1.0, QIcon::Normal, QIcon::On)
+                     .toImage()),
+             QColor(Qt::yellow));
   }
 
   void themeTintIsTheDefault() {

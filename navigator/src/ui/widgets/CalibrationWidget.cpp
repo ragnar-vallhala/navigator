@@ -21,6 +21,7 @@
 #include "navlink_msgs.h"
 #include "core/Theme.h"
 #include "core/ui/Buttons.h"
+#include "core/ui/ButtonIcons.h"
 
 #include <QDateTime>
 #include <QGroupBox>
@@ -174,6 +175,7 @@ CalibrationWidget::CalibrationWidget(QWidget *parent) : QWidget(parent) {
   footerLayout->addStretch();
 
   m_cancelBtn = new ui::DangerButton(tr("CANCEL"), this);
+  ui::setButtonIcon(m_cancelBtn, ui::Icon::Close);
   m_cancelBtn->setFixedSize(120, 40);
   m_cancelBtn->setToolTip(tr("Abort the running calibration"));
   m_cancelBtn->setVisible(false);
@@ -182,6 +184,7 @@ CalibrationWidget::CalibrationWidget(QWidget *parent) : QWidget(parent) {
   footerLayout->addWidget(m_cancelBtn);
 
   m_startBtn = new ui::SuccessButton(tr("START CALIBRATION"), this);
+  ui::setButtonIcon(m_startBtn, ui::Icon::Play);
   m_startBtn->setFixedSize(200, 40);
   m_startBtn->setToolTip(tr("Begin calibrating the selected sensor"));
   connect(m_startBtn, &QPushButton::clicked, this,

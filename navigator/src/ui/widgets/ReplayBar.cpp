@@ -27,6 +27,7 @@
 
 #include "ReplaySource.h"
 #include "core/ui/Icons.h"
+#include "core/ui/ButtonIcons.h"
 
 namespace {
 // Palette lifted from the mockup (docs/ui-mockup/styles.css).
@@ -285,7 +286,7 @@ ReplayBar::ReplayBar(QWidget *parent) : QWidget(parent) {
 
   // Library icons, not Unicode media chars: those render off-centre in a button
   // box. Play and pause use the accent.
-  const ui::IconTint accent{Theme::kAccent, Theme::kTextDim, {}};
+  const ui::IconTint accent{Theme::kAccent, Theme::kTextDim, {}, {}};
   m_playIcon = ui::icon(ui::Icon::Play, accent);
   m_pauseIcon = ui::icon(ui::Icon::Pause, accent);
   m_toStart->setIcon(ui::icon(ui::Icon::SkipStart));
@@ -321,6 +322,7 @@ ReplayBar::ReplayBar(QWidget *parent) : QWidget(parent) {
   r1->addWidget(m_mode);
 
   m_exit = new QPushButton(tr("Exit Replay"), this);
+  ui::setButtonIcon(m_exit, ui::Icon::Exit);
   r1->addWidget(m_exit);
   v->addLayout(r1);
 

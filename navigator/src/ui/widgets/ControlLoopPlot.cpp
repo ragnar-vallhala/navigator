@@ -20,6 +20,7 @@
 #include "core/Notify.h"
 #include "core/Theme.h"
 #include "core/ui/Buttons.h"
+#include "core/ui/ButtonIcons.h"
 
 #include <QDateTime>
 #include <QDoubleValidator>
@@ -59,11 +60,13 @@ ControlLoopPlot::ControlLoopPlot(QWidget *parent) : QWidget(parent) {
 
   // Pause — freeze the four plots without disturbing the live telemetry feed.
   auto *pauseBtn = new ui::GhostButton(tr("Pause"), this);
+  ui::setButtonIcon(pauseBtn, ui::Icon::Pause);
   pauseBtn->setCheckable(true);
   pauseBtn->setToolTip(tr("Freeze the plots (telemetry keeps arriving)"));
   connect(pauseBtn, &QPushButton::toggled, this, [this, pauseBtn](bool on) {
     m_paused = on;
     pauseBtn->setText(on ? tr("Resume") : tr("Pause"));
+    ui::setButtonIcon(pauseBtn, on ? ui::Icon::Play : ui::Icon::Pause);
   });
   header->addWidget(pauseBtn);
   header->addSpacing(8);
@@ -71,6 +74,7 @@ ControlLoopPlot::ControlLoopPlot(QWidget *parent) : QWidget(parent) {
   // CSV export. Combines all four sub-graphs into one file along a
   // unified timestamp axis so they can be analysed together off-line.
   auto *exportBtn = new ui::GhostButton(tr("Export CSV"), this);
+  ui::setButtonIcon(exportBtn, ui::Icon::Export);
   exportBtn->setToolTip(
       tr("Save the currently-buffered angle / rate / output / dt traces"));
   connect(exportBtn, &QPushButton::clicked, this, [this] {

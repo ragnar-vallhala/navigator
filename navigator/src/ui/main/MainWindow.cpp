@@ -52,6 +52,7 @@
 #include "../core/Theme.h"
 #include "../core/Units.h"
 #include "../core/ui/Icons.h"
+#include "MenuIcons.h"
 #include "comm/PortArbiter.h"
 
 #include <QAction>
@@ -234,6 +235,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
             if (m_exportAction)
               m_exportAction->setText(active ? tr("Stop Log &Export")
                                              : tr("&Export Log…"));
+            if (m_exportAction)
+              m_exportAction->setIcon(
+                  menuicons::entry(active ? ui::Icon::Stop : ui::Icon::Export));
             m_logPanel->appendLog(active ? "[GCS] Exporting telemetry → " + path
                                          : "[GCS] Export stopped");
             // The engine has opened the file by now — an exported .bin is a
@@ -608,6 +612,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   m_replayToolbar->setVisible(false);
 
   installShortcuts();
+  menuicons::applyToCommands(*m_cmds); // every command exists by now
 
   // Editable shortcut overrides on top of the registry defaults (FR-UX-19–23).
   // Created after every command is registered, then load() applies any saved
@@ -843,6 +848,7 @@ void MainWindow::buildMenuBar() {
   // Open Recent Log — MRU of the last logs opened or recorded. Rebuilt every
   // time it's shown so it reflects new recordings and prunes deleted files.
   m_recentLogsMenu = fileMenu->addMenu(tr("Open &Recent Log"));
+  m_recentLogsMenu->setIcon(menuicons::entry(ui::Icon::Recent));
   m_recentLogsMenu->setToolTipsVisible(true); // show full path on hover
   connect(m_recentLogsMenu, &QMenu::aboutToShow, this,
           &MainWindow::rebuildRecentLogsMenu);
@@ -865,7 +871,7 @@ void MainWindow::buildMenuBar() {
                                   CmdContext::Always, [this] { close(); }));
 
   // ---- Navigation helper (Tools menu entries; Ctrl+1‑8 are workspaces) ----
-  // Helper: register a command, give it its icon, and add it.
+  // Helper: register a command, give it the mockup's line-icon, and add it.
   auto addNav = [&](QMenu *m, const QString &id, const QString &text,
                     const QKeySequence &key, ui::Icon icon,
                     std::function<void()> fn) {
@@ -896,21 +902,19 @@ void MainWindow::buildMenuBar() {
     QAction *arm = m_cmds->add("flight.arm", "&Arm", "Flight",
                                QKeySequence("Ctrl+Shift+A"), CmdContext::Always,
                                [this] { requestArm(); });
-    arm->setIcon(ui::icon(ui::Icon::Arm));
     flightMenu->addAction(arm);
     QAction *disarm = m_cmds->add(
         "flight.disarm", "&Disarm", "Flight", QKeySequence("Ctrl+Shift+D"),
         CmdContext::Always, [this] { requestDisarm(); });
-    disarm->setIcon(ui::icon(ui::Icon::Disarm));
     flightMenu->addAction(disarm);
   }
 
   // ---- Tools ----
   QMenu *toolsMenu = menu->addMenu("&Tools");
   addNav(toolsMenu, "nav.calibration", "&Calibration", QKeySequence("Ctrl+7"),
-         ui::Icon::Calibration, [this] { showCalibration(); });
+         ui::Icon::Calib, [this] { showCalibration(); });
   addNav(toolsMenu, "nav.gyronotch", "&Gyro Notch", QKeySequence("Ctrl+9"),
-         ui::Icon::GyroNotch, [this] { showGyroNotch(); });
+         ui::Icon::Control, [this] { showGyroNotch(); });
 #ifdef NAVIGATOR_HAS_SITL
   toolsMenu->addSeparator();
   toolsMenu->addAction(m_cmds->add(
@@ -2403,6 +2407,7 @@ void MainWindow::rebuildRecentLogsMenu() {
   }
   m_recentLogsMenu->addSeparator();
   QAction *clear = m_recentLogsMenu->addAction(tr("Clear Recent Logs"));
+  clear->setIcon(menuicons::entry(ui::Icon::Trash));
   connect(clear, &QAction::triggered, this, [this] {
     QSettings cs;
     cs.remove(kRecentLogsKey);

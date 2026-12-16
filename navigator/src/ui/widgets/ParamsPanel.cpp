@@ -17,6 +17,7 @@
 #include "ParamsPanel.h"
 #include "ParamFileDialog.h"
 #include "ParamService.h"
+#include "core/ui/ButtonIcons.h"
 
 #include <QDateTime>
 #include <QDoubleValidator>
@@ -121,11 +122,14 @@ ParamsPanel::ParamsPanel(ParamService *svc, QWidget *parent) : QWidget(parent), 
   m_banner->setObjectName(QStringLiteral("paramsBanner"));
   m_refresh = new QPushButton(tr("Refresh"), this);
   m_refresh->setObjectName(QStringLiteral("paramsRefresh"));
+  ui::setButtonIcon(m_refresh, ui::Icon::Refresh);
   m_refresh->setToolTip(tr("Read the whole parameter table from the vehicle again"));
   m_saveFile = new QPushButton(tr("Save to file…"), this);
   m_saveFile->setObjectName(QStringLiteral("paramsSaveFile"));
+  ui::setButtonIcon(m_saveFile, ui::Icon::Save);
   m_loadFile = new QPushButton(tr("Load from file…"), this);
   m_loadFile->setObjectName(QStringLiteral("paramsLoadFile"));
+  ui::setButtonIcon(m_loadFile, ui::Icon::FolderOpen);
   bar->addWidget(m_banner, 1);
   bar->addWidget(m_refresh);
   bar->addWidget(m_saveFile);
@@ -226,6 +230,7 @@ void ParamsPanel::build() {
     if (live) {
       m_saveAll = new QPushButton(tr("Save all"), box);
       m_saveAll->setObjectName(QStringLiteral("paramsSaveAll"));
+      ui::setButtonIcon(m_saveAll, ui::Icon::Save);
       connect(m_saveAll, &QPushButton::clicked, this, [this] {
         QString why;
         if (!m_svc->commit(0, &why))

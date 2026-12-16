@@ -24,6 +24,7 @@
 #include "../../vsim/VehicleJson.h"
 #include "CollapsibleSection.h"
 #include "FlowLayout.h"
+#include "core/ui/ButtonIcons.h"
 
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -87,9 +88,11 @@ void GeometryEditorWidget::buildUi() {
   {
     auto *row = new ui::FlowLayout(); // wraps when the panel is narrow
     auto *save = new ui::GhostButton(tr("Save Vehicle…"), this);
+    ui::setButtonIcon(save, ui::Icon::Save);
     save->setToolTip(tr("Export this vehicle (mesh path, transform, mass, "
                         "inertia, motors) to a portable .vveh file."));
     auto *load = new ui::GhostButton(tr("Load Vehicle…"), this);
+    ui::setButtonIcon(load, ui::Icon::FolderOpen);
     load->setToolTip(
         tr("Import a vehicle .vveh file, e.g. from another project."));
     row->addWidget(save);
@@ -109,10 +112,12 @@ void GeometryEditorWidget::buildUi() {
     row->addItem(presetLay);
     // Separate flow items, so they wrap instead of widening the row.
     savePresetBtn_ = new ui::GhostButton(tr("Save as preset…"), this);
+    ui::setButtonIcon(savePresetBtn_, ui::Icon::Save);
     savePresetBtn_->setToolTip(
         tr("Save the current vehicle under a name; it is then listed in the "
            "Preset combo after the built-ins."));
     delPresetBtn_ = new ui::GhostButton(tr("Delete preset"), this);
+    ui::setButtonIcon(delPresetBtn_, ui::Icon::Trash);
     delPresetBtn_->setToolTip(
         tr("Delete the selected user preset (built-in presets cannot be "
            "deleted)."));
@@ -147,6 +152,7 @@ void GeometryEditorWidget::buildUi() {
     meshEdit_->setPlaceholderText(tr("STL / OBJ / PLY / glTF…"));
     meshRow->addWidget(meshEdit_, 1);
     auto *browse = new ui::GhostButton(tr("Browse"), g);
+    ui::setButtonIcon(browse, ui::Icon::FolderOpen);
     meshRow->addWidget(browse);
     v->addLayout(meshRow);
 

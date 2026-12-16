@@ -45,7 +45,7 @@ ToastOverlay *ToastOverlay::forHost(QWidget *host) {
   return new ToastOverlay(host); // parented to host → lives with it
 }
 
-void ToastOverlay::addToast(const QColor &accent, const QString &iconText,
+void ToastOverlay::addToast(const QColor &accent, ui::Icon icon,
                             const QString &text, int timeoutMs) {
   // Coalesce: if an identical toast is still alive, bump its count and restart
   // its dismiss timer instead of stacking a duplicate — bursts of the same
@@ -55,8 +55,8 @@ void ToastOverlay::addToast(const QColor &accent, const QString &iconText,
         !c->property("toastDying").toBool()) {
       const int n = c->property("toastCount").toInt() + 1;
       c->setProperty("toastCount", n);
-      if (auto *lbl = c->findChild<QLabel *>())
-        lbl->setText(iconText + text + QStringLiteral("  ×%1").arg(n));
+      if (auto *lbl = c->findChild<QLabel *>(QStringLiteral("ToastText")))
+        lbl->setText(text + QStringLiteral("  ×%1").arg(n));
       if (auto *t = c->findChild<QTimer *>())
         t->start(); // restart countdown
       c->adjustSize();
@@ -77,13 +77,18 @@ void ToastOverlay::addToast(const QColor &accent, const QString &iconText,
 
   auto *lay = new QHBoxLayout(card);
   lay->setContentsMargins(12, 9, 14, 9);
-  auto *lbl = new QLabel(iconText + text, card);
+  auto *mark = new QLabel(card);
+  mark->setPixmap(ui::iconPixmap(icon, accent, 16, devicePixelRatioF()));
+  mark->setAttribute(Qt::WA_TransparentForMouseEvents);
+  lay->addWidget(mark, 0, Qt::AlignVCenter);
+  auto *lbl = new QLabel(text, card);
+  lbl->setObjectName(QStringLiteral("ToastText"));
   lbl->setWordWrap(true);
   // The whole card subtree must be click-through, or a toast overlapping a
   // control (e.g. Exit Replay) steals the click — the card alone isn't enough,
   // the label is the deepest hit-test target.
   lbl->setAttribute(Qt::WA_TransparentForMouseEvents);
-  lay->addWidget(lbl);
+  lay->addWidget(lbl, 1);
 
   card->setProperty("toastMsg", text);
   card->setProperty("toastCount", 1);

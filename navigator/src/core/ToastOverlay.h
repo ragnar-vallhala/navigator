@@ -16,6 +16,8 @@
  */
 #pragma once
 
+#include "core/ui/Icons.h"
+
 #include <QColor>
 #include <QString>
 #include <QVector>
@@ -34,10 +36,9 @@ class ToastOverlay : public QWidget {
 public:
   explicit ToastOverlay(QWidget *host);
 
-  // Push a new toast. accent tints the card border; iconText is a short glyph
-  // prefix; text is the message; timeoutMs is the visible lifetime.
-  void addToast(const QColor &accent, const QString &iconText,
-                const QString &text, int timeoutMs);
+  // Push a new toast. accent tints the card border and the icon; text is the message; timeoutMs is the visible lifetime.
+  void addToast(const QColor &accent, ui::Icon icon, const QString &text,
+                int timeoutMs);
 
   // Get-or-create the overlay attached to a host window.
   static ToastOverlay *forHost(QWidget *host);

@@ -19,6 +19,7 @@
 #include "core/CsvExport.h"
 #include "core/Notify.h"
 #include "core/ui/Buttons.h"
+#include "core/ui/ButtonIcons.h"
 
 #include <QDateTime>
 #include <QGridLayout>
@@ -210,6 +211,7 @@ MotorStatusWidget::MotorStatusWidget(QWidget *parent) : QWidget(parent) {
   title->setStyleSheet("color: #ABB2BF; font-weight: bold; font-size: 14px;");
 
   auto *exportBtn = new ui::GhostButton(tr("Export CSV"), this);
+  ui::setButtonIcon(exportBtn, ui::Icon::Export);
   exportBtn->setToolTip(tr("Save the currently-buffered motor speed traces"));
   connect(exportBtn, &QPushButton::clicked, this, [this] {
     const QString stamp =

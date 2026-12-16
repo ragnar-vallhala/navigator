@@ -19,6 +19,7 @@
 #include "SerialManager.h"
 #include "core/ui/Buttons.h"
 #include "core/ui/Icons.h"
+#include "core/ui/ButtonIcons.h"
 
 #include <QFile>
 #include <QLineEdit>
@@ -56,8 +57,8 @@ void MainToolbar::buildContent() {
   // inputs are shown for each, instead of overloading the Port field.
   addWidget(new QLabel(" Link: ", this));
   m_transportCombo = new QComboBox(this);
-  m_transportCombo->addItem("Serial");
-  m_transportCombo->addItem("UDP");
+  m_transportCombo->addItem(ui::icon(ui::Icon::Serial), "Serial");
+  m_transportCombo->addItem(ui::icon(ui::Icon::Wifi), "UDP");
   m_transportCombo->setToolTip(
       tr("Telemetry transport: Serial (USB/UART) or UDP (the WiFi bridge)."));
   connect(m_transportCombo, &QComboBox::currentIndexChanged, this,
@@ -81,7 +82,7 @@ void MainToolbar::buildContent() {
 
   m_refreshBtn = new ui::GhostButton(QString(), this);
   m_refreshBtn->setIcon(
-      ui::icon(ui::Icon::Refresh, {Theme::kText, Theme::kTextDim, {}}));
+      ui::icon(ui::Icon::Refresh, {Theme::kText, Theme::kTextDim, {}, {}}));
   m_refreshBtn->setIconSize(QSize(18, 18));
   m_refreshBtn->setToolTip(tr("Refresh port list"));
   m_refreshBtn->setFixedWidth(32);
@@ -116,6 +117,7 @@ void MainToolbar::buildContent() {
   // Connect / Disconnect — Success colour flips to Danger on connect
   // via repolish() in setConnected().
   m_connectBtn = new ui::SuccessButton(tr("Connect"), this);
+  ui::setButtonIcon(m_connectBtn, ui::Icon::Connect);
   m_connectBtn->setToolTip(
       tr("Connect over the selected link (Serial port or UDP) — Ctrl+K."));
   connect(m_connectBtn, &QPushButton::clicked, this,
@@ -126,6 +128,7 @@ void MainToolbar::buildContent() {
 
   // ARM / DISARM — enabled by MainWindow once connected (FR-TX-02).
   m_armBtn = new ui::DangerButton(tr("ARM"), this);
+  ui::setButtonIcon(m_armBtn, ui::Icon::Arm);
   m_armBtn->setEnabled(false);
   m_armBtn->setToolTip(tr("ARM / DISARM the airframe (CMD_ARM / CMD_DISARM). "
                           "Lower the throttle before arming."));
@@ -224,6 +227,7 @@ void MainToolbar::setConnected(bool on, const QString &portLabel) {
   if (on) {
     m_connectBtn->setText(tr("Disconnect"));
     repolish(m_connectBtn, "DangerButton");
+    ui::setButtonIcon(m_connectBtn, ui::Icon::Disconnect);
     m_portCombo->setEnabled(false);
     m_baudCombo->setEnabled(false);
     if (m_transportCombo)
@@ -233,7 +237,9 @@ void MainToolbar::setConnected(bool on, const QString &portLabel) {
   } else {
     m_connectBtn->setText(tr("Connect"));
     repolish(m_connectBtn, "SuccessButton");
+    ui::setButtonIcon(m_connectBtn, ui::Icon::Connect);
     m_armBtn->setText(tr("ARM"));
+    ui::setButtonIcon(m_armBtn, ui::Icon::Arm);
     m_armBtn->setEnabled(false);
     m_portCombo->setEnabled(true);
     m_baudCombo->setEnabled(true);
@@ -268,8 +274,10 @@ void MainToolbar::setArmEnabled(bool on) {
 }
 
 void MainToolbar::setArmState(bool armed) {
-  if (m_armBtn)
+  if (m_armBtn) {
     m_armBtn->setText(armed ? tr("DISARM") : tr("ARM"));
+    ui::setButtonIcon(m_armBtn, armed ? ui::Icon::Disarm : ui::Icon::Arm);
+  }
 }
 
 QString MainToolbar::currentPort() const {

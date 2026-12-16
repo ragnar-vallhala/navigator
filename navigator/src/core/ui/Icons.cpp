@@ -299,8 +299,8 @@ public:
   Engine(Icon id, const IconTint &tint) : id_(id), tint_(tint) {}
 
   void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode,
-             QIcon::State) override {
-    drawIcon(*painter, QRectF(rect), id_, colour(mode));
+             QIcon::State state) override {
+    drawIcon(*painter, QRectF(rect), id_, colour(mode, state));
   }
 
   QPixmap pixmap(const QSize &size, QIcon::Mode mode,
@@ -315,9 +315,11 @@ public:
   QIconEngine *clone() const override { return new Engine(id_, tint_); }
 
 private:
-  QColor colour(QIcon::Mode mode) const {
+  QColor colour(QIcon::Mode mode, QIcon::State state) const {
     if (mode == QIcon::Disabled)
       return tint_.disabled;
+    if (state == QIcon::On && tint_.on.isValid())
+      return tint_.on;
     if (mode == QIcon::Normal || !tint_.selected.isValid())
       return tint_.normal;
     return tint_.selected;

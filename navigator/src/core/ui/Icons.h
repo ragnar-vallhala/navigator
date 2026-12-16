@@ -32,6 +32,8 @@
 // the small SVG subset the files use.
 //
 // To add an icon: drop <name>.svg in that folder and add one line below.
+// (Control and Calib are shorter than their file names: MainWindow's menu code
+// already used them.)
 
 #define NAVIGATOR_ICON_LIST(X)                                                 \
   X(Dashboard, "dashboard")                                                    \
@@ -41,13 +43,13 @@
   X(Sim, "sim")                                                                \
   X(Rc, "rc")                                                                  \
   X(Motors, "motors")                                                          \
-  X(ControlLoop, "control-loop")                                               \
+  X(Control, "control-loop")                                                   \
   X(Packets, "packets")                                                        \
   X(Perf, "perf")                                                              \
   X(Attitude, "attitude")                                                      \
   X(Imu, "imu")                                                                \
   X(Logs, "logs")                                                              \
-  X(Calibration, "calibration")                                                \
+  X(Calib, "calibration")                                                      \
   X(Map, "map")                                                                \
   X(Preflight, "preflight")                                                    \
   X(Failsafe, "failsafe")                                                      \
@@ -128,11 +130,13 @@ enum class Icon {
 };
 
 // Colours per widget state. `selected` covers QIcon::Selected and
-// QIcon::Active (the hovered or current item); unset means `normal`.
+// QIcon::Active (the hovered or current item), `on` a checked entry or button;
+// unset means `normal`.
 struct IconTint {
   QColor normal = Theme::kTextMuted;
   QColor disabled = Theme::kTextDim;
   QColor selected;
+  QColor on;
 };
 
 // One drawn element of an icon, in the 24x24 grid. Every shape is stroked;
