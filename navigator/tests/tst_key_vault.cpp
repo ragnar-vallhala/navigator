@@ -395,8 +395,8 @@ private slots:
     QTimer t;
     QObject::connect(&t, &QTimer::timeout, [&] { ++ticks; });
     t.start(5);
-    QTest::qWait(60);
-    QVERIFY(ticks >= 3);
+    // Wait for the ticks instead of a fixed time: a slow runner may need longer.
+    QVERIFY(QTest::qWaitFor([&] { return ticks >= 3; }, 5000));
     QVERIFY(!stored);
     r.fake.flush();
     QTRY_VERIFY_WITH_TIMEOUT(stored, 1000);
