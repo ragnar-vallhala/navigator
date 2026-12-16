@@ -78,6 +78,12 @@ public:
   // Pen width for the trace lines, and whether painting is antialiased.
   void setTraceWidth(double w);
   void setAntialias(bool on);
+  // Watermark on a plot with nothing live to show.
+  void setNoDataText(const QString &text) {
+    m_noDataText = text;
+    update();
+  }
+  QString noDataText() const { return m_noDataText; }
 
   // ---- CSV export (FR-LOG-04 / Phase-1 1d) ---------------------------------
   //
@@ -138,6 +144,7 @@ private:
   // m_hasRightAxis caches whether any series is on the right axis.
   std::vector<bool> m_rightAxis;
   bool m_hasRightAxis = false;
+  QString m_noDataText = QStringLiteral("NA");
   QString m_title;
   QString m_unit;
   QStringList m_seriesLabels;
