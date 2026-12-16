@@ -19,6 +19,7 @@
 #include "core/Notify.h"
 #include "core/Theme.h"
 #include "core/ui/Icons.h"
+#include "ui/widgets/LinkSecurityPanel.h"
 
 #include <QComboBox>
 #include <QDir>
@@ -399,6 +400,14 @@ SettingsWidget::SettingsWidget(QWidget *parent) : QWidget(parent) {
       track(m_syncPeriodSpin, rr.name);
     }
     finishPane("Link & Connection", ui::Icon::Link, v);
+  }
+
+  // ---- Link security (NavLink key pairing; not a staged setting) ----
+  {
+    auto *v = newPane("Link security");
+    m_linkSecurity = new LinkSecurityPanel(this);
+    v->addWidget(m_linkSecurity);
+    finishPane("Link security", ui::Icon::Lock, v);
   }
 
   // ---- Units & Display ----

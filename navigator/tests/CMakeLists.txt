@@ -1346,3 +1346,11 @@ navigator_test(tst_pairing
 target_sources(tst_pairing PRIVATE ${PARAMS_CATALOG_QRC})
 target_include_directories(tst_pairing PRIVATE ${SRC}/params)
 target_link_libraries(tst_pairing PRIVATE navlink_codec navlink_sec)
+
+# ---- Settings > Link security panel ----------------------------------------
+navigator_test(tst_link_security_panel
+    tst_link_security_panel.cpp
+    ${SRC}/ui/widgets/LinkSecurityPanel.cpp
+    ${SRC}/protocol/SecureLink.cpp)
+target_include_directories(tst_link_security_panel PRIVATE ${SRC})
+target_link_libraries(tst_link_security_panel PRIVATE navlink_codec navlink_sec)

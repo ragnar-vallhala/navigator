@@ -15,6 +15,8 @@
  * limitations under the License.
  */
 #include "MainWindow.h"
+#include "protocol/PairingService.h"
+#include "ui/widgets/LinkSecurityPanel.h"
 #include "ParamRoute.h"
 #include "ParamService.h"
 #include "PreflightSettings.h"
@@ -360,6 +362,27 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
           [this] { applyAllSettings(true); });
   connect(m_settingsWidget, &SettingsWidget::batteryCalibrationRequested, this,
           &MainWindow::openBatteryCalibration);
+
+  // Link security: the pane shows the engine's live state; pairing and clear
+  // run on the worker thread and answer with pairingFinished.
+  {
+    LinkSecurityPanel *ls = m_settingsWidget->linkSecurity();
+    connect(m_engine, &TelemetryEngine::linkSecurityChanged, ls,
+            &LinkSecurityPanel::setState);
+    connect(m_engine, &TelemetryEngine::linkKeyInfo, ls,
+            &LinkSecurityPanel::setKeyInfo);
+    connect(m_engine, &TelemetryEngine::pairingFinished, this,
+            [ls](int outcome, quint16, const QString &, const QString &) {
+              const auto o = static_cast<PairingService::Outcome>(outcome);
+              ls->showResult(PairingService::describe(o),
+                             o == PairingService::Outcome::Paired ||
+                                 o == PairingService::Outcome::Cleared);
+            });
+    connect(ls, &LinkSecurityPanel::pairRequested, m_engine,
+            &TelemetryEngine::startPairing, Qt::QueuedConnection);
+    connect(ls, &LinkSecurityPanel::clearRequested, m_engine,
+            &TelemetryEngine::startKeyClear, Qt::QueuedConnection);
+  }
 
   // The recorder now lives inside the engine and tees live bytes on the worker
   // thread (Phase B), so no GUI-side byte tee is needed.
