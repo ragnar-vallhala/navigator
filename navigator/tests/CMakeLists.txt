@@ -27,7 +27,8 @@ function(navigator_test name)
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
               $<TARGET_FILE:ads::qtadvanceddocking-qt6> $<TARGET_FILE_DIR:${name}>)
   endif()
-  add_test(NAME ${name} COMMAND ${name})
+  # <name>_ARGS: test functions for this entry to run (default: all).
+  add_test(NAME ${name} COMMAND ${name} ${${name}_ARGS})
   set_tests_properties(${name} PROPERTIES
       ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endfunction()
@@ -512,6 +513,21 @@ navigator_test(tst_noise_ridged
     ${SRC}/vsim/procgen/Noise.cpp)
 target_include_directories(tst_noise_ridged PRIVATE ${SRC}/vsim)
 
+# The scatter-heavy cases are their own ctest entries, each with its own time
+# budget: in one run they shared one 300 s watchdog, which a slow runner
+# overran. Every other case stays in the tst_vegetation entry, read from the
+# declarations in the file so a new case cannot be left out.
+set(_veg_heavy rocksRestOnTheRenderedMesh coniferShareFollowsPalette
+    alpineRocksSkewSmall paletteSpeciesShares)
+file(STRINGS tst_vegetation.cpp _veg_decls REGEX "^  void [A-Za-z0-9_]+\\(\\);$")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tst_vegetation.cpp)
+set(tst_vegetation_ARGS)
+foreach(_decl ${_veg_decls})
+    string(REGEX REPLACE "^  void ([A-Za-z0-9_]+).*" "\\1" _case "${_decl}")
+    if(NOT _case MATCHES "^(init|cleanup)(TestCase)?$" AND NOT _case IN_LIST _veg_heavy)
+        list(APPEND tst_vegetation_ARGS ${_case})
+    endif()
+endforeach()
 navigator_test(tst_vegetation
     tst_vegetation.cpp
     ${SRC}/vsim/procgen/Noise.cpp
@@ -519,6 +535,17 @@ navigator_test(tst_vegetation
     ${SRC}/vsim/procgen/GroundCover.cpp
     ${SRC}/vsim/procgen/Vegetation.cpp)
 target_include_directories(tst_vegetation PRIVATE ${SRC}/vsim)
+# The scatter cases are pure arithmetic over a few hundred thousand samples, and
+# CI configures without a build type (-O0), where one slow runner took them past
+# the 300 s limit. Build this test optimised: same code, same samples, same
+# assertions, and it is how the app ships it.
+target_compile_options(tst_vegetation PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-O2>)
+foreach(_case ${_veg_heavy})
+    add_test(NAME tst_vegetation.${_case} COMMAND tst_vegetation ${_case})
+    set_tests_properties(tst_vegetation.${_case} PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endforeach()
 
 # ---- Collider window around the drone (Qt-free, engine-free) ----------------
 navigator_test(tst_treecolliderwindow
