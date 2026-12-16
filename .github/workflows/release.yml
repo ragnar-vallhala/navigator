@@ -255,7 +255,8 @@ jobs:
         run: |
           cmake -S navigator -B navigator/build-rel -G Ninja \
                 -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-                -DNAVIGATOR_BUILD_TESTS=OFF -DNAVIGATOR_WORKSPACE_MOCK=OFF
+                -DNAVIGATOR_BUILD_TESTS=OFF -DNAVIGATOR_WORKSPACE_MOCK=OFF \
+                -DNAVIGATOR_REQUIRE_SITL=ON
           cmake --build navigator/build-rel
           # As ci.yml: a half-fetched SDK must not silently build SITL out.
           grep -q 'NAVIGATOR_HAS_SITL' navigator/build-rel/compile_commands.json \
@@ -532,7 +533,8 @@ jobs:
                 -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
                 -DCMAKE_PREFIX_PATH="$QT_PREFIX;$ASSIMP_PREFIX" \
                 -DVAYU_SITL_SDK="$PWD/vayu-sitl-sdk/include" \
-                -DNAVIGATOR_SITL=ON -DNAVIGATOR_BUILD_TESTS=OFF \
+                -DNAVIGATOR_SITL=ON -DNAVIGATOR_REQUIRE_SITL=ON \
+                -DNAVIGATOR_BUILD_TESTS=OFF \
                 -DNAVIGATOR_WORKSPACE_MOCK=OFF
           cmake --build build-mac -j3
           # As the Linux job: a half-fetched SDK must not silently build SITL out.
