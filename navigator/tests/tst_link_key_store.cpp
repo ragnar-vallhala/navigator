@@ -18,10 +18,15 @@
 // reads. Keys here are drawn from the system RNG on every run.
 #include "LinkKeyStore.h"
 
+#include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QRandomGenerator>
 #include <QTemporaryDir>
 #include <QtTest>
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
 
 namespace {
 LinkKeyStore::Key randomKey() {
@@ -83,6 +88,55 @@ private slots:
       QFAIL("the replaced record did not load");
     QCOMPARE(again->key, k2);
     QCOMPARE(s.vehicles().size(), 1);
+  }
+
+  // Turning a key file into a meta-only record (the key moved to the keychain)
+  // must leave the key nowhere on disk: not in the new file, not in a leftover
+  // temp file, and not in the bytes of the old file, which a hard link (a backup
+  // or snapshot tool) would keep alive after the rename.
+  void metaOnlyRewriteLeavesNoKeyBytesBehind() {
+    QTemporaryDir t;
+    const QString dir = t.filePath("keys");
+    LinkKeyStore s(dir);
+    const auto key = randomKey();
+    QVERIFY(s.save({key, uidOf(7), 3}));
+    const QString path =
+        dir + "/" + QDir(dir).entryList({"*.key"}, QDir::Files).value(0);
+    QVERIFY(QFile::exists(path));
+    const QByteArray keyBytes(reinterpret_cast<const char *>(key.data()),
+                              int(key.size()));
+    {
+      QFile f(path);
+      QVERIFY(f.open(QIODevice::ReadOnly));
+      QVERIFY2(f.readAll().contains(keyBytes), "the v1 record holds the key");
+    }
+#ifdef Q_OS_UNIX
+    const QString pinned = t.filePath("snapshot-of-old-file");
+    QVERIFY(::link(QFile::encodeName(path).constData(),
+                   QFile::encodeName(pinned).constData()) == 0);
+#endif
+    LinkKeyStore::Meta m;
+    m.uid = uidOf(7);
+    m.keyId = 0x1234;
+    m.lastBootCtr = 3;
+    QVERIFY(s.saveMeta(m));
+
+    QDirIterator it(t.path(), QDir::Files | QDir::Hidden,
+                    QDirIterator::Subdirectories);
+    int files = 0;
+    while (it.hasNext()) {
+      QFile f(it.next());
+      QVERIFY(f.open(QIODevice::ReadOnly));
+      ++files;
+      QVERIFY2(!f.readAll().contains(keyBytes),
+               qPrintable("key bytes found in " + f.fileName()));
+    }
+    QVERIFY(files >= 1);
+    QVERIFY(!s.load(uidOf(7)).has_value()); // meta-only: no key to load
+    const auto back = s.meta(uidOf(7));
+    if (!back.has_value())
+      QFAIL("the meta-only record did not load");
+    QCOMPARE(back->keyId, uint32_t(0x1234));
   }
 
   void aDamagedFileIsRefusedNotMisread() {
