@@ -111,6 +111,7 @@ runs:
         ccache --zero-stats
         cmake -S navigator -B navigator/build-tidy \
               -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNAVIGATOR_SIM_GRASS=ON \
+              -DNAVIGATOR_REQUIRE_SITL=ON \
               -DCMAKE_C_COMPILER_LAUNCHER=ccache \
               -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
         cmake --build navigator/build-tidy -j"$(nproc)"

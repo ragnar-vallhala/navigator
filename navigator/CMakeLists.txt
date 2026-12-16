@@ -69,6 +69,9 @@ set(CMAKE_COMPILE_COMMANDS_OUTPUT "${CMAKE_SOURCE_DIR}/compile_commands.json")
 # replay). MainWindow already #ifdef's the SITL UI on NAVIGATOR_HAS_SITL.
 # -------------------------------------------------------
 option(NAVIGATOR_SITL "Build in-app SITL simulator + autotune (needs a POSIX host)" ON)
+# A missing SDK only warns below, so a developer can still build the GCS. A
+# package or an install must not ship like that: they turn this on.
+option(NAVIGATOR_REQUIRE_SITL "Fail configure unless the simulator is built in" OFF)
 
 # The procedural grass/flora renderer (GpuGrass compute path + CPU flora scatter)
 # is OFF by default: GpuGrass.cpp + procgen/Flora.cpp are not compiled and the
@@ -587,6 +590,12 @@ elseif(NOT NAVIGATOR_SITL)
     message(STATUS "Navigator: SITL OFF (NAVIGATOR_SITL=OFF) -- GCS-only build")
 else()
     message(WARNING "Navigator: no SITL SDK at ${VAYU_SITL_SDK}; SITL features disabled")
+endif()
+if(NAVIGATOR_REQUIRE_SITL AND NOT (NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h"))
+    message(FATAL_ERROR
+        "NAVIGATOR_REQUIRE_SITL=ON but the simulator would be left out "
+        "(NAVIGATOR_SITL=${NAVIGATOR_SITL}, VAYU_SITL_SDK=${VAYU_SITL_SDK}). "
+        "Unpack the released SITL SDK and point VAYU_SITL_SDK at it.")
 endif()
 
 # Platform-specific settings
