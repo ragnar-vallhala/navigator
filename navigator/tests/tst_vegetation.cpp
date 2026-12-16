@@ -16,6 +16,7 @@
  */
 // tst_vegetation — vegetation scatter: determinism, chunk seams, exclusion
 // zones, slope limits, palette density, colliders (Qt-free core, headless).
+#include <QElapsedTimer>
 #include <QtTest/QtTest>
 
 #include "procgen/GroundCover.h"
@@ -92,6 +93,12 @@ double sameLabelShare(const std::vector<VegInstance> &t, const std::vector<int> 
 class TstVegetation : public QObject {
   Q_OBJECT
 private slots:
+  // Wall time per case in the log, so a timeout shows where the time went.
+  void init() { m_caseTime.start(); }
+  void cleanup() {
+    qInfo("%s took %lld ms", QTest::currentTestFunction(),
+          static_cast<long long>(m_caseTime.elapsed()));
+  }
   void deterministic();
   void seamlessAcrossChunks();
   void respectsExclusions();
@@ -113,6 +120,9 @@ private slots:
   void treeTintSpreads();
   void rocksRestOnTheRenderedMesh();
   void emptyForNoChunk();
+
+private:
+  QElapsedTimer m_caseTime;
 };
 
 void TstVegetation::deterministic() {
