@@ -39,6 +39,7 @@
 #include "protocol/VehicleState.h"
 
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include <cmath>
@@ -375,6 +376,28 @@ inline int disabledCount(uint16_t chkOff) {
   for (uint16_t m = chkOff & kSwitchable; m; m &= uint16_t(m - 1))
     ++n;
   return n;
+}
+
+// The checks the pilot may mark optional or required on this computer. The link
+// and the FC's arm permission are not theirs to wave through, and the failsafe
+// settings line is only ever a warning.
+inline bool canBeOptional(const QString &id) {
+  return id != QLatin1String("link") && id != QLatin1String("fcarm") &&
+         id != QLatin1String("failsafe");
+}
+
+// Apply that choice: the ids in `optional` do not hold "Ready" back, every
+// other one does. A row the vehicle has switched off stays quiet, and a GPS
+// that was asked for and has never been heard reads as unknown, not as fine.
+inline void applyOptional(QVector<Check> &checks, const QStringList &optional) {
+  for (Check &c : checks) {
+    if (!canBeOptional(c.id) ||
+        c.detail == QLatin1String("switched off in the vehicle"))
+      continue;
+    c.required = !optional.contains(c.id);
+    if (c.required && c.id == QLatin1String("gps") && c.status == Status::Info)
+      c.status = Status::Unknown;
+  }
 }
 
 inline Verdict verdict(const QVector<Check> &checks) {

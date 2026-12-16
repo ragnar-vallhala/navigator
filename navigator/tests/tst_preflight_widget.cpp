@@ -31,6 +31,8 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSettings>
+#include <QToolButton>
 #include <QThread>
 
 extern "C" {
@@ -176,10 +178,22 @@ private slots:
   void theStatusBarLineStandsApartFromThePanel();
   void theStatusBarNamesTheRealProtocolAndKeys();
   void aScrolledViewStaysPutWhileValuesUpdate();
+  void aRowTicksItselfOnlyOnAPass();
+  void manualItemsHoldTheVerdictUntilTicked();
+  void manualTicksClearOnANewLinkAndAfterADisarm();
+  void anEditedListIsKept();
+  void everyRowOpensItsOwnSettings();
+  void anOptionalCheckOrItemDoesNotHoldReadyBack();
+  void initTestCase();
+  void init();
 };
 
 void TstPreflightWidget::showsTheDefaultLimitsBeforeAVehicleReports() {
   PreflightWidget w; // no vehicle at all
+  // held ready for the checks, but not shown as if a vehicle had said them
+  QVERIFY(w.levelWarnBox()->isHidden());
+  QVERIFY(w.checkBox(NAVLINK_PREFLIGHT_CHECK_LEVEL)->isHidden());
+  QVERIFY(w.applyButton()->isHidden());
   QCOMPARE(w.levelWarnBox()->value(), preflight::kLevelWarnDeg);
   QCOMPARE(w.levelFailBox()->value(), preflight::kLevelFailDeg);
   for (uint16_t b :
@@ -197,6 +211,10 @@ void TstPreflightWidget::controlsShowTheVehiclesValuesWhenReady() {
   p.w.setParams(&r.svc);
   r.up();
   QCOMPARE(p.w.levelWarnBox()->value(), 3.0);
+  QVERIFY(!p.w.levelWarnBox()->isHidden()); // the vehicle has reported
+  p.w.setConnected(false);
+  QVERIFY(p.w.levelWarnBox()->isHidden());
+  p.w.setConnected(true);
   QCOMPARE(p.w.levelWarnBox()->minimum(), 1.0); // the catalog's range
   QCOMPARE(p.w.levelWarnBox()->maximum(), 20.0);
   QVERIFY(!p.w.checkBox(NAVLINK_PREFLIGHT_CHECK_GPS)->isChecked());
@@ -407,6 +425,114 @@ void TstPreflightWidget::theStatusBarLineStandsApartFromThePanel() {
   QVERIFY(bar.checksLine().contains(QLatin1String("unknown")));
   bar.setChecksLine(QString());
   QVERIFY(!bar.checksLineVisible());
+}
+
+// The checklist is saved in the settings: keep the test's out of the user's.
+void TstPreflightWidget::initTestCase() {
+  QCoreApplication::setOrganizationName(QStringLiteral("navigator-test"));
+  QCoreApplication::setApplicationName(QStringLiteral("tst_preflight_widget"));
+}
+
+void TstPreflightWidget::init() { QSettings().clear(); }
+
+static QVector<preflight::Check> oneCheck(preflight::Status s) {
+  preflight::Check c;
+  c.id = QStringLiteral("imu");
+  c.name = QStringLiteral("IMU");
+  c.status = s;
+  return {c};
+}
+
+void TstPreflightWidget::aRowTicksItselfOnlyOnAPass() {
+  PreflightWidget w;
+  using S = preflight::Status;
+  for (S s : {S::Pass, S::Warn, S::Fail, S::Unknown, S::Info}) {
+    w.setChecks(oneCheck(s));
+    QCOMPARE(w.autoBox(QStringLiteral("imu"))->isChecked(), s == S::Pass);
+  }
+}
+
+void TstPreflightWidget::manualItemsHoldTheVerdictUntilTicked() {
+  PreflightWidget w;
+  w.setManualItems({QStringLiteral("props"), QStringLiteral("straps")});
+  w.setChecks(oneCheck(preflight::Status::Pass));
+  QCOMPARE(w.bannerText(), QStringLiteral("Confirm 2 checklist items"));
+  w.manualBox(0)->setChecked(true);
+  QCOMPARE(w.bannerText(), QStringLiteral("Confirm 1 checklist item"));
+  w.manualBox(1)->setChecked(true);
+  QCOMPARE(w.bannerText(), QStringLiteral("Ready to arm"));
+  // ticks never outrank a failed measurement
+  w.setChecks(oneCheck(preflight::Status::Fail));
+  QCOMPARE(w.bannerText(), QStringLiteral("Not ready"));
+}
+
+void TstPreflightWidget::manualTicksClearOnANewLinkAndAfterADisarm() {
+  PreflightWidget w;
+  w.setConnected(true);
+  w.manualBox(0)->setChecked(true);
+  w.setArmed(true);
+  QVERIFY(w.manualBox(0)->isChecked()); // arming keeps them
+  w.setArmed(false);
+  QVERIFY(!w.manualBox(0)->isChecked());
+  w.manualBox(0)->setChecked(true);
+  w.setConnected(true); // the same link
+  QVERIFY(w.manualBox(0)->isChecked());
+  w.setConnected(false);
+  w.setConnected(true);
+  QVERIFY(!w.manualBox(0)->isChecked());
+}
+
+void TstPreflightWidget::anEditedListIsKept() {
+  {
+    PreflightWidget w;
+    QCOMPARE(w.manualItems(), PreflightWidget::defaultManualItems());
+    w.setManualItems({QStringLiteral(" props "), QString()});
+  }
+  PreflightWidget again;
+  QCOMPARE(again.manualItems(), QStringList{QStringLiteral("props")});
+  again.setManualItems({}); // none at all is a choice too
+  PreflightWidget empty;
+  QVERIFY(empty.manualItems().isEmpty());
+}
+
+void TstPreflightWidget::everyRowOpensItsOwnSettings() {
+  PreflightWidget w;
+  w.setChecks(oneCheck(preflight::Status::Pass));
+  w.show();
+  QVERIFY(!w.drawer(QStringLiteral("imu"))->isVisible());
+  w.drawer(QStringLiteral("imu"))
+      ->parentWidget()
+      ->findChild<QToolButton *>()
+      ->click();
+  QVERIFY(w.drawer(QStringLiteral("imu"))->isVisible());
+  // the link and the FC's answer cannot be waved through
+  QVERIFY(!w.requiredBox(QStringLiteral("link")));
+  QVERIFY(!w.requiredBox(QStringLiteral("fcarm")));
+  QVERIFY(w.requiredBox(QStringLiteral("imu"))->isChecked());
+  QVERIFY(!w.requiredBox(QStringLiteral("gps"))->isChecked());
+}
+
+void TstPreflightWidget::anOptionalCheckOrItemDoesNotHoldReadyBack() {
+  {
+    PreflightWidget w;
+    w.setManualItems({QStringLiteral("props")});
+    w.setChecks(oneCheck(preflight::Status::Fail));
+    QCOMPARE(w.bannerText(), QStringLiteral("Not ready"));
+    w.setCheckOptional(QStringLiteral("imu"), true);
+    QCOMPARE(w.bannerText(), QStringLiteral("Confirm 1 checklist item"));
+    w.setItemOptional(QStringLiteral("props"), true);
+    // the failed optional check is still worth a look
+    QCOMPARE(w.bannerText(), QStringLiteral("Check the warnings"));
+  }
+  PreflightWidget again; // the choice is kept
+  QVERIFY(!again.requiredBox(QStringLiteral("imu"))->isChecked());
+  QCOMPARE(again.manualPending(), 0);
+
+  // a GPS asked for and never heard is unknown, not fine
+  QVector<preflight::Check> gps = {preflight::checkGps(VehicleState{}, 5000)};
+  preflight::applyOptional(gps, {});
+  QCOMPARE(gps[0].status, preflight::Status::Unknown);
+  QVERIFY(gps[0].required);
 }
 
 QTEST_MAIN(TstPreflightWidget)
