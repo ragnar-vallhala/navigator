@@ -29,6 +29,9 @@
 #include <QRandomGenerator>
 #include <QTemporaryDir>
 #include <QtTest>
+#ifdef Q_OS_LINUX
+#include <unistd.h>
+#endif
 #include <qtkeychain/keychain.h>
 
 namespace {
@@ -43,6 +46,28 @@ SecretBackend::Key randomKey() {
 class TstQtKeychainBackend : public QObject {
   Q_OBJECT
 private slots:
+  // These cases talk to a keychain. They must never reach the keyring of the
+  // person running them: refuse when the session bus is the user's own (the
+  // default /run/user/<uid>/bus, or no bus set at all so Qt would find it).
+  // Run under `dbus-run-session` with its own XDG_DATA_HOME/XDG_RUNTIME_DIR,
+  // in a container, or let ctest point the bus at nothing (tests/CMakeLists).
+  void initTestCase() {
+#ifdef Q_OS_LINUX
+    const QString mine =
+        QStringLiteral("/run/user/%1").arg(unsigned(::geteuid()));
+    const QString addr = qEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS");
+    const QString xdg = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    const bool userBus =
+        (addr.isEmpty() && QFile::exists(mine + QStringLiteral("/bus"))) ||
+        addr.contains(mine + QStringLiteral("/bus")) ||
+        (addr.isEmpty() && xdg == mine);
+    if (userBus)
+      QFAIL("refusing to run: the session bus is the user's own. Use "
+            "dbus-run-session with a private XDG_DATA_HOME/XDG_RUNTIME_DIR, a "
+            "container, or DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent");
+#endif
+  }
+
   void errorsMapTheWayTheVaultNeedsThem() {
     QCOMPARE(QtKeychainBackend::mapError(QKeychain::NoError), S::Ok);
     QCOMPARE(QtKeychainBackend::mapError(QKeychain::EntryNotFound),
