@@ -280,6 +280,11 @@ jobs:
           cp "$RUNNER_TEMP/work/AppDir/usr/share/doc/navigator/THIRD-PARTY-NOTICES.md" \
              "$RUNNER_TEMP/out/navigator-${VERSION}-${CHANNEL}-THIRD-PARTY-NOTICES-linux.md"
           ls -l "$RUNNER_TEMP/out"
+      - name: Report the glibc floor of the image (report only)
+        # The highest GLIBC symbol version any bundled ELF file needs is the
+        # oldest distro the AppImage can start on. Shown in the job summary;
+        # it does not fail the build until a threshold is chosen.
+        run: tools/release/glibc-floor.sh "$RUNNER_TEMP/work/AppDir"
       - name: Install Xvfb for the smoke test
         uses: ./.github/actions/apt-install
         with:
