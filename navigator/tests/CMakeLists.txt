@@ -750,6 +750,36 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
       TIMEOUT 60)
 endif()
 
+# ---- USB key pairing against the KEYED SITL module (SITL builds only) -------
+# Navigator's PairingService, SecureLink and key store against the firmware's own
+# key service. It skips unless VAYU_SITL_MODULE is the keyed test build
+# (vayu: -DVAYU_SITL_KEYED=ON), which no release ships, so CI skips it today.
+if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
+  navigator_test(tst_pairing_sitl
+      tst_pairing_sitl.cpp
+      ${SRC}/vsim/SitlModule.cpp ${SRC}/vsim/SitlModule.h
+      ${SRC}/vsim/VfsDir.cpp ${SRC}/vsim/VfsDir.h
+      ${SRC}/vsim/SimWorker.cpp ${SRC}/vsim/SimWorker.h
+      ${SRC}/vsim/procgen/TreeColliderWindow.cpp
+      ${SRC}/protocol/PairingService.cpp
+      ${SRC}/protocol/KeyProvisioning.cpp
+      ${SRC}/protocol/LinkKeyStore.cpp
+      ${SRC}/protocol/DroneProtocol.cpp
+      ${SRC}/protocol/NavlinkRouter.cpp
+      ${SRC}/protocol/SecureLink.cpp
+      ${SRC}/params/ParamCodec.cpp
+      ${SRC}/params/ParamCatalog.cpp)
+  target_sources(tst_pairing_sitl PRIVATE ${PARAMS_CATALOG_QRC})
+  target_include_directories(tst_pairing_sitl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SRC}/vsim ${SRC}/params ${VAYU_SITL_SDK})
+  target_link_libraries(tst_pairing_sitl PRIVATE navlink_codec navlink_sec)
+  if(WIN32)
+    target_link_libraries(tst_pairing_sitl PRIVATE winmm)
+  endif()
+  set_tests_properties(tst_pairing_sitl PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;VAYU_SITL_MODULE=${CMAKE_BINARY_DIR}/libvayu_sitl${CMAKE_SHARED_MODULE_SUFFIX}"
+      TIMEOUT 120)
+endif()
+
 # ---- Crash path end to end against the real module (SITL builds only) ------
 # SimWorker sends the crash limit, a 20 m fall reports CRASHED in the pose tail,
 # a reset clears it. Skips without a module, like tst_sitl_engine.
