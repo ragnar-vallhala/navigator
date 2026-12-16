@@ -179,7 +179,7 @@ jobs:
             echo "draft $TAG exists, reusing it"
           else
             flags=(--draft --verify-tag --title "Navigator ${VERSION}"
-                   --notes "Navigator ${VERSION} (${CHANNEL}). Verify the downloads against SHA256SUMS: sha256sum -c SHA256SUMS. The nav command-line tool is not yet in the macOS package.")
+                   --notes "Navigator ${VERSION} (${CHANNEL}). Verify the downloads against SHA256SUMS: sha256sum -c SHA256SUMS. Simulator: Linux and macOS; not yet on Windows. The nav command-line tool is not yet in the macOS package.")
             [ "$CHANNEL" = beta ] && flags+=(--prerelease)
             gh release create "$TAG" "${flags[@]}"
           fi
