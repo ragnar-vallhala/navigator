@@ -190,6 +190,10 @@ private slots:
 
 void TstPreflightWidget::showsTheDefaultLimitsBeforeAVehicleReports() {
   PreflightWidget w; // no vehicle at all
+  // held ready for the checks, but not shown as if a vehicle had said them
+  QVERIFY(w.levelWarnBox()->isHidden());
+  QVERIFY(w.checkBox(NAVLINK_PREFLIGHT_CHECK_LEVEL)->isHidden());
+  QVERIFY(w.applyButton()->isHidden());
   QCOMPARE(w.levelWarnBox()->value(), preflight::kLevelWarnDeg);
   QCOMPARE(w.levelFailBox()->value(), preflight::kLevelFailDeg);
   for (uint16_t b :
@@ -207,6 +211,10 @@ void TstPreflightWidget::controlsShowTheVehiclesValuesWhenReady() {
   p.w.setParams(&r.svc);
   r.up();
   QCOMPARE(p.w.levelWarnBox()->value(), 3.0);
+  QVERIFY(!p.w.levelWarnBox()->isHidden()); // the vehicle has reported
+  p.w.setConnected(false);
+  QVERIFY(p.w.levelWarnBox()->isHidden());
+  p.w.setConnected(true);
   QCOMPARE(p.w.levelWarnBox()->minimum(), 1.0); // the catalog's range
   QCOMPARE(p.w.levelWarnBox()->maximum(), 20.0);
   QVERIFY(!p.w.checkBox(NAVLINK_PREFLIGHT_CHECK_GPS)->isChecked());

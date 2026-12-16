@@ -203,7 +203,7 @@ PreflightWidget::PreflightWidget(QWidget *parent) : QWidget(parent) {
 
   setMinimumSize(200, 140);
   m_manualItems = stored(kItemsKey, defaultManualItems());
-  setNote(tr("Connect to a vehicle to change these."));
+  refreshVehicleRows();
   updateApplyEnabled();
   buildManualRows();
   setChecks({}); // nothing judged yet: not ready
@@ -331,6 +331,7 @@ void PreflightWidget::buildDrawer(const QString &id, Row &r) {
     form->addRow(m_run[run]);
 
   bool writes = run >= 0;
+  const int first = run >= 0 ? form->rowCount() - 1 : form->rowCount();
   if (id == QLatin1String("level")) {
     form->addRow(tr("Warn above"), m_levelWarn);
     form->addRow(tr("Refuse above"), m_levelFail);
@@ -357,6 +358,13 @@ void PreflightWidget::buildDrawer(const QString &id, Row &r) {
   }
   if (!writes)
     return;
+  for (int i = first; i < form->rowCount(); ++i) {
+    QLayoutItem *field = form->itemAt(i, QFormLayout::FieldRole);
+    if (!field)
+      field = form->itemAt(i, QFormLayout::SpanningRole);
+    if (field && field->widget())
+      m_vehicleRows.push_back({form, field->widget()});
+  }
   auto *note = new QLabel(r.drawer);
   note->setWordWrap(true);
   note->setStyleSheet(QStringLiteral("color:#9AA4B2;"));
@@ -365,12 +373,28 @@ void PreflightWidget::buildDrawer(const QString &id, Row &r) {
   auto *apply = new QPushButton(tr("Apply to vehicle"), r.drawer);
   form->addRow(apply);
   m_applyButtons.push_back(apply);
+  m_vehicleRows.push_back({form, apply});
   connect(apply, &QPushButton::clicked, this, [this] { onApply(); });
 }
 
-void PreflightWidget::setNote(const QString &text) {
+void PreflightWidget::refreshVehicleRows() {
+  const params::Route route = m_params && m_connected
+                                  ? params::routeFor(m_params->client().state())
+                                  : params::Route::NotReady;
+  const bool have = route == params::Route::Params;
+  for (const auto &row : m_vehicleRows)
+    row.first->setRowVisible(row.second, have);
+  QString note =
+      tr("These values come from the flight controller. Connect to it to see "
+         "and change them.");
+  if (have)
+    note = tr("The flight controller's own values. A check switched off here "
+              "is not run before an arm.");
+  else if (route == params::Route::Legacy)
+    note = tr("This firmware has no preflight settings. Navigator judges this "
+              "row by the standard limits.");
   for (QLabel *l : m_notes)
-    l->setText(text);
+    l->setText(note);
 }
 
 void PreflightWidget::setChecks(const QVector<preflight::Check> &checks) {
@@ -618,6 +642,7 @@ void PreflightWidget::setConnected(bool connected) {
   if (connected && !m_connected)
     resetManual(); // a new link may be a new craft
   m_connected = connected;
+  refreshVehicleRows();
   updateApplyEnabled();
 }
 
@@ -661,9 +686,7 @@ void PreflightWidget::syncFromVehicle() {
     return;
   const bool ready =
       params::routeFor(m_params->client().state()) == params::Route::Params;
-  setNote(ready ? tr("The vehicle's own values. A check switched off here is "
-                     "not run before an arm.")
-                : tr("Connect to a vehicle with parameters to change these."));
+  refreshVehicleRows();
   if (!ready)
     return;
   const auto &cat = m_params->catalog();

@@ -25,6 +25,7 @@
 // (navlink PRE_* parameters, written back through ParamApplier as one apply).
 
 #include <QHash>
+#include <QPair>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -34,6 +35,7 @@
 
 class QCheckBox;
 class QDoubleSpinBox;
+class QFormLayout;
 class QLabel;
 class QFrame;
 class QHBoxLayout;
@@ -122,7 +124,9 @@ private:
   void buildManualRows();
   void refreshChecks();
   void refreshBanner();
-  void setNote(const QString &text);
+  // The vehicle's limits and switches are shown only once it has reported
+  // them: a built-in default must not read as the vehicle's value.
+  void refreshVehicleRows();
 
   params::ParamService *m_params = nullptr;
   params::ParamApplier *m_applier = nullptr;
@@ -143,6 +147,7 @@ private:
   QDoubleSpinBox *m_hacc = nullptr;
   QVector<QPushButton *> m_applyButtons;
   QVector<QLabel *> m_notes;
+  QVector<QPair<QFormLayout *, QWidget *>> m_vehicleRows;
 
   QLabel *m_banner = nullptr;
   QScrollArea *m_scroll = nullptr;
