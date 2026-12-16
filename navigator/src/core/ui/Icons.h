@@ -48,7 +48,8 @@ enum class Icon {
   Plots,
   Logging,
   Alerts,
-  Advanced
+  Advanced,
+  Lock
 };
 
 inline void paintIcon(QPainter &p, Icon id) {
@@ -184,6 +185,10 @@ inline void paintIcon(QPainter &p, Icon id) {
     p.drawLine(QPointF(12, 19), QPointF(12, 22));
     p.drawLine(QPointF(2, 12), QPointF(5, 12));
     p.drawLine(QPointF(19, 12), QPointF(22, 12));
+    break;
+  case Icon::Lock: // padlock: body and shackle
+    p.drawRoundedRect(QRectF(5, 11, 14, 10), 2, 2);
+    p.drawArc(QRectF(8, 3, 8, 12), 0, 180 * 16);
     break;
   }
 }

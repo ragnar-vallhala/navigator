@@ -57,6 +57,7 @@ TelemetryEngine::TelemetryEngine(QObject *parent)
           [this](PairingService::Outcome o, quint16 w, const QString &id,
                  const QString &fp) {
             emit pairingFinished(static_cast<int>(o), w, id, fp);
+            publishKeyInfo();
           });
   // A keyed vehicle announces its key id: use the stored key with that id.
   m_protocol->secureLink().onKeyWanted = [this](uint32_t keyId) {
@@ -84,6 +85,8 @@ TelemetryEngine::TelemetryEngine(QObject *parent)
           &TelemetryEngine::writeRaw);
   connect(m_protocol, &DroneProtocol::linkSecurityChanged, this,
           &TelemetryEngine::linkSecurityChanged);
+  connect(m_protocol, &DroneProtocol::linkSecurityChanged, this,
+          [this](int) { publishKeyInfo(); });
 
   // --- Live transports → parser. Both transports are children of the engine,
   // so after moveToThread() these are same-thread (direct) connections and the
@@ -334,6 +337,28 @@ void TelemetryEngine::setKeyStoreDir(const QString &dir) {
   m_keyStore = new LinkKeyStore(dir);
   m_pairing->setStore(m_keyStore);
   delete old;
+}
+
+void TelemetryEngine::publishKeyInfo() {
+  const SecureLink &sec = m_protocol->secureLink();
+  if (!sec.hasKey()) {
+    emit linkKeyInfo(false, QString(), QString(), sec.downgradeSeen());
+    return;
+  }
+  const uint32_t id = sec.keyId();
+  QString fp;
+  for (const SecureLink::Uid &uid : m_keyStore->vehicles()) {
+    std::optional<LinkKeyStore::Record> rec = m_keyStore->load(uid);
+    if (!rec.has_value())
+      continue;
+    const bool mine = SecureLink::keyIdFor(rec->key) == id;
+    std::memset(rec->key.data(), 0, rec->key.size());
+    if (mine) {
+      fp = LinkKeyStore::fingerprint(id, uid);
+      break;
+    }
+  }
+  emit linkKeyInfo(true, LinkKeyStore::keyIdText(id), fp, sec.downgradeSeen());
 }
 
 void TelemetryEngine::startPairing() {

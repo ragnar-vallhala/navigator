@@ -191,6 +191,7 @@ set(GCS_SOURCES
     src/ui/widgets/ControlLoopPlot.cpp
     src/ui/widgets/GyroNotchWidget.cpp
     src/ui/widgets/FailsafePanel.cpp
+    src/ui/widgets/LinkSecurityPanel.cpp
     src/ui/widgets/MapWidget.cpp
     src/ui/widgets/PreflightWidget.cpp
     src/ui/widgets/CollapsibleSection.cpp

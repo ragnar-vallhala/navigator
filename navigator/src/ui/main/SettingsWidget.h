@@ -25,6 +25,7 @@
 #include <QSpinBox>
 #include <QWidget>
 
+class LinkSecurityPanel;
 class QLabel;
 class QStackedWidget;
 
@@ -36,6 +37,8 @@ public:
 
   void setSettings(const GcsSettings &s);
   GcsSettings getSettings() const;
+  // The Link security pane (live state, not a staged setting).
+  LinkSecurityPanel *linkSecurity() const { return m_linkSecurity; }
 
 signals:
   void backToHomeRequested();
@@ -100,6 +103,7 @@ private:
   QDoubleSpinBox *m_reconnectSpin = nullptr;
   QSpinBox *m_linkLossSpin = nullptr;
   // Apply / dirty state.
+  LinkSecurityPanel *m_linkSecurity = nullptr;
   QPushButton *m_applyBtn = nullptr;
   QLabel *m_dirtyHint = nullptr;
   QSet<QLabel *> m_dirtyLabels;

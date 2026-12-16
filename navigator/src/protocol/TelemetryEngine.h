@@ -109,6 +109,11 @@ signals:
   // Result of a pairing or key-clear step (PairingService::Outcome as an int).
   void pairingFinished(int outcome, quint16 windowLeftS, const QString &keyId,
                        const QString &fingerprint);
+  // The key this link uses now, for the UI: hasKey false when there is none.
+  // keyId is "A1B2-C3D4"; fingerprint is four words, empty until the vehicle
+  // this key belongs to is known. downgrade: it was keyed, now says it is not.
+  void linkKeyInfo(bool hasKey, const QString &keyId,
+                   const QString &fingerprint, bool downgrade);
   // TX frames (serial + UDP dataSent) for the packet analyzer.
   void txPacket(const QByteArray &pkt);
   // Live export started/stopped (path is empty when stopped) — drives the menu.
@@ -117,6 +122,7 @@ signals:
 private:
   // Live transport bytes: tee to the recorder, then (unless replaying) parse.
   void onLiveBytes(const QByteArray &b);
+  void publishKeyInfo();
 
   DroneProtocol *m_protocol = nullptr;
   SerialManager *m_serial = nullptr;
