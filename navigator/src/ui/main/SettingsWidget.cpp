@@ -53,12 +53,7 @@ constexpr int kNavIconPx = 30;
 // (QIcon::Selected/Active modes), so selection recolours the glyph rather than
 // drawing a highlight bar behind it.
 QIcon navIcon(ui::Icon id) {
-  QIcon ic;
-  ic.addPixmap(ui::svgPixmap(id, Theme::kTextMuted, kNavIconPx), QIcon::Normal);
-  const QPixmap sel = ui::svgPixmap(id, Theme::kAccent, kNavIconPx);
-  ic.addPixmap(sel, QIcon::Selected);
-  ic.addPixmap(sel, QIcon::Active);
-  return ic;
+  return ui::icon(id, {Theme::kTextMuted, Theme::kTextDim, Theme::kAccent});
 }
 
 // Paints the nav glyph centred both ways (IconMode top-aligns it; ListMode

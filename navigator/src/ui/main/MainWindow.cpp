@@ -865,13 +865,13 @@ void MainWindow::buildMenuBar() {
                                   CmdContext::Always, [this] { close(); }));
 
   // ---- Navigation helper (Tools menu entries; Ctrl+1‑8 are workspaces) ----
-  // Helper: register a command, give it the mockup's line-icon, and add it.
+  // Helper: register a command, give it its icon, and add it.
   auto addNav = [&](QMenu *m, const QString &id, const QString &text,
                     const QKeySequence &key, ui::Icon icon,
                     std::function<void()> fn) {
     QAction *a =
         m_cmds->add(id, text, "View", key, CmdContext::Always, std::move(fn));
-    a->setIcon(ui::svgIcon(icon));
+    a->setIcon(ui::icon(icon));
     m->addAction(a);
     return a;
   };
@@ -896,21 +896,21 @@ void MainWindow::buildMenuBar() {
     QAction *arm = m_cmds->add("flight.arm", "&Arm", "Flight",
                                QKeySequence("Ctrl+Shift+A"), CmdContext::Always,
                                [this] { requestArm(); });
-    arm->setIcon(ui::svgIcon(ui::Icon::Arm));
+    arm->setIcon(ui::icon(ui::Icon::Arm));
     flightMenu->addAction(arm);
     QAction *disarm = m_cmds->add(
         "flight.disarm", "&Disarm", "Flight", QKeySequence("Ctrl+Shift+D"),
         CmdContext::Always, [this] { requestDisarm(); });
-    disarm->setIcon(ui::svgIcon(ui::Icon::Arm));
+    disarm->setIcon(ui::icon(ui::Icon::Disarm));
     flightMenu->addAction(disarm);
   }
 
   // ---- Tools ----
   QMenu *toolsMenu = menu->addMenu("&Tools");
   addNav(toolsMenu, "nav.calibration", "&Calibration", QKeySequence("Ctrl+7"),
-         ui::Icon::Calib, [this] { showCalibration(); });
+         ui::Icon::Calibration, [this] { showCalibration(); });
   addNav(toolsMenu, "nav.gyronotch", "&Gyro Notch", QKeySequence("Ctrl+9"),
-         ui::Icon::Control, [this] { showGyroNotch(); });
+         ui::Icon::GyroNotch, [this] { showGyroNotch(); });
 #ifdef NAVIGATOR_HAS_SITL
   toolsMenu->addSeparator();
   toolsMenu->addAction(m_cmds->add(

@@ -60,7 +60,8 @@ ImuPanel::ImuPanel(QWidget *parent) : QWidget(parent) {
   // handled system-wide via Settings → record-on-connect) ----
   auto *headerRow = new QHBoxLayout();
   auto *icon = new QLabel(this);
-  icon->setPixmap(ui::svgPixmap(ui::Icon::Imu, QColor(0x61, 0xAF, 0xEF), 16));
+  icon->setPixmap(
+      ui::iconPixmap(ui::Icon::Imu, Theme::kAccent, 16, devicePixelRatioF()));
   // Centre the pixmap inside the label. QLabel defaults to AlignLeft|AlignVCenter,
   // so on HiDPI/fractional scaling — where the label box rounds a pixel wider than
   // the 16px pixmap — the glyph would otherwise hug the left edge.

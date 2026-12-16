@@ -21,13 +21,12 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPixmap>
-#include <QPolygonF>
 #include <QPushButton>
 #include <QShortcut>
 #include <QVBoxLayout>
 
 #include "ReplaySource.h"
+#include "core/ui/Icons.h"
 
 namespace {
 // Palette lifted from the mockup (docs/ui-mockup/styles.css).
@@ -43,61 +42,6 @@ constexpr qint64 kStepUs = 5'000'000; // ←/→ and step buttons jump 5 s
 
 int lerpX(int left, int right, double f) {
   return left + int(qBound(0.0, f, 1.0) * (right - left));
-}
-
-// Transport glyphs painted as vector shapes rather than Unicode media chars,
-// whose font metrics render off-centre in a button box. All shapes are drawn
-// symmetrically inside the vertical band [top,bot] so they sit dead-centre.
-enum class Glyph { ToStart, Back, Play, Pause, Fwd, ToEnd };
-
-QIcon mediaIcon(Glyph g, const QColor &c) {
-  constexpr int S = 64;
-  constexpr qreal cy = S / 2.0, top = 18, bot = 46; // 28 px tall, centred
-  QPixmap pm(S, S);
-  pm.fill(Qt::transparent);
-  QPainter p(&pm);
-  p.setRenderHint(QPainter::Antialiasing, true);
-  p.setPen(Qt::NoPen);
-  p.setBrush(c);
-
-  auto rtri = [&](qreal x) { // right-pointing triangle, apex at x+15
-    p.drawPolygon(QPolygonF{{x, top}, {x, bot}, {x + 15, cy}});
-  };
-  auto ltri = [&](qreal x) { // left-pointing triangle, apex at x-15
-    p.drawPolygon(QPolygonF{{x, top}, {x, bot}, {x - 15, cy}});
-  };
-  auto bar = [&](qreal x) {
-    p.drawRoundedRect(QRectF(x, top, 6, bot - top), 1, 1);
-  };
-
-  switch (g) {
-  case Glyph::Play:
-    rtri(24);
-    break;
-  case Glyph::Pause:
-    bar(24);
-    bar(34);
-    break;
-  case Glyph::Back:
-    ltri(33);
-    ltri(47);
-    break;
-  case Glyph::Fwd:
-    rtri(18);
-    rtri(32);
-    break;
-  case Glyph::ToStart:
-    bar(14);
-    ltri(38);
-    ltri(52);
-    break;
-  case Glyph::ToEnd:
-    rtri(12);
-    rtri(26);
-    bar(44);
-    break;
-  }
-  return QIcon(pm);
 }
 } // namespace
 
@@ -339,15 +283,16 @@ ReplayBar::ReplayBar(QWidget *parent) : QWidget(parent) {
   m_fwd->setToolTip(tr("Step forward 5 s (→)"));
   m_toEnd->setToolTip(tr("Skip to crop end"));
 
-  // Vector glyphs (font-independent, vertically centred). Play uses the accent.
-  const QColor glyph(0xAB, 0xB2, 0xBF); // matches the toolbar's muted text
-  m_playIcon = mediaIcon(Glyph::Play, kAccent);
-  m_pauseIcon = mediaIcon(Glyph::Pause, kAccent);
-  m_toStart->setIcon(mediaIcon(Glyph::ToStart, glyph));
-  m_back->setIcon(mediaIcon(Glyph::Back, glyph));
+  // Library icons, not Unicode media chars: those render off-centre in a button
+  // box. Play and pause use the accent.
+  const ui::IconTint accent{Theme::kAccent, Theme::kTextDim, {}};
+  m_playIcon = ui::icon(ui::Icon::Play, accent);
+  m_pauseIcon = ui::icon(ui::Icon::Pause, accent);
+  m_toStart->setIcon(ui::icon(ui::Icon::SkipStart));
+  m_back->setIcon(ui::icon(ui::Icon::StepBack));
   m_play->setIcon(m_playIcon);
-  m_fwd->setIcon(mediaIcon(Glyph::Fwd, glyph));
-  m_toEnd->setIcon(mediaIcon(Glyph::ToEnd, glyph));
+  m_fwd->setIcon(ui::icon(ui::Icon::StepForward));
+  m_toEnd->setIcon(ui::icon(ui::Icon::SkipEnd));
   for (auto *b : {m_toStart, m_back, m_play, m_fwd, m_toEnd}) {
     b->setIconSize(QSize(15, 15));
     b->setFocusPolicy(Qt::NoFocus);

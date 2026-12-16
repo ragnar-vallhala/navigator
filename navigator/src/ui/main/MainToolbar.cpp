@@ -18,20 +18,15 @@
 
 #include "SerialManager.h"
 #include "core/ui/Buttons.h"
+#include "core/ui/Icons.h"
 
 #include <QFile>
-#include <QIcon>
-#include <QPainter>
-#include <QPainterPath>
-#include <QPixmap>
 #include <QLineEdit>
 #include <QList>
 #include <QSizePolicy>
 #include <QStringList>
 #include <QStyle>
 #include <QWidget>
-
-#include <cmath>
 
 namespace {
 
@@ -44,45 +39,6 @@ void repolish(QWidget *w, const QString &name) {
   w->update();
 }
 
-} // namespace
-
-namespace {
-// A circular "refresh" arrow, drawn: the ⟳ text glyph is missing from many
-// fonts and showed as a bare colon.
-QIcon refreshIcon(const QColor &colour, int size = 18) {
-  QIcon icon;
-  for (const QIcon::Mode mode : {QIcon::Normal, QIcon::Disabled}) {
-    QPixmap pm(size * 2, size * 2);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    QColor c = colour;
-    if (mode == QIcon::Disabled)
-      c.setAlphaF(0.4);
-    const qreal w = size * 2;
-    const QRectF r(w * 0.2, w * 0.2, w * 0.6, w * 0.6);
-    QPen pen(c, w * 0.09, Qt::SolidLine, Qt::RoundCap);
-    p.setPen(pen);
-    p.drawArc(r, 40 * 16, 280 * 16); // open ring, gap at the upper right
-    // arrow head at the start of the ring (angle 40 degrees, counter-clockwise end)
-    const qreal a = 40.0 * 3.14159265358979323846 / 180.0;
-    const QPointF tip(r.center().x() + r.width() / 2 * std::cos(a),
-                      r.center().y() - r.height() / 2 * std::sin(a));
-    p.setBrush(c);
-    p.setPen(Qt::NoPen);
-    QPainterPath head;
-    const qreal L = w * 0.2;
-    head.moveTo(tip + QPointF(L * 0.9, -L * 0.1));
-    head.lineTo(tip + QPointF(-L * 0.6, -L * 0.7));
-    head.lineTo(tip + QPointF(-L * 0.4, L * 0.7));
-    head.closeSubpath();
-    p.drawPath(head);
-    p.end();
-    pm.setDevicePixelRatio(2.0);
-    icon.addPixmap(pm, mode);
-  }
-  return icon;
-}
 } // namespace
 
 MainToolbar::MainToolbar(QWidget *parent) : QToolBar(parent) {
@@ -124,7 +80,8 @@ void MainToolbar::buildContent() {
   m_serialActions << addWidget(m_portCombo);
 
   m_refreshBtn = new ui::GhostButton(QString(), this);
-  m_refreshBtn->setIcon(refreshIcon(QColor("#DCDFE4")));
+  m_refreshBtn->setIcon(
+      ui::icon(ui::Icon::Refresh, {Theme::kText, Theme::kTextDim, {}}));
   m_refreshBtn->setIconSize(QSize(18, 18));
   m_refreshBtn->setToolTip(tr("Refresh port list"));
   m_refreshBtn->setFixedWidth(32);
