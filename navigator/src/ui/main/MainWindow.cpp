@@ -443,7 +443,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   // Build Simulator (in-app SITL: physics + sensors + firmware threads).
   // Only present when sim_host was found at configure time — see the
   // CMake guard around vayu_sitl_core. When omitted, the Simulator menu
-  // entry below is suppressed and Ctrl+8 has no target.
+  // entry below is suppressed and the Sim workspace has no key.
   m_simulatorWidget = new SimulatorWidget(this);
   connect(m_simulatorWidget, &SimulatorWidget::backToHomeRequested, this,
           &MainWindow::showHome);
@@ -864,7 +864,7 @@ void MainWindow::buildMenuBar() {
                                   QKeySequence(QKeySequence::Quit),
                                   CmdContext::Always, [this] { close(); }));
 
-  // ---- Navigation helper (Tools menu entries; Ctrl+1‑8 are workspaces) ----
+  // ---- Navigation helper (Tools menu entries; Ctrl+1‑9 are workspaces) ----
   // Helper: register a command, give it the mockup's line-icon, and add it.
   auto addNav = [&](QMenu *m, const QString &id, const QString &text,
                     const QKeySequence &key, ui::Icon icon,
@@ -877,7 +877,7 @@ void MainWindow::buildMenuBar() {
   };
 
   // There is no View menu: the old pages are built-in workspaces (Workspaces
-  // menu, DockShell::builtins()) with the same Ctrl+1..6/8 keys.
+  // menu, DockShell::builtins()), Ctrl+1..9 in menu order.
   QAction *fullscreen =
       m_cmds->add("window.fullscreen", "&Fullscreen", "Window",
                   QKeySequence(Qt::Key_F11), CmdContext::Always, [this] {
@@ -907,9 +907,9 @@ void MainWindow::buildMenuBar() {
 
   // ---- Tools ----
   QMenu *toolsMenu = menu->addMenu("&Tools");
-  addNav(toolsMenu, "nav.calibration", "&Calibration", QKeySequence("Ctrl+7"),
+  addNav(toolsMenu, "nav.calibration", "&Calibration", QKeySequence(),
          ui::Icon::Calib, [this] { showCalibration(); });
-  addNav(toolsMenu, "nav.gyronotch", "&Gyro Notch", QKeySequence("Ctrl+9"),
+  addNav(toolsMenu, "nav.gyronotch", "&Gyro Notch", QKeySequence(),
          ui::Icon::Control, [this] { showGyroNotch(); });
 #ifdef NAVIGATOR_HAS_SITL
   toolsMenu->addSeparator();
@@ -2252,8 +2252,8 @@ constexpr int kMaxRecentLogs = 10;
 } // namespace
 
 void MainWindow::installShortcuts() {
-  // Page navigation (Ctrl+1‑8), Connect (Ctrl+K), Arm (Ctrl+A), Calibration
-  // (Ctrl+7), Fullscreen (F11) and Documentation (F1) are hosted on the menu
+  // Page navigation (Ctrl+1‑9), Connect (Ctrl+K), Arm (Ctrl+A), Calibration,
+  // Fullscreen (F11) and Documentation (F1) are hosted on the menu
   // bar (buildMenuBar), which activates their shortcuts. Only menuless
   // shortcut-commands are registered here and bound to the window directly.
 

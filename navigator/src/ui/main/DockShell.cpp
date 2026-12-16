@@ -145,10 +145,11 @@ std::vector<WorkspaceManager::Builtin> DockShell::builtins() {
 
 const std::vector<DockShell::WorkspaceKey> &DockShell::workspaceShortcuts() {
   static const std::vector<WorkspaceKey> k = {
-      {"Fly", "Ctrl+1"},          {"RC channels", "Ctrl+2"},
-      {"Motors", "Ctrl+3"},       {"Control loop", "Ctrl+4"},
-      {"Packets", "Ctrl+5"},      {"Sim", "Ctrl+6"},
-      {"Kernel perf", "Ctrl+8"},
+      {"Fly", "Ctrl+1"},          {"Tune", "Ctrl+2"},
+      {"Debug link", "Ctrl+3"},   {"Sim", "Ctrl+4"},
+      {"RC channels", "Ctrl+5"},  {"Motors", "Ctrl+6"},
+      {"Control loop", "Ctrl+7"}, {"Packets", "Ctrl+8"},
+      {"Kernel perf", "Ctrl+9"},
   };
   return k;
 }
@@ -246,7 +247,7 @@ void DockShell::rebuildWorkspaceMenu() {
     a->setChecked(n == m_wm->currentName());
     grp->addAction(a);
     connect(a, &QAction::triggered, this, [this, n] { m_wm->load(n); });
-    // Ctrl+N (the old View menu keys), hosted on this menu like any menu-bar
+    // Ctrl+N in menu order, hosted on this menu like any menu-bar
     // shortcut. Sim only where the simulator panel exists in this build.
     for (const WorkspaceKey &k : workspaceShortcuts())
       if (k.workspace == n && (n != "Sim" || hasPanel(dockpanel::kSim)))
