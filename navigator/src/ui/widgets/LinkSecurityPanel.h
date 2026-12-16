@@ -72,4 +72,5 @@ private:
   bool m_hasKey = false;
   QString m_keyIdText;
   bool m_busy = false;
+  bool m_downgradeSeen = false;
 };

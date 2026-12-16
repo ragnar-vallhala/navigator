@@ -95,6 +95,18 @@ private slots:
     QVERIFY(p.findChild<QLabel *>("linkSecurityDowngrade")->isVisible());
   }
 
+  void aDowngradeIsAKeyMismatchStateWithTheWarning() {
+    LinkSecurityPanel p;
+    p.show();
+    p.setState(st(SecureLink::State::KeyMismatch));
+    p.setKeyInfo(false, QString(), QString(), true);
+    QVERIFY(p.bannerText().contains("Commands unavailable"));
+    QVERIFY(p.bannerText().contains("reports no key"));
+    QVERIFY(p.findChild<QLabel *>("linkSecurityDowngrade")->isVisible());
+    QVERIFY(!btn(p, "linkSecurityClear")->isEnabled()); // no key on this PC
+    QVERIFY(btn(p, "linkSecurityPair")->isEnabled());
+  }
+
   void pairWithNoKeyAsksNothingAndRequestsPairing() {
     LinkSecurityPanel p;
     int asked = 0;
@@ -188,7 +200,7 @@ private slots:
          "The vehicle is paired. The link is secured."},
         {"mismatch.png", SecureLink::State::KeyMismatch, true, false, ""},
         {"missing.png", SecureLink::State::KeyMissing, false, false, ""},
-        {"downgrade.png", SecureLink::State::Unsecured, false, true, ""},
+        {"downgrade.png", SecureLink::State::KeyMismatch, false, true, ""},
     };
     for (const Shot &sh : shots) {
       LinkSecurityPanel p;
@@ -197,10 +209,12 @@ private slots:
       p.setStyleSheet(
           QString("LinkSecurityPanel { background:%1; } QLabel { color:%2; } "
                   "QPushButton { background:%3; color:%2; border:1px solid %4; "
-                  "border-radius:4px; padding:5px 14px; }")
+                  "border-radius:4px; padding:5px 14px; } "
+                  "QPushButton:disabled { color:%5; }")
               .arg(Theme::hex(Theme::kBg), Theme::hex(Theme::kText),
                    Theme::hex(Theme::kSurfaceAlt),
-                   Theme::hex(Theme::kBorderStrong)));
+                   Theme::hex(Theme::kBorderStrong),
+                   Theme::hex(Theme::kTextDim)));
       p.setState(st(sh.s));
       p.setKeyInfo(sh.key, "A1B2-C3D4",
                    sh.key ? "amber river cedar falcon" : "", sh.down);

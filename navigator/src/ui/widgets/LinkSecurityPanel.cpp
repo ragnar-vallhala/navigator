@@ -63,7 +63,7 @@ LinkSecurityPanel::LinkSecurityPanel(QWidget *parent) : QWidget(parent) {
 
   auto *v = new QVBoxLayout(this);
   v->setContentsMargins(0, 0, 0, 0);
-  v->setSpacing(8);
+  v->setSpacing(4);
 
   m_banner = new QLabel(this);
   m_banner->setObjectName("linkSecurityBanner");
@@ -83,7 +83,7 @@ LinkSecurityPanel::LinkSecurityPanel(QWidget *parent) : QWidget(parent) {
 
   auto *g = new QGridLayout;
   g->setHorizontalSpacing(14);
-  g->setVerticalSpacing(4);
+  g->setVerticalSpacing(2);
   auto name = [](const QString &t) {
     auto *l = new QLabel(t);
     l->setStyleSheet(
@@ -102,9 +102,8 @@ LinkSecurityPanel::LinkSecurityPanel(QWidget *parent) : QWidget(parent) {
   g->addWidget(m_fingerprint, 1, 1);
   g->setColumnStretch(1, 1);
   v->addLayout(g);
-  v->addWidget(muted("The fingerprint is four words made from the key id and "
-                     "the vehicle. Compare it with the one on another PC "
-                     "paired to the same vehicle."));
+  v->addWidget(muted("Compare these four words with another PC paired to this "
+                     "vehicle."));
 
   auto *row = new QHBoxLayout;
   m_pairBtn = new QPushButton("Pair over USB", this);
@@ -148,6 +147,7 @@ void LinkSecurityPanel::setKeyInfo(bool hasKey, const QString &keyId,
                                                      "answers")
                                     : fingerprint));
   m_downgrade->setVisible(downgrade);
+  m_downgradeSeen = downgrade;
   refresh();
 }
 
@@ -165,9 +165,15 @@ QString LinkSecurityPanel::resultText() const { return m_result->text(); }
 void LinkSecurityPanel::refresh() {
   const auto s = static_cast<SecureLink::State>(m_state);
   const QColor c = stateColor(s);
-  m_banner->setText(SecureLink::describe(s));
+  // A keyed vehicle that now says it has no key is refused (KeyMismatch); say
+  // that, not "does not accept this key".
+  m_banner->setText(
+      m_downgradeSeen && s == SecureLink::State::KeyMismatch
+          ? QStringLiteral("Vehicle was keyed and now reports no key. "
+                           "Commands unavailable.")
+          : SecureLink::describe(s));
   m_banner->setStyleSheet(
-      QString("color:%1; font-weight:700; padding:8px 10px; "
+      QString("color:%1; font-weight:700; padding:4px 10px; "
               "border:1px solid %1; border-radius:6px; background:%2;")
           .arg(Theme::hex(c), Theme::hex(Theme::kSurface)));
   m_pairBtn->setEnabled(!m_busy);
