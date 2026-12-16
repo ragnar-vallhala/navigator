@@ -1391,3 +1391,23 @@ navigator_test(tst_key_engine
 target_include_directories(tst_key_engine PRIVATE ${SRC}/params ${SRC}/protocol ${SRC}/ui/widgets ${SRC}/ui/main ${SRC}/core ${SRC}/replay ${SRC}/comm)
 target_link_libraries(tst_key_engine PRIVATE navlink_codec navlink_sec)
 target_sources(tst_key_engine PRIVATE ${PARAMS_CATALOG_QRC})
+
+# ---- QtKeychain backend (only where the keychain is built in) ---------------
+# CI has no keyring: the test asserts the headless answer (NoBackend). The DBus
+# address is pointed at nothing so a developer's own keyring is never touched
+# unless NAVIGATOR_TEST_KEYRING=1 is set on purpose (run the binary directly).
+if(NAVIGATOR_HAS_KEYCHAIN)
+  navigator_test(tst_qtkeychain_backend
+      tst_qtkeychain_backend.cpp
+      ${SRC}/protocol/QtKeychainBackend.cpp
+      ${SRC}/protocol/KeyVault.cpp ${SRC}/protocol/LinkKeyStore.cpp
+      ${SRC}/protocol/SecureLink.cpp)
+  target_include_directories(tst_qtkeychain_backend PRIVATE ${SRC}/protocol ${NAVIGATOR_KEYCHAIN_INCLUDES})
+  target_link_libraries(tst_qtkeychain_backend PRIVATE qt6keychain navlink_sec navlink_codec)
+  if(UNIX AND NOT APPLE)
+    target_link_libraries(tst_qtkeychain_backend PRIVATE Qt6::DBus)
+  endif()
+  set_tests_properties(tst_qtkeychain_backend PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/navigator-test-bus"
+      TIMEOUT 60)
+endif()

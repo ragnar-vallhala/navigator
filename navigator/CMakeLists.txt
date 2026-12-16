@@ -107,6 +107,67 @@ find_package(Qt6 REQUIRED COMPONENTS
 find_package(ZLIB REQUIRED)  # PMTiles directories are gzip
 
 # -------------------------------------------------------
+# OS keychain for the link keys (QtKeychain, pinned source, static).
+# Linux uses libsecret (GNOME Keyring, KeePassXC, ...) and KWallet over QtDBus;
+# macOS the Keychain; Windows the Credential Manager. Without it the keys stay
+# in the protected key file, and the Settings pane says so. A machine without
+# libsecret-1-dev builds that way with a warning; the release jobs check that
+# NAVIGATOR_HAS_KEYCHAIN is on so a release never silently loses the keychain.
+# Offline: -DFETCHCONTENT_SOURCE_DIR_QTKEYCHAIN=<unpacked 0.18.0 source>.
+# -------------------------------------------------------
+option(NAVIGATOR_KEYCHAIN "Store link keys in the OS keychain (QtKeychain, pinned)" ON)
+set(NAVIGATOR_HAS_KEYCHAIN FALSE)
+if(NAVIGATOR_KEYCHAIN)
+    set(_nk_ok TRUE)
+    if(UNIX AND NOT APPLE)
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(LIBSECRET libsecret-1>=0.18.0)
+        endif()
+        if(NOT LIBSECRET_FOUND)
+            message(WARNING "libsecret-1 (libsecret-1-dev) not found: the OS "
+                            "keychain is OFF, link keys stay in the key file.")
+            set(_nk_ok FALSE)
+        else()
+            find_package(Qt6 REQUIRED COMPONENTS DBus)
+        endif()
+    endif()
+    if(_nk_ok)
+        include(FetchContent)
+        # QtKeychain 0.18.0 (tag 0.18.0 = commit e86bc3cbb50b172be61ed857803a372412b6ad85),
+        # BSD-3-Clause. The source tarball is checked against its SHA-256; the
+        # sources are used unmodified.
+        FetchContent_Declare(qtkeychain
+            URL https://github.com/frankosterfeld/qtkeychain/archive/refs/tags/0.18.0.tar.gz
+            URL_HASH SHA256=837af59f2b950760a73eff81ccae817f7d3051183b447438dc610bb984a41691)
+        set(_nk_saved_shared ${BUILD_SHARED_LIBS})
+        set(BUILD_SHARED_LIBS OFF)
+        set(BUILD_TRANSLATIONS OFF CACHE BOOL "" FORCE)
+        set(BUILD_TEST_APPLICATION OFF CACHE BOOL "" FORCE)
+        set(BUILD_WITH_QT6 ON CACHE BOOL "" FORCE)
+        set(BUILD_WITH_QT5 OFF CACHE BOOL "" FORCE)
+        FetchContent_MakeAvailable(qtkeychain)
+        set(BUILD_SHARED_LIBS ${_nk_saved_shared})
+        if(TARGET qt6keychain)
+            set(NAVIGATOR_HAS_KEYCHAIN TRUE)
+            # The sources and the generated export header are not on the
+            # target's interface when built in tree.
+            set(NAVIGATOR_KEYCHAIN_INCLUDES
+                ${qtkeychain_SOURCE_DIR} ${qtkeychain_BINARY_DIR})
+        endif()
+    endif()
+endif()
+# CI and the release jobs turn this on: a build that was meant to carry the
+# keychain must fail loudly rather than quietly ship without it.
+option(NAVIGATOR_REQUIRE_KEYCHAIN "Fail the configure if the OS keychain cannot be built" OFF)
+if(NAVIGATOR_REQUIRE_KEYCHAIN AND NOT NAVIGATOR_HAS_KEYCHAIN)
+    message(FATAL_ERROR "NAVIGATOR_REQUIRE_KEYCHAIN is ON but the OS keychain "
+                        "could not be built (Linux: install libsecret-1-dev; "
+                        "NAVIGATOR_KEYCHAIN must be ON).")
+endif()
+message(STATUS "Navigator: OS keychain ${NAVIGATOR_HAS_KEYCHAIN}")
+
+# -------------------------------------------------------
 # Sources
 # -------------------------------------------------------
 # Always-built sources. SITL sources (vsim/* + SimulatorWidget) are
@@ -531,6 +592,16 @@ target_link_libraries(Navigator PRIVATE
 )
 
 # Surfaced in the About dialog (FR-UX-22).
+if(NAVIGATOR_HAS_KEYCHAIN)
+    target_sources(Navigator PRIVATE
+        src/protocol/QtKeychainBackend.cpp src/protocol/QtKeychainBackend.h)
+    target_include_directories(Navigator PRIVATE ${NAVIGATOR_KEYCHAIN_INCLUDES})
+    target_link_libraries(Navigator PRIVATE qt6keychain)
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(Navigator PRIVATE Qt6::DBus)
+    endif()
+    target_compile_definitions(Navigator PRIVATE NAVIGATOR_HAS_KEYCHAIN=1)
+endif()
 target_compile_definitions(Navigator PRIVATE
     NAVIGATOR_VERSION="${PROJECT_VERSION}")
 

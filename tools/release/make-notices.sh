@@ -138,6 +138,12 @@ else
   srcnote="MSYS2: \`https://github.com/msys2/MINGW-packages/tree/master/<package without the mingw-w64- prefix>\` (PKGBUILD with the upstream source URL and checksums)."
 fi
 
+# QtKeychain is linked statically into Navigator on every platform, so (like
+# assimp) it cannot be found by looking at the bundle: it is listed from here.
+# Its licence text is packaging/licenses/QtKeychain-BSD-3-Clause.txt, copied
+# with the other texts above.
+printf '| QtKeychain (statically linked into Navigator) | 0.18.0 | https://github.com/frankosterfeld/qtkeychain/archive/refs/tags/0.18.0.tar.gz (sha256 837af59f2b950760a73eff81ccae817f7d3051183b447438dc610bb984a41691) | BSD-3-Clause (`licenses/QtKeychain-BSD-3-Clause.txt`) |\n' >> "$rows"
+
 {
   cat "$here/packaging/licenses/THIRD-PARTY-NOTICES.header.md"
   echo

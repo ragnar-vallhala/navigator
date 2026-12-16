@@ -219,7 +219,7 @@ jobs:
             cmake ninja-build curl file desktop-file-utils
             qt6-base-dev qt6-base-private-dev qt6-base-dev-tools qt6-serialport-dev
             qt6-image-formats-plugins
-            libgl1-mesa-dev libassimp-dev libpulse-dev
+            libgl1-mesa-dev libassimp-dev libpulse-dev libsecret-1-dev
             libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
             libxcb-render-util0 libxcb-shape0 libxcb-xkb1
             stlink-tools openocd avrdude
@@ -255,7 +255,8 @@ jobs:
         run: |
           cmake -S navigator -B navigator/build-rel -G Ninja \
                 -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-                -DNAVIGATOR_BUILD_TESTS=OFF -DNAVIGATOR_WORKSPACE_MOCK=OFF
+                -DNAVIGATOR_BUILD_TESTS=OFF -DNAVIGATOR_WORKSPACE_MOCK=OFF \
+                -DNAVIGATOR_REQUIRE_KEYCHAIN=ON
           cmake --build navigator/build-rel
           # As ci.yml: a half-fetched SDK must not silently build SITL out.
           grep -q 'NAVIGATOR_HAS_SITL' navigator/build-rel/compile_commands.json \
@@ -363,7 +364,8 @@ jobs:
         run: |
           cmake -S navigator -B build-win -G Ninja \
                 -DCMAKE_BUILD_TYPE=Release -DNAVIGATOR_SITL=OFF \
-                -DNAVIGATOR_BUILD_TESTS=OFF -DNAVIGATOR_WORKSPACE_MOCK=OFF
+                -DNAVIGATOR_BUILD_TESTS=OFF -DNAVIGATOR_WORKSPACE_MOCK=OFF \
+                -DNAVIGATOR_REQUIRE_KEYCHAIN=ON
           cmake --build build-win -j"$(nproc)"
       - name: Bundle Navigator.exe with its Qt and runtime DLLs
         run: bash tools/windows/deploy-navigator-msys.sh "$PWD/build-win"
@@ -528,7 +530,7 @@ jobs:
                 -DCMAKE_PREFIX_PATH="$QT_PREFIX;$ASSIMP_PREFIX" \
                 -DVAYU_SITL_SDK="$PWD/vayu-sitl-sdk/include" \
                 -DNAVIGATOR_SITL=ON -DNAVIGATOR_BUILD_TESTS=OFF \
-                -DNAVIGATOR_WORKSPACE_MOCK=OFF
+                -DNAVIGATOR_WORKSPACE_MOCK=OFF -DNAVIGATOR_REQUIRE_KEYCHAIN=ON
           cmake --build build-mac -j3
           # As the Linux job: a half-fetched SDK must not silently build SITL out.
           grep -q 'NAVIGATOR_HAS_SITL' build-mac/compile_commands.json \

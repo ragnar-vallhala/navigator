@@ -30,7 +30,7 @@ runs:
           cmake ccache
           qt6-base-dev qt6-base-private-dev qt6-base-dev-tools qt6-serialport-dev
           qt6-image-formats-plugins
-          libgl1-mesa-dev libassimp-dev libpulse-dev
+          libgl1-mesa-dev libassimp-dev libpulse-dev libsecret-1-dev
           xvfb libgl1-mesa-dri libxkbcommon-x11-0 libxcb-icccm4
           libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0
           libxcb-xkb1 ${{ inputs.extra-packages }}
@@ -111,6 +111,7 @@ runs:
         ccache --zero-stats
         cmake -S navigator -B navigator/build-tidy \
               -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNAVIGATOR_SIM_GRASS=ON \
+              -DNAVIGATOR_REQUIRE_KEYCHAIN=ON \
               -DCMAKE_C_COMPILER_LAUNCHER=ccache \
               -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
         cmake --build navigator/build-tidy -j"$(nproc)"

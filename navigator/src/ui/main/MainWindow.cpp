@@ -16,6 +16,9 @@
  */
 #include "MainWindow.h"
 #include "protocol/PairingService.h"
+#ifdef NAVIGATOR_HAS_KEYCHAIN
+#include "protocol/QtKeychainBackend.h"
+#endif
 #include "ui/widgets/LinkSecurityPanel.h"
 #include "ParamRoute.h"
 #include "ParamService.h"
@@ -118,6 +121,18 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   m_worker->setObjectName("telemetry");
   m_engine->moveToThread(m_worker);
   m_worker->start();
+#ifdef NAVIGATOR_HAS_KEYCHAIN
+  // The OS keychain, created on the worker (its jobs answer into that thread's
+  // event loop, so nothing here waits for a locked keyring). NAVIGATOR_KEY_STORE
+  // =file keeps the keys in the protected file instead (tests, support).
+  if (qEnvironmentVariable("NAVIGATOR_KEY_STORE").toLower() !=
+      QStringLiteral("file")) {
+    TelemetryEngine *eng = m_engine;
+    QMetaObject::invokeMethod(
+        eng, [eng] { eng->setSecretBackend(new QtKeychainBackend(eng)); },
+        Qt::QueuedConnection);
+  }
+#endif
 
   // If another subsystem (the in-sim RC bridge) claims our serial port, drop
   // the board connection so we never contend for the same tty.
