@@ -369,7 +369,11 @@ void TelemetryEngine::loadWantedKey() {
         m_protocol->secureLink().setKey(rec->key, rec->uid, rec->lastBootCtr);
         std::memset(rec->key.data(), 0, rec->key.size());
       }
-      emit keyStoreStatus(static_cast<int>(r), KeyVault::describe(r));
+      QString text = KeyVault::describe(r);
+      if (r == KeyVault::FetchResult::Ok && rec.has_value())
+        text =
+            QStringLiteral("Key stored in the ") + m_vault->whereText(rec->uid);
+      emit keyStoreStatus(static_cast<int>(r), text);
     });
     return;
   }

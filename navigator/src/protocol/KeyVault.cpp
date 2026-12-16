@@ -67,7 +67,10 @@ void KeyVault::store(const Record &r, StoreDone done) {
           if (m_store->saveMeta(meta)) {
             out = StoreResult::Backend;
           } else {
-            // No record to find it by: take it back out of the keychain.
+            // No record to find it by: take it back out of the keychain. This
+            // also deletes an older keychain entry for the same vehicle; that
+            // is fine, the vehicle holds the new key now, so the old one can
+            // no longer open anything.
             m_backend->remove(account(rec->uid), [](SecretBackend::Status) {});
           }
           break;

@@ -660,7 +660,8 @@ jobs:
       - name: Configure + build
         run: |
           cmake -S navigator -B build-win -G Ninja \
-                -DCMAKE_BUILD_TYPE=Release -DNAVIGATOR_SITL=OFF
+                -DCMAKE_BUILD_TYPE=Release -DNAVIGATOR_SITL=OFF \
+                -DNAVIGATOR_REQUIRE_KEYCHAIN=ON
           cmake --build build-win -j"$(nproc)"
       - name: ctest
         env:
@@ -760,7 +761,7 @@ jobs:
         run: |
           cmake -S navigator -B build-mac -G Ninja \
                 -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
-                -DNAVIGATOR_SITL=OFF
+                -DNAVIGATOR_SITL=OFF -DNAVIGATOR_REQUIRE_KEYCHAIN=ON
           cmake --build build-mac -j3
       - name: Second loopback address for the tests
         # Linux answers for all of 127.0.0.0/8; macOS only for 127.0.0.1 until

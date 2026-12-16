@@ -62,6 +62,18 @@ Navigator executable and its licence file, with the licences of the contrib code
 it carries, is `licenses/third-party/assimp/LICENSE`. The Windows build does
 not include the simulator and does not ship assimp.
 
+## QtKeychain (BSD-3-Clause)
+
+The per-vehicle link keys are kept in the operating system's keychain through
+QtKeychain 0.18.0, Copyright (C) 2011-2015 Frank Osterfeld and contributors,
+under the modified (3-clause) BSD licence (`licenses/QtKeychain-BSD-3-Clause.txt`).
+It is built from the unmodified upstream source, checked against its SHA-256,
+and linked statically into the Navigator executable. On Linux it talks to the
+Secret Service (GNOME Keyring, KeePassXC) through **libsecret** (LGPL-2.1-or-later)
+or to KWallet over D-Bus; libsecret is loaded from the system when it is there
+and is not part of the Navigator download. macOS uses the Keychain and Windows
+the Credential Manager.
+
 ## Terrain textures (CC0 1.0)
 
 The simulator's ground uses three photo textures (grass, rock and mud) from
