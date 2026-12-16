@@ -23,6 +23,7 @@
 // (the keyed build carries the string VAYU_SITL_KEYED_TEST_BUILD).
 #include "DroneProtocol.h"
 #include "KeyProvisioning.h"
+#include "KeyVault.h"
 #include "LinkKeyStore.h"
 #include "PairingService.h"
 #include "SimWorker.h"
@@ -82,7 +83,8 @@ void TstPairingSitl::pairsWithTheFirmwareThenTalksSealed() {
   QVERIFY(dir.isValid());
   DroneProtocol proto;
   LinkKeyStore store(dir.filePath("keys"));
-  PairingService pairing(&proto, &store);
+  KeyVault vault(&store);
+  PairingService pairing(&proto, &vault);
   // What we write goes to the firmware's UART2, through its own parser.
   auto toFirmware = [](const QByteArray &f) { SitlModule::instance().send(f); };
   connect(&pairing, &PairingService::sendFrame, this, toFirmware);

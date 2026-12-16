@@ -764,6 +764,7 @@ if(NAVIGATOR_SITL AND EXISTS "${VAYU_SITL_SDK}/vayu_sitl_abi.h")
       ${SRC}/protocol/PairingService.cpp
       ${SRC}/protocol/KeyProvisioning.cpp
       ${SRC}/protocol/LinkKeyStore.cpp
+      ${SRC}/protocol/KeyVault.cpp
       ${SRC}/protocol/DroneProtocol.cpp
       ${SRC}/protocol/NavlinkRouter.cpp
       ${SRC}/protocol/SecureLink.cpp
@@ -1358,7 +1359,8 @@ foreach(t tst_calibration_widget tst_gyro_notch_widget tst_nav_state
   target_sources(${t} PRIVATE ${SRC}/protocol/SecureLink.cpp
                               ${SRC}/protocol/KeyProvisioning.cpp
                               ${SRC}/protocol/LinkKeyStore.cpp
-                              ${SRC}/protocol/PairingService.cpp)
+                              ${SRC}/protocol/PairingService.cpp
+                              ${SRC}/protocol/KeyVault.cpp)
   target_link_libraries(${t} PRIVATE navlink_sec)
 endforeach()
 
@@ -1366,6 +1368,7 @@ endforeach()
 navigator_test(tst_pairing
     tst_pairing.cpp
     ${SRC}/protocol/PairingService.cpp
+    ${SRC}/protocol/KeyVault.cpp
     ${SRC}/protocol/KeyProvisioning.cpp
     ${SRC}/protocol/LinkKeyStore.cpp
     ${SRC}/protocol/DroneProtocol.cpp
@@ -1376,3 +1379,46 @@ navigator_test(tst_pairing
 target_sources(tst_pairing PRIVATE ${PARAMS_CATALOG_QRC})
 target_include_directories(tst_pairing PRIVATE ${SRC}/params)
 target_link_libraries(tst_pairing PRIVATE navlink_codec navlink_sec)
+
+# ---- Settings > Link security panel ----------------------------------------
+navigator_test(tst_link_security_panel
+    tst_link_security_panel.cpp
+    ${SRC}/ui/widgets/LinkSecurityPanel.cpp
+    ${SRC}/protocol/SecureLink.cpp)
+target_include_directories(tst_link_security_panel PRIVATE ${SRC})
+target_link_libraries(tst_link_security_panel PRIVATE navlink_codec navlink_sec)
+
+# ---- Key vault: file <-> OS keychain, against a fake keychain ---------------
+navigator_test(tst_key_vault
+    tst_key_vault.cpp
+    ${SRC}/protocol/KeyVault.cpp
+    ${SRC}/protocol/LinkKeyStore.cpp
+    ${SRC}/protocol/SecureLink.cpp)
+target_include_directories(tst_key_vault PRIVATE ${SRC}/protocol)
+target_link_libraries(tst_key_vault PRIVATE navlink_codec navlink_sec)
+
+# ---- Engine key loading against a fake keychain ------------------------------
+navigator_test(tst_key_engine
+    tst_key_engine.cpp
+    ${SRC}/protocol/DroneProtocol.cpp
+    ${SRC}/protocol/NavlinkRouter.cpp
+    ${SRC}/protocol/TelemetryEngine.cpp
+    ${SRC}/protocol/CommandCodec.cpp
+    ${SRC}/protocol/SecureLink.cpp
+    ${SRC}/protocol/KeyProvisioning.cpp
+    ${SRC}/protocol/LinkKeyStore.cpp
+    ${SRC}/protocol/PairingService.cpp
+    ${SRC}/protocol/KeyVault.cpp
+    ${SRC}/params/ParamCatalog.cpp
+    ${SRC}/params/ParamCodec.cpp
+    ${SRC}/params/ParamClient.cpp
+    ${SRC}/params/ParamService.cpp
+    ${SRC}/params/ParamApplier.cpp
+    ${SRC}/core/Notify.cpp
+    ${SRC}/core/ToastOverlay.cpp
+    ${SRC}/replay/RecordSink.cpp
+    ${SRC}/comm/SerialManager.cpp
+    ${SRC}/comm/UdpManager.cpp)
+target_include_directories(tst_key_engine PRIVATE ${SRC}/params ${SRC}/protocol ${SRC}/ui/widgets ${SRC}/ui/main ${SRC}/core ${SRC}/replay ${SRC}/comm)
+target_link_libraries(tst_key_engine PRIVATE navlink_codec navlink_sec)
+target_sources(tst_key_engine PRIVATE ${PARAMS_CATALOG_QRC})

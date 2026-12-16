@@ -169,6 +169,7 @@ set(GCS_SOURCES
     src/protocol/LinkKeyStore.cpp
     src/protocol/KeyProvisioning.cpp
     src/protocol/PairingService.cpp
+    src/protocol/KeyVault.cpp
     src/protocol/TimeSyncEstimator.cpp
     src/ui/widgets/PacketDetailWidget.cpp
     src/ui/widgets/HexView.cpp
@@ -191,6 +192,7 @@ set(GCS_SOURCES
     src/ui/widgets/ControlLoopPlot.cpp
     src/ui/widgets/GyroNotchWidget.cpp
     src/ui/widgets/FailsafePanel.cpp
+    src/ui/widgets/LinkSecurityPanel.cpp
     src/ui/widgets/MapWidget.cpp
     src/ui/widgets/PreflightWidget.cpp
     src/ui/widgets/CollapsibleSection.cpp

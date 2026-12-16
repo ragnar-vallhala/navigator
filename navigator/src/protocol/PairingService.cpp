@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 #include "PairingService.h"
+#include <QPointer>
 
 #include "DroneProtocol.h"
 
@@ -24,9 +25,9 @@ extern "C" {
 
 #include <QRandomGenerator>
 
-PairingService::PairingService(DroneProtocol *protocol, LinkKeyStore *store,
+PairingService::PairingService(DroneProtocol *protocol, KeyVault *vault,
                                QObject *parent)
-    : QObject(parent), m_protocol(protocol), m_store(store) {
+    : QObject(parent), m_protocol(protocol), m_vault(vault) {
   m_timer.setSingleShot(true);
   connect(&m_timer, &QTimer::timeout, this, [this] {
     if (m_step == Step::WaitKey || m_step == Step::WaitClear) {
@@ -140,7 +141,7 @@ void PairingService::onKeyResult(const QByteArray &frame) {
     m_protocol->secureLink().clearKey();
     SecureLink::Uid none{};
     if (uid != none)
-      m_store->remove(uid);
+      m_vault->forget(uid);
     const quint16 w = r.windowLeftS;
     KeyProvisioning::wipe(&r);
     finish(Outcome::Cleared, w);
@@ -171,15 +172,26 @@ void PairingService::completePairing() {
   rec.key = m_pendingKey;
   rec.uid = m_pairedUid;
   rec.lastBootCtr = m_pairedBoot;
-  const bool ok = m_store->save(rec);
-  crypto_wipe(rec.key.data(), rec.key.size());
-  if (!ok) {
-    m_protocol->secureLink().clearKey();
-    finish(Outcome::StoreFailed);
-    return;
-  }
+  // The keychain may take a long while (an unlock prompt): wait for it without
+  // the handshake timer, and without blocking anything.
+  m_timer.stop();
+  setStep(Step::Storing);
+  QPointer<PairingService> self(this);
   const SecureLink::Uid uid = m_pairedUid;
-  finish(Outcome::Paired, m_window, m_keyId, &uid);
+  m_vault->store(rec, [self, uid](KeyVault::StoreResult r) {
+    if (!self)
+      return;
+    if (r == KeyVault::StoreResult::Failed) {
+      self->m_protocol->secureLink().clearKey();
+      self->finish(Outcome::StoreFailed);
+      return;
+    }
+    self->finish(r == KeyVault::StoreResult::FileKeychainFailed
+                     ? Outcome::PairedKeychainFailed
+                     : Outcome::Paired,
+                 self->m_window, self->m_keyId, &uid);
+  });
+  crypto_wipe(rec.key.data(), rec.key.size());
 }
 
 void PairingService::finish(Outcome o, quint16 windowLeftS, uint32_t keyId,
@@ -197,6 +209,11 @@ QString PairingService::describe(Outcome o) {
   switch (o) {
   case Outcome::Paired:
     return QStringLiteral("Paired. The vehicle's key is stored on this PC.");
+  case Outcome::PairedKeychainFailed:
+    return QStringLiteral("Paired. The OS keychain did not answer (locked or "
+                          "refused), so the key was saved in a protected file "
+                          "instead. It moves to the keychain the next time "
+                          "Navigator starts.");
   case Outcome::WrongChannel:
     return QStringLiteral("The vehicle refused: keys can only be set over its "
                           "USB cable. Connect the USB cable directly.");

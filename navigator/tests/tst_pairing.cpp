@@ -57,9 +57,11 @@ class TstPairing : public QObject {
     QTemporaryDir dir;
     DroneProtocol proto;
     LinkKeyStore store;
+    KeyVault vault;
     PairingService pairing;
     QByteArrayList sent; // what the service asked to write
-    Rig() : store(dir.filePath("keys")), pairing(&proto, &store) {
+    Rig()
+        : store(dir.filePath("keys")), vault(&store), pairing(&proto, &vault) {
       QObject::connect(&pairing, &PairingService::sendFrame,
                        [this](const QByteArray &f) { sent << f; });
     }
