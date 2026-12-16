@@ -1227,6 +1227,11 @@ private slots:
     // window): the pose must stay held while the build is still running.
     QTest::newRow("endless, build slower than the hold timeout")
         << QStringLiteral("endless") << 14000;
+    // Longer than the 15 s the stream stays pointed at a placement: a held pose
+    // must keep it there, or the target's collision is thrown away and the body
+    // is dropped with nothing under it (seen on slow runners, issue #326).
+    QTest::newRow("endless, build slower than the stream hint")
+        << QStringLiteral("endless") << 17000;
   }
   void farTeleportNeverFallsThrough() {
     if (!gl_)

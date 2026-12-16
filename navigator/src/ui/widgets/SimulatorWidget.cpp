@@ -1156,12 +1156,14 @@ void SimulatorWidget::onStreamTick() {
     const QVector3D here = dronePos();
     const bool arrived = std::hypot(here.x() - m_streamHint->x(),
                                     here.y() - m_streamHint->y()) < 30.0;
-    // A deferred spawn reset keeps its hint until the reset is sent: the
-    // collision it waits for can take far longer than the 15 s cap on a slow
-    // machine, and without the hint the window falls back to where the vehicle
-    // still is.
-    const bool expired =
-        m_streamHintAge.elapsed() > 15000 && !m_spawnResetPending;
+    // A deferred spawn reset, or a held pose, keeps its hint until it is sent:
+    // the collision it waits for can take far longer than the 15 s cap on a
+    // slow machine, and without the hint the window falls back to where the
+    // vehicle still is, the target's build is thrown away, and the hold gives
+    // up and drops the body onto ground that is not there. (The hold itself is
+    // bounded by kHoldMaxMs.)
+    const bool expired = m_streamHintAge.elapsed() > 15000 &&
+                         !m_spawnResetPending && !m_heldPose;
     if (arrived || !m_sim || expired) {
       m_streamHint.reset();
     } else {
