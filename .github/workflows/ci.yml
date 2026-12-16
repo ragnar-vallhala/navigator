@@ -722,8 +722,9 @@ jobs:
             cat "$t.out.txt" "$t.stdout.txt" 2>&1 | tail -80
           done
 
-  # The GCS-only macOS build (NAVIGATOR_SITL=OFF: the SITL module comes only
-  # from the linux-x86_64 SDK) on an arm64 runner, Qt 6.8 from aqtinstall.
+  # The GCS-only macOS build (NAVIGATOR_SITL=OFF, so it needs no SITL SDK; the
+  # release job builds macOS with the simulator, from the macos-arm64 SDK) on
+  # an arm64 runner, Qt 6.8 from aqtinstall.
   # In `ci-required`, build and ctest both: the last five runs of main
   # (#301..#305) passed every ctest case, so a ctest failure fails the job.
   # Everything macOS-specific in the tree sits behind APPLE / Q_OS_MACOS
