@@ -142,6 +142,9 @@ if(NAVIGATOR_KEYCHAIN)
             URL_HASH SHA256=837af59f2b950760a73eff81ccae817f7d3051183b447438dc610bb984a41691)
         set(_nk_saved_shared ${BUILD_SHARED_LIBS})
         set(BUILD_SHARED_LIBS OFF)
+        # Its own autotest (target and ctest entry 'basic') talks to the real
+        # keychain; it is not ours to run, and it fails on a machine with none.
+        set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
         set(BUILD_TRANSLATIONS OFF CACHE BOOL "" FORCE)
         set(BUILD_TEST_APPLICATION OFF CACHE BOOL "" FORCE)
         set(BUILD_WITH_QT6 ON CACHE BOOL "" FORCE)
