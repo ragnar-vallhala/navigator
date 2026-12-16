@@ -18,6 +18,7 @@
 #include "core/Theme.h"
 #include "protocol/SecureLink.h"
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
@@ -120,6 +121,20 @@ LinkSecurityPanel::LinkSecurityPanel(QWidget *parent) : QWidget(parent) {
       "button within the vehicle's pairing window. Clearing removes the key "
       "from the vehicle and from this PC."));
 
+  auto *ks = new QHBoxLayout;
+  m_keystore = new QLabel(this);
+  m_keystore->setObjectName("linkSecurityKeystore");
+  m_keystore->setWordWrap(true);
+  m_keystore->setVisible(false);
+  m_retryBtn = new QPushButton("Retry", this);
+  m_retryBtn->setObjectName("linkSecurityRetry");
+  m_retryBtn->setVisible(false);
+  ks->addWidget(m_keystore, 1);
+  ks->addWidget(m_retryBtn);
+  v->addLayout(ks);
+  connect(m_retryBtn, &QPushButton::clicked, this,
+          &LinkSecurityPanel::retryKeyRequested);
+
   m_result = new QLabel(this);
   m_result->setObjectName("linkSecurityResult");
   m_result->setWordWrap(true);
@@ -149,6 +164,17 @@ void LinkSecurityPanel::setKeyInfo(bool hasKey, const QString &keyId,
   m_downgrade->setVisible(downgrade);
   m_downgradeSeen = downgrade;
   refresh();
+}
+
+void LinkSecurityPanel::setKeyStoreStatus(int fetch, const QString &text) {
+  // -1 fetching, 0 Ok, 1 Missing, 2 Locked, 3 Unavailable (KeyVault).
+  const bool show = fetch != 0 && !text.isEmpty();
+  m_keystore->setVisible(show);
+  m_keystore->setText(text);
+  m_keystore->setStyleSheet(
+      QString("color:%1;")
+          .arg(Theme::hex(fetch == -1 ? Theme::kTextMuted : Theme::kWarn)));
+  m_retryBtn->setVisible(fetch == 2);
 }
 
 void LinkSecurityPanel::showResult(const QString &text, bool ok) {

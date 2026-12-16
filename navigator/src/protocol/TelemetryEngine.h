@@ -17,6 +17,7 @@
 #pragma once
 
 #include "DroneProtocol.h"
+#include "KeyVault.h"
 #include "LinkKeyStore.h"
 #include "PairingService.h"
 #include "VehicleState.h"
@@ -79,6 +80,11 @@ public slots:
   void startKeyClear();
   // Where the link keys live (a folder under AppConfigLocation).
   void setKeyStoreDir(const QString &dir);
+  // Where keys are kept besides the protected files (the OS keychain). Not
+  // owned; must outlive the engine. Moves file-held keys into it.
+  void setSecretBackend(SecretBackend *backend);
+  // After "unlock your keyring": ask the keychain for the wanted key again.
+  void retryKeyLoad();
   void setAutoReconnect(bool on);
   void setReconnectInterval(int ms); // base auto-reconnect retry delay
   void setReplayMode(bool on);       // compat shim: setLiveFeed(!on)
@@ -114,6 +120,10 @@ signals:
   // this key belongs to is known. downgrade: it was keyed, now says it is not.
   void linkKeyInfo(bool hasKey, const QString &keyId,
                    const QString &fingerprint, bool downgrade);
+  // Where the wanted key is coming from (KeyVault::FetchResult as an int, or
+  // -1 while it is being fetched) and what to tell the pilot. The link stays
+  // "no key" until it arrives; nothing waits on the keychain.
+  void keyStoreStatus(int fetchResult, const QString &text);
   // TX frames (serial + UDP dataSent) for the packet analyzer.
   void txPacket(const QByteArray &pkt);
   // Live export started/stopped (path is empty when stopped) — drives the menu.
@@ -129,6 +139,11 @@ private:
   UdpManager *m_udp = nullptr;
 
   LinkKeyStore *m_keyStore = nullptr;
+  KeyVault *m_vault = nullptr;
+  uint32_t m_wantedKeyId = 0; // key id a keyed vehicle announced
+  bool m_keyLoading = false;
+  bool m_keyBlocked = false; // last fetch failed: wait for a Retry
+  void loadWantedKey();
   PairingService *m_pairing = nullptr;
 
   RecordSink m_recorder;

@@ -39,6 +39,10 @@ public:
   // while the vehicle it belongs to is not known).
   void setKeyInfo(bool hasKey, const QString &keyId, const QString &fingerprint,
                   bool downgrade);
+  // Where the wanted key is coming from: fetch is KeyVault::FetchResult as an
+  // int, or -1 while it is being fetched. Locked shows the message with a
+  // Retry button (the keyring must be unlocked first); Ok clears it.
+  void setKeyStoreStatus(int fetch, const QString &text);
   // Result text of a pairing or clear attempt; ok colours it. Frees the
   // buttons.
   void showResult(const QString &text, bool ok);
@@ -54,6 +58,7 @@ public:
 signals:
   void pairRequested();
   void clearRequested();
+  void retryKeyRequested();
 
 private:
   void refresh();
@@ -65,6 +70,8 @@ private:
   QLabel *m_keyId = nullptr;
   QLabel *m_fingerprint = nullptr;
   QLabel *m_result = nullptr;
+  QLabel *m_keystore = nullptr;
+  QPushButton *m_retryBtn = nullptr;
   QPushButton *m_pairBtn = nullptr;
   QPushButton *m_clearBtn = nullptr;
 

@@ -378,6 +378,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
                              o == PairingService::Outcome::Paired ||
                                  o == PairingService::Outcome::Cleared);
             });
+    connect(m_engine, &TelemetryEngine::keyStoreStatus, ls,
+            &LinkSecurityPanel::setKeyStoreStatus);
+    connect(ls, &LinkSecurityPanel::retryKeyRequested, m_engine,
+            &TelemetryEngine::retryKeyLoad, Qt::QueuedConnection);
     connect(ls, &LinkSecurityPanel::pairRequested, m_engine,
             &TelemetryEngine::startPairing, Qt::QueuedConnection);
     connect(ls, &LinkSecurityPanel::clearRequested, m_engine,

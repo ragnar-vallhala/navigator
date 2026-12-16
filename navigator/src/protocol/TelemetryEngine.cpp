@@ -50,7 +50,8 @@ TelemetryEngine::TelemetryEngine(QObject *parent)
   // Link keys, and the pairing flow that makes them (spec 11.7). The folder is
   // set by the app (setKeyStoreDir); until then the store is empty.
   m_keyStore = new LinkKeyStore(QString());
-  m_pairing = new PairingService(m_protocol, m_keyStore, this);
+  m_vault = new KeyVault(m_keyStore, this);
+  m_pairing = new PairingService(m_protocol, m_vault, this);
   connect(m_pairing, &PairingService::sendFrame, this,
           &TelemetryEngine::writeRaw);
   connect(m_pairing, &PairingService::finished, this,
@@ -59,20 +60,14 @@ TelemetryEngine::TelemetryEngine(QObject *parent)
             emit pairingFinished(static_cast<int>(o), w, id, fp);
             publishKeyInfo();
           });
-  // A keyed vehicle announces its key id: use the stored key with that id.
+  // A keyed vehicle announces its key id: use the stored key with that id. The
+  // key may come from the OS keychain, which can take long; the link stays
+  // "no key" meanwhile and nothing here waits.
   m_protocol->secureLink().onKeyWanted = [this](uint32_t keyId) {
-    SecureLink &sec = m_protocol->secureLink();
-    for (const SecureLink::Uid &uid : m_keyStore->vehicles()) {
-      std::optional<LinkKeyStore::Record> rec = m_keyStore->load(uid);
-      if (!rec.has_value())
-        continue;
-      if (SecureLink::keyIdFor(rec->key) == keyId) {
-        sec.setKey(rec->key, rec->uid, rec->lastBootCtr);
-        std::memset(rec->key.data(), 0, rec->key.size());
-        break;
-      }
-      std::memset(rec->key.data(), 0, rec->key.size());
-    }
+    if (keyId != m_wantedKeyId)
+      m_keyBlocked = false;
+    m_wantedKeyId = keyId;
+    loadWantedKey();
   };
   // The rollback watermark survives a restart.
   m_protocol->secureLink().onBootCounter = [this](uint32_t boot) {
@@ -335,8 +330,49 @@ void TelemetryEngine::stopExport() {
 void TelemetryEngine::setKeyStoreDir(const QString &dir) {
   LinkKeyStore *old = m_keyStore;
   m_keyStore = new LinkKeyStore(dir);
-  m_pairing->setStore(m_keyStore);
+  m_vault->setStore(m_keyStore);
   delete old;
+  m_vault->migrate([](KeyVault::MigrateReport) {});
+}
+
+void TelemetryEngine::setSecretBackend(SecretBackend *backend) {
+  m_vault->setBackend(backend);
+  m_vault->migrate([](KeyVault::MigrateReport) {});
+}
+
+void TelemetryEngine::retryKeyLoad() {
+  m_keyBlocked = false;
+  loadWantedKey();
+}
+
+void TelemetryEngine::loadWantedKey() {
+  // m_keyBlocked: a failed fetch is not repeated on every CAPABILITIES (each
+  // would raise another unlock prompt); only Retry, or a new key id, asks again.
+  if (m_keyLoading || m_keyBlocked || m_wantedKeyId == 0)
+    return;
+  SecureLink &sec = m_protocol->secureLink();
+  if (sec.hasKey() && sec.keyId() == m_wantedKeyId)
+    return;
+  for (const LinkKeyStore::Meta &m : m_keyStore->metas()) {
+    if (m.keyId != m_wantedKeyId)
+      continue;
+    m_keyLoading = true;
+    emit keyStoreStatus(-1, QStringLiteral("Getting the key..."));
+    const uint32_t wanted = m_wantedKeyId;
+    m_vault->fetch(m.uid, [this,
+                           wanted](KeyVault::FetchResult r,
+                                   std::optional<LinkKeyStore::Record> rec) {
+      m_keyLoading = false;
+      m_keyBlocked = r != KeyVault::FetchResult::Ok;
+      if (r == KeyVault::FetchResult::Ok && rec.has_value() &&
+          wanted == m_wantedKeyId) {
+        m_protocol->secureLink().setKey(rec->key, rec->uid, rec->lastBootCtr);
+        std::memset(rec->key.data(), 0, rec->key.size());
+      }
+      emit keyStoreStatus(static_cast<int>(r), KeyVault::describe(r));
+    });
+    return;
+  }
 }
 
 void TelemetryEngine::publishKeyInfo() {
@@ -347,14 +383,9 @@ void TelemetryEngine::publishKeyInfo() {
   }
   const uint32_t id = sec.keyId();
   QString fp;
-  for (const SecureLink::Uid &uid : m_keyStore->vehicles()) {
-    std::optional<LinkKeyStore::Record> rec = m_keyStore->load(uid);
-    if (!rec.has_value())
-      continue;
-    const bool mine = SecureLink::keyIdFor(rec->key) == id;
-    std::memset(rec->key.data(), 0, rec->key.size());
-    if (mine) {
-      fp = LinkKeyStore::fingerprint(id, uid);
+  for (const LinkKeyStore::Meta &m : m_keyStore->metas()) {
+    if (m.keyId == id) {
+      fp = LinkKeyStore::fingerprint(id, m.uid);
       break;
     }
   }

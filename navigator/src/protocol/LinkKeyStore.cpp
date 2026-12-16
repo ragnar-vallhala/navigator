@@ -30,9 +30,12 @@ extern "C" {
 namespace {
 
 constexpr char kMagic[4] = {'N', 'L', 'K', 'S'};
-constexpr uint8_t kVersion = 1;
-// magic 4, version 1, uid 12, key 32, boot ctr 4 (LE), crc32 4 (LE)
+constexpr uint8_t kVersion = 1;     // the key is in the file
+constexpr uint8_t kVersionMeta = 2; // meta only: the key is in the keychain
+// v1: magic 4, version 1, uid 12, key 32, boot ctr 4 (LE), crc32 4 (LE)
 constexpr int kFileLen = 4 + 1 + 12 + 32 + 4 + 4;
+// v2: magic 4, version 1, uid 12, key id 4 (LE), boot ctr 4 (LE), crc32 4 (LE)
+constexpr int kMetaLen = 4 + 1 + 12 + 4 + 4 + 4;
 
 const char *const kWords[256] = {
 #include "LinkKeyWords.inc"
@@ -85,6 +88,32 @@ bool decode(const QByteArray &d, LinkKeyStore::Record *r) {
   return true;
 }
 
+QByteArray encodeMeta(const LinkKeyStore::Meta &m) {
+  uint8_t b[kMetaLen];
+  std::memcpy(b, kMagic, 4);
+  b[4] = kVersionMeta;
+  std::memcpy(b + 5, m.uid.data(), 12);
+  put32(b + 17, m.keyId);
+  put32(b + 21, m.lastBootCtr);
+  put32(b + 25, fileCrc(b, 25));
+  return QByteArray(reinterpret_cast<const char *>(b), kMetaLen);
+}
+
+bool decodeMeta(const QByteArray &d, LinkKeyStore::Meta *m) {
+  if (d.size() != kMetaLen)
+    return false;
+  const auto *b = reinterpret_cast<const uint8_t *>(d.constData());
+  if (std::memcmp(b, kMagic, 4) != 0 || b[4] != kVersionMeta)
+    return false;
+  if (fileCrc(b, 25) != get32(b + 25))
+    return false;
+  std::memcpy(m->uid.data(), b + 5, 12);
+  m->keyId = get32(b + 17);
+  m->lastBootCtr = get32(b + 21);
+  m->inFile = false;
+  return true;
+}
+
 } // namespace
 
 LinkKeyStore::LinkKeyStore(const QString &dir) : m_dir(dir) {}
@@ -115,28 +144,89 @@ QString LinkKeyStore::pathFor(const Uid &uid) const {
   return QDir(m_dir).filePath(uidText(uid) + QStringLiteral(".key"));
 }
 
-bool LinkKeyStore::save(const Record &r) {
-  if (m_dir.isEmpty())
+namespace {
+// Replace the record file for `uid` with `data`, mode 0600 in a 0700 folder.
+// `data` is wiped. The old file's bytes are overwritten first when `scrub`.
+bool writeRecord(const QString &dir, const QString &path, QByteArray data,
+                 bool scrub) {
+  auto wipe = [&] { crypto_wipe(data.data(), size_t(data.size())); };
+  if (dir.isEmpty()) {
+    wipe();
     return false; // no folder chosen: never write into the working directory
-  QDir d(m_dir);
-  if (!d.exists() && !d.mkpath(QStringLiteral(".")))
+  }
+  QDir d(dir);
+  if (!d.exists() && !d.mkpath(QStringLiteral("."))) {
+    wipe();
     return false;
-  QFile::setPermissions(m_dir, QFileDevice::ReadOwner |
-                                   QFileDevice::WriteOwner |
-                                   QFileDevice::ExeOwner);
-  QSaveFile f(pathFor(r.uid));
-  if (!f.open(QIODevice::WriteOnly))
+  }
+  QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                 QFileDevice::ExeOwner);
+  if (scrub) {
+    QFile old(path);
+    if (old.open(QIODevice::ReadWrite)) {
+      const QByteArray zeros(int(old.size()), '\0');
+      old.write(zeros);
+      old.flush();
+    }
+  }
+  QSaveFile f(path);
+  if (!f.open(QIODevice::WriteOnly)) {
+    wipe();
     return false;
-  // Before any byte of the key goes in.
+  }
+  // Before any byte goes in.
   f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-  QByteArray data = encode(r);
   const bool ok = f.write(data) == data.size();
-  crypto_wipe(data.data(), size_t(data.size()));
+  wipe();
   if (!ok) {
     f.cancelWriting();
     return false;
   }
   return f.commit();
+}
+} // namespace
+
+bool LinkKeyStore::save(const Record &r) {
+  return writeRecord(m_dir, pathFor(r.uid), encode(r), false);
+}
+
+bool LinkKeyStore::saveMeta(const Meta &m) {
+  // An existing record may hold the key (v1): overwrite its bytes first.
+  return writeRecord(m_dir, pathFor(m.uid), encodeMeta(m), true);
+}
+
+std::optional<LinkKeyStore::Meta> LinkKeyStore::meta(const Uid &uid) const {
+  if (m_dir.isEmpty())
+    return std::nullopt;
+  QFile f(pathFor(uid));
+  if (!f.open(QIODevice::ReadOnly))
+    return std::nullopt;
+  QByteArray d = f.readAll();
+  Meta m;
+  if (decodeMeta(d, &m)) {
+    if (m.uid != uid)
+      return std::nullopt;
+    return m;
+  }
+  Record r;
+  const bool ok = decode(d, &r);
+  crypto_wipe(d.data(), size_t(d.size()));
+  if (!ok || r.uid != uid)
+    return std::nullopt;
+  m.uid = uid;
+  m.keyId = SecureLink::keyIdFor(r.key);
+  m.lastBootCtr = r.lastBootCtr;
+  m.inFile = true;
+  crypto_wipe(r.key.data(), r.key.size());
+  return m;
+}
+
+QList<LinkKeyStore::Meta> LinkKeyStore::metas() const {
+  QList<Meta> out;
+  for (const Uid &u : vehicles())
+    if (auto m = meta(u))
+      out.append(*m);
+  return out;
 }
 
 std::optional<LinkKeyStore::Record> LinkKeyStore::load(const Uid &uid) const {
@@ -167,13 +257,19 @@ QList<LinkKeyStore::Uid> LinkKeyStore::vehicles() const {
       continue;
     Uid u;
     std::memcpy(u.data(), raw.constData(), 12);
-    if (load(u))
+    if (meta(u))
       out.append(u);
   }
   return out;
 }
 
 bool LinkKeyStore::noteBootCounter(const Uid &uid, uint32_t bootCtr) {
+  if (std::optional<Meta> m = meta(uid); m && !m->inFile) {
+    if (bootCtr <= m->lastBootCtr)
+      return true; // never lowers
+    m->lastBootCtr = bootCtr;
+    return saveMeta(*m);
+  }
   std::optional<Record> r = load(uid);
   if (!r)
     return false;

@@ -17,6 +17,7 @@
 #pragma once
 
 #include "KeyProvisioning.h"
+#include "KeyVault.h"
 #include "LinkKeyStore.h"
 
 #include <QObject>
@@ -57,18 +58,21 @@ public:
     StoreFailed,     // could not write the key file
     NotUsb,          // not on a serial cable: refused before sending anything
     Busy,
+    // Paired and secured, but the OS keychain did not answer, so the key was
+    // saved in the protected file; it moves to the keychain at the next start.
+    PairedKeychainFailed,
   };
   Q_ENUM(Outcome)
 
-  PairingService(DroneProtocol *protocol, LinkKeyStore *store,
+  PairingService(DroneProtocol *protocol, KeyVault *vault,
                  QObject *parent = nullptr);
 
   // `usbCable`: the engine's serial port is open and UDP is not. The caller
   // (the user) has said the cable goes straight to the vehicle.
   void startPairing(bool usbCable);
   void startClear(bool usbCable);
-  // The key store this service writes to (the engine owns it).
-  void setStore(LinkKeyStore *store) { m_store = store; }
+  // Where keys are kept (the engine owns it).
+  void setVault(KeyVault *vault) { m_vault = vault; }
   bool busy() const { return m_step != Step::Idle; }
 
   // While true the engine must not tee raw bytes anywhere (the recorder).
@@ -92,7 +96,7 @@ signals:
                 const QString &keyId, const QString &fingerprint);
 
 private:
-  enum class Step { Idle, WaitKey, WaitClear, Handshake };
+  enum class Step { Idle, WaitKey, WaitClear, Handshake, Storing };
   void onKeyResult(const QByteArray &frame);
   void finish(Outcome o, quint16 windowLeftS = 0, uint32_t keyId = 0,
               const SecureLink::Uid *uid = nullptr);
@@ -100,7 +104,7 @@ private:
   void completePairing();
 
   DroneProtocol *m_protocol;
-  LinkKeyStore *m_store;
+  KeyVault *m_vault;
   QTimer m_timer;
   Step m_step = Step::Idle;
   int m_requestMs = 2500;

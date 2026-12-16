@@ -107,6 +107,27 @@ private slots:
     QVERIFY(btn(p, "linkSecurityPair")->isEnabled());
   }
 
+  void aLockedKeyringShowsItsMessageAndRetry() {
+    LinkSecurityPanel p;
+    p.show();
+    auto *msg = p.findChild<QLabel *>("linkSecurityKeystore");
+    auto *retry = p.findChild<QPushButton *>("linkSecurityRetry");
+    QVERIFY(!msg->isVisible());
+    QVERIFY(!retry->isVisible());
+    p.setKeyStoreStatus(-1, "Getting the key...");
+    QVERIFY(msg->isVisible());
+    QVERIFY(!retry->isVisible());
+    QSignalSpy req(&p, &LinkSecurityPanel::retryKeyRequested);
+    p.setKeyStoreStatus(2, "Unlock your keyring, then retry.");
+    QVERIFY(retry->isVisible());
+    QVERIFY(msg->text().contains("Unlock"));
+    retry->click();
+    QCOMPARE(req.count(), 1);
+    p.setKeyStoreStatus(0, QString()); // the key arrived
+    QVERIFY(!msg->isVisible());
+    QVERIFY(!retry->isVisible());
+  }
+
   void pairWithNoKeyAsksNothingAndRequestsPairing() {
     LinkSecurityPanel p;
     int asked = 0;

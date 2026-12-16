@@ -44,6 +44,16 @@ public:
     uint32_t lastBootCtr = 0;
   };
 
+  // What the store knows about a vehicle without reading its secret. The key
+  // id is not secret (it is shown to the pilot); `inFile` says where the key is:
+  // in this record (version 1), or in the OS keychain (version 2, meta only).
+  struct Meta {
+    Uid uid{};
+    uint32_t keyId = 0;
+    uint32_t lastBootCtr = 0;
+    bool inFile = true;
+  };
+
   enum class Protection { FilePermissionsOnly };
 
   explicit LinkKeyStore(const QString &dir);
@@ -55,7 +65,15 @@ public:
   // Store (or replace) the key for a vehicle. False on any I/O failure, with
   // the old record untouched.
   bool save(const Record &r);
+  // The record WITH its key: only for a key held in the file. A meta-only
+  // record (key in the keychain) gives nullopt here: ask the vault.
   std::optional<Record> load(const Uid &uid) const;
+  // Either kind of record, without touching a key.
+  std::optional<Meta> meta(const Uid &uid) const;
+  QList<Meta> metas() const;
+  // Write a meta-only record (the key is in the keychain). Replaces a file
+  // record that held the key: the key bytes are overwritten, not left behind.
+  bool saveMeta(const Meta &m);
   // Every vehicle that has a key here, as UIDs.
   QList<Uid> vehicles() const;
   // Raise the stored boot counter. Never lowers it. False if no such record.
