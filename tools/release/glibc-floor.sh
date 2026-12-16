@@ -37,7 +37,7 @@ report() {
   echo
   echo "| glibc | file |"
   echo "|---|---|"
-  sort -t$'\t' -k1,1Vr -k2 "$rows" | head -15 | awk -F'\t' '{printf "| %s | `%s` |\n", $1, $2}'
+  sort -t$'\t' -k1,1Vr -k2 "$rows" | awk -F'\t' 'NR<=15 {printf "| %s | `%s` |\n", $1, $2}'
   [ "$(wc -l < "$rows")" -le 15 ] || echo "(top 15 of $(wc -l < "$rows") ELF files)"
   [ "$unreadable" -eq 0 ] || echo "Unreadable ELF files: $unreadable (see the log)"
   [ -z "$floor" ] || echo "Floor to compare with: $floor (enforced only with ENFORCE=1)"
