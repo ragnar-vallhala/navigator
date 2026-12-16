@@ -41,8 +41,8 @@ Cross-references:
 | Platform | Tier  | Notes                                                                       |
 |----------|-------|-----------------------------------------------------------------------------|
 | Linux    | tier 1| Primary dev target. Real serial via `/dev/ttyUSB*`, SITL via pty.           |
-| macOS    | tier 2| Bundle metadata in `navigator/CMakeLists.txt:138`; SITL untested.            |
-| Windows  | tier 3| `WIN32_EXECUTABLE TRUE` set, but POSIX FIFO / pty paths in vsim are Linux.  |
+| macOS    | tier 2| Releases include SITL; release CI opens Sim and checks the module loads (no flight test). |
+| Windows  | tier 3| `WIN32_EXECUTABLE TRUE` set, but POSIX FIFO / pty paths in vsim are Linux. No SITL. |
 
 ### 1.3 Build outputs
 
