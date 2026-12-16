@@ -18,6 +18,7 @@
 
 #include "AdsBackend.h"
 #include "Theme.h"
+#include "MenuIcons.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -90,7 +91,8 @@ void DockShell::buildPanelsMenu(QMenu *menu, const std::vector<PanelInfo> &infos
       if (!a)
         continue;
       if (!sub)
-        sub = menu->addMenu(g.title);
+        sub = menu->addMenu(menuicons::panelGroup(g.id), g.title);
+      a->setIcon(menuicons::panel(p.id));
       sub->addAction(a);
     }
   }
@@ -241,7 +243,7 @@ void DockShell::rebuildWorkspaceMenu() {
   m_wsMenu->clear();
   auto *grp = new QActionGroup(m_wsMenu);
   auto addWs = [&](const QString &n) {
-    QAction *a = m_wsMenu->addAction(n);
+    QAction *a = m_wsMenu->addAction(menuicons::workspace(n), n);
     a->setCheckable(true);
     a->setChecked(n == m_wm->currentName());
     grp->addAction(a);
@@ -260,20 +262,24 @@ void DockShell::rebuildWorkspaceMenu() {
   for (const QString &n : users)
     addWs(n);
   m_wsMenu->addSeparator();
-  m_wsMenu->addAction(tr("&Save layout as…"), this, [this] {
-    bool ok = false;
-    const QString n =
-        QInputDialog::getText(m_host, tr("Save workspace"), tr("Name:"),
-                              QLineEdit::Normal, QString(), &ok)
-            .trimmed();
-    if (!ok || n.isEmpty())
-      return;
-    if (!m_wm->saveCurrentAs(n))
-      QMessageBox::warning(m_host, tr("Save workspace"),
-                           tr("\"%1\" is a built-in name or not valid.").arg(n));
-  });
-  QMenu *ren = m_wsMenu->addMenu(tr("&Rename"));
-  QMenu *del = m_wsMenu->addMenu(tr("&Delete"));
+  m_wsMenu->addAction(
+      menuicons::entry(ui::Icon::Save), tr("&Save layout as…"), this, [this] {
+        bool ok = false;
+        const QString n =
+            QInputDialog::getText(m_host, tr("Save workspace"), tr("Name:"),
+                                  QLineEdit::Normal, QString(), &ok)
+                .trimmed();
+        if (!ok || n.isEmpty())
+          return;
+        if (!m_wm->saveCurrentAs(n))
+          QMessageBox::warning(
+              m_host, tr("Save workspace"),
+              tr("\"%1\" is a built-in name or not valid.").arg(n));
+      });
+  QMenu *ren =
+      m_wsMenu->addMenu(menuicons::entry(ui::Icon::Rename), tr("&Rename"));
+  QMenu *del =
+      m_wsMenu->addMenu(menuicons::entry(ui::Icon::Trash), tr("&Delete"));
   ren->setEnabled(!users.isEmpty());
   del->setEnabled(!users.isEmpty());
   for (const QString &n : users) {
@@ -290,10 +296,11 @@ void DockShell::rebuildWorkspaceMenu() {
     del->addAction(n, this, [this, n] { m_wm->remove(n); });
   }
   m_wsMenu->addSeparator();
-  m_wsMenu->addAction(tr("Reset &layout"), this, [this] {
-    resetLayout();
-    emit layoutReset(); // for the "Layout reset" toast
-  });
+  m_wsMenu->addAction(menuicons::entry(ui::Icon::Undo), tr("Reset &layout"),
+                      this, [this] {
+                        resetLayout();
+                        emit layoutReset(); // for the "Layout reset" toast
+                      });
 }
 
 bool DockShell::showPanel(const QString &id) {

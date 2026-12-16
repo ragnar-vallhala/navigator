@@ -21,6 +21,7 @@
 #include "../../vsim/ShadowQualitySetting.h"
 #include "../../vsim/SimRendererWidget.h"
 #include "../../vsim/VegetationRenderer.h"
+#include "core/ui/ButtonIcons.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -67,21 +68,25 @@ void SimulatorWidget::buildSimControls(QWidget *host) {
   auto *runRow = new ui::FlowLayout();
   QList<QWidget *> runWidgets;
   m_simStartBtn = new ui::SuccessButton(tr("Start"), simBody);
+  ui::setButtonIcon(m_simStartBtn, ui::Icon::Play);
   m_simStartBtn->setToolTip(tr("Boot firmware (first time) + start the sim"));
   connect(m_simStartBtn, &QPushButton::clicked, this,
           &SimulatorWidget::startInAppSim);
   m_simStopBtn = new ui::DangerButton(tr("Stop"), simBody);
+  ui::setButtonIcon(m_simStopBtn, ui::Icon::Stop);
   m_simStopBtn->setEnabled(false);
   m_simStopBtn->setToolTip(tr("Stop the sim worker (firmware stays alive)"));
   connect(m_simStopBtn, &QPushButton::clicked, this,
           &SimulatorWidget::stopInAppSim);
   m_simResetBtn = new ui::GhostButton(tr("Reset"), simBody);
+  ui::setButtonIcon(m_simResetBtn, ui::Icon::Reset);
   m_simResetBtn->setEnabled(false);
   m_simResetBtn->setToolTip(tr("Reset the airframe to the spawn pose"));
   connect(m_simResetBtn, &QPushButton::clicked, this, [this] {
     sendSpawnReset();
   });
   m_simAttachBtn = new ui::GhostButton(tr("Attach Ext"), simBody);
+  ui::setButtonIcon(m_simAttachBtn, ui::Icon::Attach);
   m_simAttachBtn->setToolTip(
       tr("Render an EXTERNAL pose stream "
          "(/tmp/vsim_pose) over the loaded world — e.g. a headless "
@@ -370,6 +375,7 @@ void SimulatorWidget::buildSimControls(QWidget *host) {
     // the port. Disconnected by default; only meaningful for the UART source.
     m_rcConnect = new QPushButton(tr("Connect"), simBody);
     m_rcConnect->setObjectName("ToggleButton");
+    ui::setButtonIcon(m_rcConnect, ui::Icon::Connect);
     m_rcConnect->setCheckable(true);
     m_rcConnect->setToolTip(
         tr("Connect/disconnect the RC UART device. The sim "
@@ -514,6 +520,7 @@ void SimulatorWidget::buildSimControls(QWidget *host) {
   });
   logRow->addWidget(m_logDirEdit, 1);
   auto *openBtn = new ui::GhostButton(tr("Open"), simBody);
+  ui::setButtonIcon(openBtn, ui::Icon::FolderOpen);
   openBtn->setToolTip(tr("Open the log directory in your file manager"));
   connect(openBtn, &QPushButton::clicked, this, [this] {
     QDesktopServices::openUrl(QUrl::fromLocalFile(m_logDir));
@@ -642,6 +649,7 @@ void SimulatorWidget::buildSimControls(QWidget *host) {
   auto *pathRow = new QHBoxLayout();
   pathRow->addWidget(m_logPathLabel, 1);
   m_markerBtn = new ui::GhostButton(tr("Add marker"), simBody);
+  ui::setButtonIcon(m_markerBtn, ui::Icon::Marker);
   m_markerBtn->setToolTip(
       tr("Write a free-text marker into this run's flight event log"));
   m_markerBtn->setEnabled(false);
@@ -665,8 +673,11 @@ void SimulatorWidget::buildSimControls(QWidget *host) {
   sv->addWidget(m_flightsInfo);
   auto *flightRow = new QHBoxLayout();
   auto *fOpen = new ui::GhostButton(tr("Open folder"), simBody);
+  ui::setButtonIcon(fOpen, ui::Icon::FolderOpen);
   auto *fCopy = new ui::GhostButton(tr("Copy path"), simBody);
+  ui::setButtonIcon(fCopy, ui::Icon::Copy);
   auto *fDel = new ui::GhostButton(tr("Delete"), simBody);
+  ui::setButtonIcon(fDel, ui::Icon::Trash);
   for (auto *b : {fOpen, fCopy, fDel}) {
     b->setEnabled(false);
     flightRow->addWidget(b);

@@ -18,6 +18,7 @@
 
 #include "core/Logger.h"
 #include "core/ui/Buttons.h"
+#include "core/ui/ButtonIcons.h"
 
 #include <QDateTime>
 #include <QFile>
@@ -46,14 +47,16 @@ LogPanel::LogPanel(QWidget *parent) : QGroupBox(parent) {
   m_autoScroll->setChecked(true);
   m_autoScroll->setToolTip(tr("Pin the view to the newest line"));
   m_pauseBtn = new ui::GhostButton(tr("Pause"), this);
+  ui::setButtonIcon(m_pauseBtn, ui::Icon::Pause);
   m_pauseBtn->setCheckable(true);
-  m_pauseBtn->setFixedWidth(70);
+  m_pauseBtn->setMinimumWidth(90);
   m_pauseBtn->setToolTip(
       tr("Freeze the scrollback view (disk log keeps writing)"));
   connect(m_pauseBtn, &QPushButton::toggled, this, &LogPanel::setPaused);
 
   auto *clearBtn = new ui::GhostButton(tr("Clear"), this);
-  clearBtn->setFixedWidth(70);
+  ui::setButtonIcon(clearBtn, ui::Icon::Clear);
+  clearBtn->setMinimumWidth(90);
   clearBtn->setToolTip(
       tr("Empty the scrollback (persistent log on disk is kept)"));
   connect(clearBtn, &QPushButton::clicked, this, &LogPanel::clearLog);
@@ -142,6 +145,7 @@ void LogPanel::setPaused(bool paused) {
   m_paused = paused;
   if (m_pauseBtn)
     m_pauseBtn->setText(paused ? tr("Resume") : tr("Pause"));
+  ui::setButtonIcon(m_pauseBtn, paused ? ui::Icon::Play : ui::Icon::Pause);
 }
 
 void LogPanel::setMaxLines(int maxLines) {

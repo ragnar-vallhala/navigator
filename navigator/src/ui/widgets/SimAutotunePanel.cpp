@@ -17,6 +17,7 @@
 #include "SimAutotunePanel.h"
 
 #include "SimPanelsCommon.h"
+#include "core/ui/ButtonIcons.h"
 
 SimAutotunePanel::SimAutotunePanel(SimulatorWidget &sim, QWidget *parent)
     : ui::MinWidthScrollArea(parent) {
@@ -430,7 +431,9 @@ void SimulatorWidget::buildAutotunePage(QWidget *page) {
 
   auto *btnRow = new QHBoxLayout();
   m_tuneStart = new QPushButton(tr("Start Autotune"), page);
+  ui::setButtonIcon(m_tuneStart, ui::Icon::Play);
   m_tuneStop = new QPushButton(tr("Stop"), page);
+  ui::setButtonIcon(m_tuneStop, ui::Icon::Stop);
   m_tuneStop->setEnabled(false);
   connect(m_tuneStart, &QPushButton::clicked, this,
           [this] { startAutotune(); });
@@ -468,6 +471,7 @@ void SimulatorWidget::buildAutotunePage(QWidget *page) {
   v->addWidget(m_tuneGainsTable);
 
   m_tuneApplyBtn = new QPushButton(tr("Apply Gains"), page);
+  ui::setButtonIcon(m_tuneApplyBtn, ui::Icon::Check);
   m_tuneApplyBtn->setEnabled(false); // enabled once a search proposes gains
   m_tuneApplyBtn->setToolTip(tr(
       "Apply the proposed (best) gains. With a flight controller connected "

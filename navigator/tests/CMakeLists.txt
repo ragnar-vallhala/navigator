@@ -16,7 +16,8 @@ function(navigator_test name)
   target_include_directories(${name} PRIVATE
       ${SRC} ${SRC}/core ${SRC}/core/ui ${SRC}/comm ${SRC}/protocol)
   target_link_libraries(${name} PRIVATE
-      Qt6::Test Qt6::Widgets Qt6::Core Qt6::Network Qt6::SerialPort)
+      Qt6::Test Qt6::Widgets Qt6::Core Qt6::Network Qt6::SerialPort
+      navigator_icons)
   # qt_add_executable makes a GUI-subsystem exe on Windows, whose stdout is
   # lost: a failing QtTest then prints nothing under --output-on-failure.
   set_target_properties(${name} PROPERTIES WIN32_EXECUTABLE FALSE)
@@ -1335,6 +1336,9 @@ if(TARGET Navigator AND TARGET navigator_workspace)
   target_link_libraries(tst_panel_real_min PRIVATE ${_pr_lib})
   set_tests_properties(tst_panel_real_min PROPERTIES TIMEOUT 120)
 endif()
+
+# ---- Icon library: every entry loads and draws, tint and scale --------------
+navigator_test(tst_icons tst_icons.cpp)
 
 # ---- WebP decode: Qt's qwebp plugin must be installed ------------------------
 # The hillshade overlay is WebP. Fails on a build host without the Qt

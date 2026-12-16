@@ -29,6 +29,8 @@
 #include <DockWidget.h>
 
 #include <QLayout>
+#include <QMenu>
+#include <QMenuBar>
 #include <QMainWindow>
 #include <QResizeEvent>
 #include <QScrollArea>
@@ -227,6 +229,39 @@ private slots:
                qPrintable(QString("%1: window min %2x%3").arg(n)
                               .arg(wmin.width()).arg(wmin.height())));
     }
+  }
+
+  // Every entry of the menu bar's menus carries a library icon, so a new
+  // command or panel cannot quietly go without one. The bar's own words do not:
+  // an icon would replace them.
+  void everyMenuEntryHasAnIcon() {
+    QStringList bare;
+    int checked = 0;
+    const std::function<void(QMenu *, const QString &)> walk =
+        [&](QMenu *menu, const QString &path) {
+          emit menu->aboutToShow(); // the recent-log list fills on show
+          for (QAction *a : menu->actions()) {
+            if (a->isSeparator())
+              continue;
+            const QString name = path + QLatin1Char('/') + a->text();
+            // Entries named by the user or by a file, and the placeholder.
+            if (path.endsWith(QLatin1String("&Recent Log")) &&
+                a->text() != QLatin1String("Clear Recent Logs"))
+              continue;
+            ++checked;
+            if (a->icon().isNull())
+              bare << name;
+            if (a->menu())
+              walk(a->menu(), name);
+          }
+        };
+    for (QAction *a : m_win->menuBar()->actions())
+      if (a->menu())
+        walk(a->menu(), a->text());
+      else
+        QVERIFY2(a->icon().isNull(), qPrintable(a->text()));
+    QVERIFY2(bare.isEmpty(), qPrintable(bare.join(QStringLiteral(", "))));
+    QVERIFY(checked >= 40);
   }
 
   // Quit the real app with panels floated and start it again: they come back

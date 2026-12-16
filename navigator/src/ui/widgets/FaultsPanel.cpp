@@ -18,6 +18,7 @@
 
 #include "../../core/FaultsModel.h"
 #include "../../core/Theme.h"
+#include "core/ui/ButtonIcons.h"
 
 #include <QDateTime>
 #include <QHBoxLayout>
@@ -107,10 +108,12 @@ void FaultsPanel::build() {
   top->addWidget(m_summary, 1);
   m_ackBtn = new QPushButton(tr("Acknowledge"), this);
   m_ackBtn->setObjectName(QStringLiteral("faultsAck"));
+  ui::setButtonIcon(m_ackBtn, ui::Icon::Check);
   m_clearBtn = new QPushButton(tr("Clear"), this);
   m_ackBtn->setToolTip(tr("Mark active faults acknowledged and dismiss "
                           "faults the firmware has cleared"));
   m_clearBtn->setObjectName(QStringLiteral("faultsClear"));
+  ui::setButtonIcon(m_clearBtn, ui::Icon::Clear);
   top->addWidget(m_ackBtn);
   top->addWidget(m_clearBtn);
   root->addLayout(top);

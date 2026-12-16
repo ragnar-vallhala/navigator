@@ -16,197 +16,147 @@
  */
 #pragma once
 
+#include "core/Theme.h"
+
+#include <QByteArray>
 #include <QColor>
 #include <QIcon>
-#include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
-#include <QPolygonF>
-#include <QRectF>
+#include <QString>
+#include <QVector>
 
-// Line-icon set mirroring the inline SVGs in the UI mockup (docs/ui-mockup),
-// drawn with QPainter primitives in a 24×24 space (no QtSvg dependency). Use
-// svgIcon() for a QAction (menus) or svgPixmap() for a QLabel (panel titles).
+// Navigator's icon library. One SVG per icon in navigator/resources/icons/
+// (see the README there), tinted from the theme and drawn as vectors at
+// whatever size and device pixel ratio is asked for. No QtSvg: Icons.cpp reads
+// the small SVG subset the files use.
+//
+// To add an icon: drop <name>.svg in that folder and add one line below.
+// (Control and Calib are shorter than their file names: MainWindow's menu code
+// already used them.)
+
+#define NAVIGATOR_ICON_LIST(X)                                                 \
+  X(Dashboard, "dashboard")                                                    \
+  X(Fly, "fly")                                                                \
+  X(Tune, "tune")                                                              \
+  X(Debug, "debug")                                                            \
+  X(Sim, "sim")                                                                \
+  X(Rc, "rc")                                                                  \
+  X(Motors, "motors")                                                          \
+  X(Control, "control-loop")                                                   \
+  X(Packets, "packets")                                                        \
+  X(Perf, "perf")                                                              \
+  X(Attitude, "attitude")                                                      \
+  X(Imu, "imu")                                                                \
+  X(Logs, "logs")                                                              \
+  X(Calib, "calibration")                                                      \
+  X(Map, "map")                                                                \
+  X(Preflight, "preflight")                                                    \
+  X(Failsafe, "failsafe")                                                      \
+  X(GyroNotch, "gyro-notch")                                                   \
+  X(Parameters, "parameters")                                                  \
+  X(Settings, "settings")                                                      \
+  X(Vehicle, "vehicle")                                                        \
+  X(World, "world")                                                            \
+  X(Autotune, "autotune")                                                      \
+  X(Sensors, "sensors")                                                        \
+  X(Streams, "streams")                                                        \
+  X(Link, "link")                                                              \
+  X(Display, "display")                                                        \
+  X(Plots, "plots")                                                            \
+  X(Logging, "logging")                                                        \
+  X(Alerts, "alerts")                                                          \
+  X(Advanced, "advanced")                                                      \
+  X(Arm, "arm")                                                                \
+  X(Disarm, "disarm")                                                          \
+  X(Connect, "connect")                                                        \
+  X(Disconnect, "disconnect")                                                  \
+  X(Serial, "serial")                                                          \
+  X(Wifi, "wifi")                                                              \
+  X(Refresh, "refresh")                                                        \
+  X(Live, "live")                                                              \
+  X(FolderOpen, "folder-open")                                                 \
+  X(Recent, "recent")                                                          \
+  X(OpenLast, "open-last")                                                     \
+  X(Export, "export")                                                          \
+  X(Import, "import")                                                          \
+  X(Upload, "upload")                                                          \
+  X(Download, "download")                                                      \
+  X(Save, "save")                                                              \
+  X(Trash, "trash")                                                            \
+  X(Clear, "clear")                                                            \
+  X(Copy, "copy")                                                              \
+  X(Rename, "rename")                                                          \
+  X(Attach, "attach")                                                          \
+  X(Exit, "exit")                                                              \
+  X(Reset, "reset")                                                            \
+  X(Fullscreen, "fullscreen")                                                  \
+  X(FullscreenExit, "fullscreen-exit")                                         \
+  X(Layout, "layout")                                                          \
+  X(Help, "help")                                                              \
+  X(Keyboard, "keyboard")                                                      \
+  X(Info, "info")                                                              \
+  X(CommandPalette, "command-palette")                                         \
+  X(RecentViews, "recent-views")                                               \
+  X(Play, "play")                                                              \
+  X(Pause, "pause")                                                            \
+  X(Stop, "stop")                                                              \
+  X(StepBack, "step-back")                                                     \
+  X(StepForward, "step-forward")                                               \
+  X(SkipStart, "skip-start")                                                   \
+  X(SkipEnd, "skip-end")                                                       \
+  X(Loop, "loop")                                                              \
+  X(Check, "check")                                                            \
+  X(Close, "close")                                                            \
+  X(Plus, "plus")                                                              \
+  X(Minus, "minus")                                                            \
+  X(Warning, "warning")                                                        \
+  X(Search, "search")                                                          \
+  X(Undo, "undo")                                                              \
+  X(Dice, "dice")                                                              \
+  X(ChevronDown, "chevron-down")                                               \
+  X(Marker, "marker")                                                          \
+  X(Layers, "layers")                                                          \
+  X(Hillshade, "hillshade")                                                    \
+  X(Locate, "locate")                                                          \
+  X(Cloud, "cloud")
+
 namespace ui {
 
 enum class Icon {
-  Dashboard,
-  Rc,
-  Motors,
-  Control,
-  Packets,
-  Sim,
-  Perf,
-  Calib,
-  Arm,
-  Imu,
-  Attitude,
-  // Settings-pane nav icons (mockup parity).
-  Streams,
-  Link,
-  Display,
-  Plots,
-  Logging,
-  Alerts,
-  Advanced
+#define NAVIGATOR_ICON_ENUM(id, name) id,
+  NAVIGATOR_ICON_LIST(NAVIGATOR_ICON_ENUM)
+#undef NAVIGATOR_ICON_ENUM
 };
 
-inline void paintIcon(QPainter &p, Icon id) {
-  switch (id) {
-  case Icon::Dashboard:
-  case Icon::Attitude:
-    p.drawEllipse(QPointF(12, 12), 9, 9);
-    p.drawLine(QPointF(3, 12), QPointF(21, 12));
-    break;
-  case Icon::Rc:
-    p.drawEllipse(QPointF(12, 12), 3, 3);
-    p.drawLine(QPointF(4, 12), QPointF(8, 12));
-    p.drawLine(QPointF(16, 12), QPointF(20, 12));
-    p.drawLine(QPointF(12, 4), QPointF(12, 8));
-    p.drawLine(QPointF(12, 16), QPointF(12, 20));
-    break;
-  case Icon::Motors:
-    p.drawEllipse(QPointF(7, 7), 3, 3);
-    p.drawEllipse(QPointF(17, 7), 3, 3);
-    p.drawEllipse(QPointF(7, 17), 3, 3);
-    p.drawEllipse(QPointF(17, 17), 3, 3);
-    break;
-  case Icon::Control: {
-    QPolygonF poly;
-    poly << QPointF(3, 18) << QPointF(8, 9) << QPointF(12, 14) << QPointF(15, 7)
-         << QPointF(21, 18);
-    p.drawPolyline(poly);
-    break;
-  }
-  case Icon::Packets:
-    p.drawLine(QPointF(4, 6), QPointF(20, 6));
-    p.drawLine(QPointF(4, 12), QPointF(20, 12));
-    p.drawLine(QPointF(4, 18), QPointF(14, 18));
-    break;
-  case Icon::Sim:
-    p.drawEllipse(QPointF(12, 12), 10, 6); // eye outline (approx)
-    p.drawEllipse(QPointF(12, 12), 3, 3);
-    break;
-  case Icon::Perf: {
-    QPolygonF poly;
-    poly << QPointF(3, 12) << QPointF(6, 12) << QPointF(8, 5) << QPointF(12, 19)
-         << QPointF(14, 12) << QPointF(21, 12);
-    p.drawPolyline(poly);
-    break;
-  }
-  case Icon::Calib:
-    p.drawEllipse(QPointF(12, 12), 5, 5);
-    p.drawLine(QPointF(12, 2), QPointF(12, 5));
-    p.drawLine(QPointF(12, 19), QPointF(12, 22));
-    p.drawLine(QPointF(2, 12), QPointF(5, 12));
-    p.drawLine(QPointF(19, 12), QPointF(22, 12));
-    break;
-  case Icon::Arm: {
-    QPainterPath sh;
-    sh.moveTo(12, 2);
-    sh.lineTo(3, 6);
-    sh.lineTo(3, 12);
-    sh.cubicTo(3, 17, 6.5, 20, 12, 22);
-    sh.cubicTo(17.5, 20, 21, 17, 21, 12);
-    sh.lineTo(21, 6);
-    sh.closeSubpath();
-    p.drawPath(sh);
-    break;
-  }
-  case Icon::Imu: {
-    QPolygonF poly;
-    poly << QPointF(3, 12) << QPointF(7, 12) << QPointF(10, 4)
-         << QPointF(14, 20) << QPointF(17, 12) << QPointF(21, 12);
-    p.drawPolyline(poly);
-    break;
-  }
-  case Icon::Streams: { // telemetry waveform
-    QPolygonF poly;
-    poly << QPointF(3, 12) << QPointF(6, 12) << QPointF(8, 5) << QPointF(12, 19)
-         << QPointF(14, 12) << QPointF(21, 12);
-    p.drawPolyline(poly);
-    break;
-  }
-  case Icon::Link: { // chain link
-    QPainterPath l;
-    l.moveTo(10, 8);
-    l.lineTo(7, 8);
-    l.arcTo(QRectF(3, 8, 8, 8), 90, 180);
-    l.lineTo(10, 16);
-    QPainterPath r;
-    r.moveTo(14, 8);
-    r.lineTo(17, 8);
-    r.arcTo(QRectF(13, 8, 8, 8), 90, -180);
-    r.lineTo(14, 16);
-    p.drawPath(l);
-    p.drawPath(r);
-    p.drawLine(QPointF(9, 12), QPointF(15, 12));
-    break;
-  }
-  case Icon::Display: // monitor
-    p.drawRoundedRect(QRectF(3, 4, 18, 13), 2, 2);
-    p.drawLine(QPointF(8, 20), QPointF(16, 20));
-    break;
-  case Icon::Plots: { // line chart
-    QPolygonF poly;
-    poly << QPointF(3, 18) << QPointF(8, 9) << QPointF(12, 14) << QPointF(15, 7)
-         << QPointF(21, 18);
-    p.drawPolyline(poly);
-    break;
-  }
-  case Icon::Logging: // document with lines
-    p.drawRect(QRectF(4, 4, 16, 16));
-    p.drawLine(QPointF(8, 8), QPointF(16, 8));
-    p.drawLine(QPointF(8, 12), QPointF(16, 12));
-    p.drawLine(QPointF(8, 16), QPointF(13, 16));
-    break;
-  case Icon::Alerts: { // bell
-    QPainterPath b;
-    b.moveTo(12, 4);
-    b.arcTo(QRectF(7, 4, 10, 10), 90, 90); // → (7,9)
-    b.lineTo(7, 13);
-    b.lineTo(5, 16);
-    b.lineTo(19, 16);
-    b.lineTo(17, 13);
-    b.lineTo(17, 9);
-    b.arcTo(QRectF(7, 4, 10, 10), 0, 90); // → (12,4)
-    b.closeSubpath();
-    p.drawPath(b);
-    QPainterPath clap;
-    clap.moveTo(10, 20);
-    clap.arcTo(QRectF(10, 18, 4, 4), 180, -180);
-    p.drawPath(clap);
-    break;
-  }
-  case Icon::Advanced: // gear / settings cross
-    p.drawEllipse(QPointF(12, 12), 3, 3);
-    p.drawLine(QPointF(12, 2), QPointF(12, 5));
-    p.drawLine(QPointF(12, 19), QPointF(12, 22));
-    p.drawLine(QPointF(2, 12), QPointF(5, 12));
-    p.drawLine(QPointF(19, 12), QPointF(22, 12));
-    break;
-  }
-}
+// Colours per widget state. `selected` covers QIcon::Selected and
+// QIcon::Active (the hovered or current item), `on` a checked entry or button;
+// unset means `normal`.
+struct IconTint {
+  QColor normal = Theme::kTextMuted;
+  QColor disabled = Theme::kTextDim;
+  QColor selected;
+  QColor on;
+};
 
-inline QIcon svgIcon(Icon id, const QColor &stroke = QColor(0xAB, 0xB2, 0xBF),
-                     int px = 18) {
-  QPixmap pm(px, px);
-  pm.fill(Qt::transparent);
-  QPainter p(&pm);
-  p.setRenderHint(QPainter::Antialiasing);
-  p.scale(px / 24.0, px / 24.0);
-  QPen pen(stroke, 2.0);
-  pen.setCapStyle(Qt::RoundCap);
-  pen.setJoinStyle(Qt::RoundJoin);
-  p.setPen(pen);
-  p.setBrush(Qt::NoBrush);
-  paintIcon(p, id);
-  p.end();
-  return QIcon(pm);
-}
+// One drawn element of an icon, in the 24x24 grid. Every shape is stroked;
+// `filled` ones are filled with the same colour too.
+struct IconShape {
+  QPainterPath path;
+  bool filled = false;
+};
 
-inline QPixmap svgPixmap(Icon id, const QColor &stroke, int px) {
-  return svgIcon(id, stroke, px).pixmap(px, px);
-}
+QVector<Icon> allIcons();
+// File name without ".svg", e.g. "folder-open".
+QString iconName(Icon id);
+
+// For a QAction, a button or a model's decoration role.
+QIcon icon(Icon id, const IconTint &tint = {});
+// For a QLabel: `px` logical pixels at the given device pixel ratio.
+QPixmap iconPixmap(Icon id, const QColor &colour, int px, qreal dpr = 1.0);
+
+// The shapes of one SVG file. Empty, with `error` set, when the data uses
+// anything outside the supported subset.
+QVector<IconShape> parseIconSvg(const QByteArray &svg, QString *error);
 
 } // namespace ui

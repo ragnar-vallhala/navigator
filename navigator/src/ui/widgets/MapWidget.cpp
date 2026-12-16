@@ -26,6 +26,7 @@
 #include "../../core/TileOrder.h"
 #include "../../core/TileRetry.h"
 #include "../../core/WebMercator.h"
+#include "core/ui/ButtonIcons.h"
 
 #include <QActionGroup>
 #include <QCoreApplication>
@@ -277,7 +278,7 @@ MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
     b->setCheckable(checkable);
     b->setAutoRaise(false);
     b->setFocusPolicy(Qt::NoFocus);
-    b->setFixedHeight(26); // the minus sign's fallback glyph made it taller
+    b->setFixedHeight(26);
     bar->addWidget(b);
     return b;
   };
@@ -334,6 +335,7 @@ MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
             [this, mb] { setDownloadedMapCapMb(mb); });
   }
   QAction *clearAct = menu->addAction(tr("Clear downloaded maps"));
+  clearAct->setIcon(ui::icon(ui::Icon::Trash));
   connect(clearAct, &QAction::triggered, this, [this] {
     const double mb = double(downloadedMapBytes()) / (1024.0 * 1024.0);
     // The size is read from disk on the cache's own thread; right after the
@@ -349,13 +351,19 @@ MapWidget::MapWidget(QWidget *parent) : QWidget(parent) {
       clearDownloadedMaps();
   });
   m_layerBtn->setMenu(menu);
-  m_layerBtn->setText(QStringLiteral("%1 \u25BE")
-                          .arg(QString::fromUtf8(layers[size_t(m_base)].name)));
+  m_layerBtn->setText(QString::fromUtf8(layers[size_t(m_base)].name));
+  // The drop-down arrow goes after the name; the menu keeps its own direction.
+  m_layerBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  m_layerBtn->setLayoutDirection(Qt::RightToLeft);
+  menu->setLayoutDirection(Qt::LeftToRight);
+  ui::setButtonIcon(m_layerBtn, ui::Icon::ChevronDown);
 
-  auto *zin = mk(QStringLiteral("+"), tr("Zoom in"), false);
+  auto *zin = mk(QString(), tr("Zoom in"), false);
+  ui::setButtonIcon(zin, ui::Icon::Plus);
   connect(zin, &QToolButton::clicked, this,
           [this] { zoomTo(m_zoom + 1, rect().center()); });
-  auto *zout = mk(QStringLiteral("−"), tr("Zoom out"), false);
+  auto *zout = mk(QString(), tr("Zoom out"), false);
+  ui::setButtonIcon(zout, ui::Icon::Minus);
   connect(zout, &QToolButton::clicked, this,
           [this] { zoomTo(m_zoom - 1, rect().center()); });
   auto *clr = mk(tr("Clear track"), tr("Forget the flown track"), false);
@@ -559,9 +567,8 @@ void MapWidget::setBaseLayer(int index) {
       QStringLiteral("map/base"),
       QString::fromLatin1(maplayers::baseLayers()[size_t(m_base)].id));
   if (m_layerBtn)
-    m_layerBtn->setText(QStringLiteral("%1 \u25BE")
-                            .arg(QString::fromUtf8(
-                                maplayers::baseLayers()[size_t(m_base)].name)));
+    m_layerBtn->setText(
+        QString::fromUtf8(maplayers::baseLayers()[size_t(m_base)].name));
   if (m_zoom > maxZoom()) // deeper than this layer may be scaled up
     zoomTo(maxZoom(), QPointF(width() / 2.0, height() / 2.0));
   m_failures = 0;

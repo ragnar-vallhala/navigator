@@ -19,6 +19,7 @@
 #include "core/Notify.h"
 #include "core/Theme.h"
 #include "core/ui/Icons.h"
+#include "core/ui/ButtonIcons.h"
 
 #include <QComboBox>
 #include <QDir>
@@ -53,12 +54,7 @@ constexpr int kNavIconPx = 30;
 // (QIcon::Selected/Active modes), so selection recolours the glyph rather than
 // drawing a highlight bar behind it.
 QIcon navIcon(ui::Icon id) {
-  QIcon ic;
-  ic.addPixmap(ui::svgPixmap(id, Theme::kTextMuted, kNavIconPx), QIcon::Normal);
-  const QPixmap sel = ui::svgPixmap(id, Theme::kAccent, kNavIconPx);
-  ic.addPixmap(sel, QIcon::Selected);
-  ic.addPixmap(sel, QIcon::Active);
-  return ic;
+  return ui::icon(id, {Theme::kTextMuted, Theme::kTextDim, Theme::kAccent, {}});
 }
 
 // Paints the nav glyph centred both ways (IconMode top-aligns it; ListMode
@@ -585,6 +581,7 @@ SettingsWidget::SettingsWidget(QWidget *parent) : QWidget(parent) {
       m_logDirEdit->setPlaceholderText(QStringLiteral("~/vayu-logs (default)"));
       m_logDirEdit->setMinimumWidth(180);
       auto *browse = new QPushButton(tr("Browse…"));
+      ui::setButtonIcon(browse, ui::Icon::FolderOpen);
       dh->addWidget(m_logDirEdit, 1);
       dh->addWidget(browse);
       auto rr = makeRow("Log directory",
@@ -680,6 +677,7 @@ SettingsWidget::SettingsWidget(QWidget *parent) : QWidget(parent) {
     }
     {
       auto *calBtn = new QPushButton(tr("Open…"));
+      ui::setButtonIcon(calBtn, ui::Icon::Calib);
       v->addWidget(makeRow("Battery calibration",
                            "two-point voltage fit against a multimeter", calBtn)
                        .w);
@@ -736,7 +734,9 @@ SettingsWidget::SettingsWidget(QWidget *parent) : QWidget(parent) {
       auto *ieh = new QHBoxLayout(ie);
       ieh->setContentsMargins(0, 0, 0, 0);
       auto *importBtn = new QPushButton(tr("Import…"));
+      ui::setButtonIcon(importBtn, ui::Icon::Import);
       auto *exportBtn = new QPushButton(tr("Export…"));
+      ui::setButtonIcon(exportBtn, ui::Icon::Export);
       ieh->addWidget(importBtn);
       ieh->addWidget(exportBtn);
       v->addWidget(
@@ -749,6 +749,7 @@ SettingsWidget::SettingsWidget(QWidget *parent) : QWidget(parent) {
 
     {
       auto *reset = new QPushButton(tr("Reset…"));
+      ui::setButtonIcon(reset, ui::Icon::Reset);
       v->addWidget(
           makeRow("Reset to defaults", "restore all settings", reset).w);
       connect(reset, &QPushButton::clicked, this,

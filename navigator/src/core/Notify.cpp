@@ -66,18 +66,18 @@ QColor color(Kind k) {
   return Theme::kAccent;
 }
 
-const char *prefix(Kind k) {
+ui::Icon mark(Kind k) {
   switch (k) {
   case Kind::Info:
-    return "ℹ ";
+    return ui::Icon::Info;
   case Kind::Ok:
-    return "✓ ";
+    return ui::Icon::Check;
   case Kind::Warn:
-    return "⚠ ";
+    return ui::Icon::Warning;
   case Kind::Error:
-    return "✕ ";
+    return ui::Icon::Close;
   }
-  return "";
+  return ui::Icon::Info;
 }
 
 } // namespace
@@ -91,8 +91,7 @@ void send(QWidget *anchor, Kind kind, const QString &text, int timeout_ms) {
   if (!host)
     return;
   const int t = timeout_ms > 0 ? timeout_ms : defaultTimeout(kind);
-  ToastOverlay::forHost(host)->addToast(color(kind), QString(prefix(kind)),
-                                        text, t);
+  ToastOverlay::forHost(host)->addToast(color(kind), mark(kind), text, t);
 }
 
 } // namespace Notify

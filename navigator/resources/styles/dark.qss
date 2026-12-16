@@ -61,6 +61,12 @@ QMenu::item:selected    { background: #3E4452; color: #FFFFFF; }
    against the left frame (the glyph nearly clips). Nudge it inward so it sits
    centred in the gutter, with the item's left padding clearing the text. */
 QMenu::icon             { left: 8px; }
+/* A checked entry with an icon (current workspace, open panel). */
+QMenu::icon:checked {
+    background: #2A3347;
+    border: 1px solid #61AFEF;
+    border-radius: 4px;
+}
 
 QToolBar {
     background: #1A1D27;

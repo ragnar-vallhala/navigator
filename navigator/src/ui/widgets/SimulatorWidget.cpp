@@ -45,7 +45,7 @@
 #include "SimVehiclePanel.h"
 #include "SimViewPanel.h"
 #include "SimWorldPanel.h"
-
+#include "core/ui/ButtonIcons.h"
 
 // Firmware pokes reached through the loaded module's SITL-only section (see
 // vayu_sitl_abi.h): the mixer setter keeps the firmware roll/pitch/yaw->motor
@@ -316,8 +316,11 @@ void SimulatorWidget::buildUi() {
     header->addSpacing(18);
 
     m_vehicleTab = new QPushButton(tr("Vehicle"), this);
+    ui::setButtonIcon(m_vehicleTab, ui::Icon::Vehicle);
     m_worldTab = new QPushButton(tr("World"), this);
+    ui::setButtonIcon(m_worldTab, ui::Icon::World);
     m_tuneTab = new QPushButton(tr("Autotune"), this);
+    ui::setButtonIcon(m_tuneTab, ui::Icon::Autotune);
     auto *grp = new QButtonGroup(this);
     grp->setExclusive(true);
     for (auto *b : {m_vehicleTab, m_worldTab, m_tuneTab}) {
@@ -2396,6 +2399,8 @@ void SimulatorWidget::setRcUartConnected(bool on) {
     QSignalBlocker b(m_rcConnect);
     m_rcConnect->setChecked(on);
     m_rcConnect->setText(on ? tr("Disconnect") : tr("Connect"));
+    ui::setButtonIcon(m_rcConnect,
+                      on ? ui::Icon::Disconnect : ui::Icon::Connect);
   }
 }
 

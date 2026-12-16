@@ -30,6 +30,7 @@
 #include "CommandRegistry.h"
 #include "Notify.h"
 #include "ShortcutsManager.h"
+#include "core/ui/ButtonIcons.h"
 
 namespace {
 
@@ -53,6 +54,7 @@ bool captureSequence(QWidget *parent, const QString &title,
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
   auto *clearBtn =
       box->addButton(QObject::tr("Clear"), QDialogButtonBox::ResetRole);
+  ui::setButtonIcon(clearBtn, ui::Icon::Clear);
   QObject::connect(clearBtn, &QPushButton::clicked, edit,
                    &QKeySequenceEdit::clear);
   QObject::connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
@@ -107,6 +109,7 @@ ShortcutsEditorDialog::ShortcutsEditorDialog(CommandRegistry *registry,
   auto *buttons = new QDialogButtonBox(this);
   auto *resetAll =
       buttons->addButton(tr("Reset All"), QDialogButtonBox::ResetRole);
+  ui::setButtonIcon(resetAll, ui::Icon::Reset);
   connect(resetAll, &QPushButton::clicked, this, [this] {
     m_manager->resetAll();
     m_manager->save();

@@ -439,6 +439,18 @@ qt_add_resources(navigator_vegetation vegetation_assets
     PREFIX "/vegetation" BASE "${VEG_ASSET_DIR}" FILES ${VEG_ASSET_FILES})
 
 # -------------------------------------------------------
+# Icon library: one SVG per icon under resources/icons, embedded as a Qt
+# resource (prefix /icons) with the loader that tints and draws them.
+# -------------------------------------------------------
+set(ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons")
+file(GLOB ICON_FILES CONFIGURE_DEPENDS "${ICON_DIR}/*.svg")
+add_library(navigator_icons STATIC src/core/ui/Icons.cpp src/core/ui/Icons.h)
+target_include_directories(navigator_icons PUBLIC src)
+target_link_libraries(navigator_icons PUBLIC Qt6::Core Qt6::Gui)
+qt_add_resources(navigator_icons icons
+    PREFIX "/icons" BASE "${ICON_DIR}" FILES ${ICON_FILES})
+
+# -------------------------------------------------------
 # Executable
 # -------------------------------------------------------
 qt_add_executable(Navigator
@@ -527,6 +539,7 @@ target_link_libraries(Navigator PRIVATE
     Qt6::OpenGL
     Qt6::OpenGLWidgets
     Qt6::Concurrent
+    navigator_icons
     navlink_codec   # NavLink v2 generated codec (PUBLIC include comes with it)
     navlink_sec     # secured-frame layer; only SecureLink.cpp includes it
 )

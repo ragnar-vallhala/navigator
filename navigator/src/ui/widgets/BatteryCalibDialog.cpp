@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 #include "BatteryCalibDialog.h"
+#include "core/ui/ButtonIcons.h"
 
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -94,7 +95,9 @@ BatteryCalibDialog::BatteryCalibDialog(QWidget *parent) : QDialog(parent) {
   auto *bb = new QDialogButtonBox(this);
   m_uploadBtn =
       bb->addButton(tr("Upload to vehicle"), QDialogButtonBox::ActionRole);
+  ui::setButtonIcon(m_uploadBtn, ui::Icon::Upload);
   m_saveBtn = bb->addButton(tr("Save batcal.bin…"), QDialogButtonBox::ActionRole);
+  ui::setButtonIcon(m_saveBtn, ui::Icon::Save);
   connect(m_uploadBtn, &QPushButton::clicked, this, [this] {
     if (m_uploading && m_uploader)
       m_uploader->cancel();
@@ -239,11 +242,13 @@ QString BatteryCalibDialog::uploadStatus() const { return m_uploadLbl->text(); }
 void BatteryCalibDialog::updateUploadUi() {
   if (m_uploading) {
     m_uploadBtn->setText(tr("Cancel upload"));
+    ui::setButtonIcon(m_uploadBtn, ui::Icon::Close);
     m_uploadBtn->setEnabled(true);
     m_uploadBtn->setToolTip(QString());
     return;
   }
   m_uploadBtn->setText(tr("Upload to vehicle"));
+  ui::setButtonIcon(m_uploadBtn, ui::Icon::Upload);
   const bool ok = m_uploader && m_uploadAvail && m_fit.ok;
   m_uploadBtn->setEnabled(ok);
   QString tip;

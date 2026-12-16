@@ -22,6 +22,7 @@
 #include "PacketFilterProxy.h"
 #include "PacketLogModel.h"
 #include "core/ui/Buttons.h"
+#include "core/ui/ButtonIcons.h"
 
 #include <QButtonGroup>
 #include <QComboBox>
@@ -55,10 +56,13 @@ void PacketAnalyzerWidget::buildUi() {
   m_chkAutoScroll->setChecked(true);
   topBar->addWidget(m_chkAutoScroll);
   m_btnClear = new ui::GhostButton(tr("Clear"), this);
+  ui::setButtonIcon(m_btnClear, ui::Icon::Clear);
   topBar->addWidget(m_btnClear);
   m_btnStream = new ui::SuccessButton(tr("Start Streaming"), this);
+  ui::setButtonIcon(m_btnStream, ui::Icon::Play);
   topBar->addWidget(m_btnStream);
   m_btnSave = new ui::GhostButton(tr("Save Table…"), this);
+  ui::setButtonIcon(m_btnSave, ui::Icon::Save);
   topBar->addWidget(m_btnSave);
   layout->addLayout(topBar);
 
@@ -190,6 +194,8 @@ void PacketAnalyzerWidget::buildUi() {
     m_btnStream->style()->unpolish(m_btnStream);
     m_btnStream->style()->polish(m_btnStream);
     m_btnStream->update();
+    ui::setButtonIcon(m_btnStream,
+                      m_isStreaming ? ui::Icon::Stop : ui::Icon::Play);
   };
   connect(m_btnStream, &QPushButton::clicked, this, [this, setStreamRole]() {
     if (m_isStreaming) {
