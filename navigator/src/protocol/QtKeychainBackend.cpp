@@ -20,6 +20,8 @@ extern "C" {
 #include "monocypher.h"
 }
 
+#include <QLibrary>
+#include <QLoggingCategory>
 #include <QTimer>
 #if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
 #include <QDBusConnection>
@@ -65,6 +67,29 @@ bool keyringReachable() {
 #endif
 }
 
+Q_LOGGING_CATEGORY(lcKeychain, "navigator.keychain")
+
+// Says why the keychain is not used, once per run, so a user report tells which
+// case it is: no session bus, no Secret Service / KWallet on it, or libsecret
+// that failed to load (with the loader's own message).
+void logNoBackendOnce(const QString &detail) {
+  static bool logged = false;
+  if (logged)
+    return;
+  logged = true;
+  QString why = detail;
+#if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
+  QLibrary lib(QStringLiteral("secret-1"), 0);
+  if (lib.load())
+    why += QStringLiteral(" (libsecret loaded)");
+  else
+    why += QStringLiteral(" (libsecret failed to load: ") + lib.errorString() +
+           QLatin1Char(')');
+#endif
+  qCWarning(lcKeychain).noquote()
+      << "OS keychain not used, link keys stay in the protected file:" << why;
+}
+
 // One answer per operation: the job's or the timeout's, whichever is first.
 struct Once {
   bool answered = false;
@@ -107,6 +132,8 @@ SecretBackend::Status QtKeychainBackend::mapError(int e) {
 
 void QtKeychainBackend::read(const QString &account, ReadDone done) {
   if (!keyringReachable()) {
+    logNoBackendOnce(
+        QStringLiteral("no Secret Service or KWallet on the session bus"));
     QTimer::singleShot(0, this, [done] {
       Key none{};
       done(Status::NoBackend, none);
@@ -125,6 +152,8 @@ void QtKeychainBackend::read(const QString &account, ReadDone done) {
             once->answered = true;
             Key key{};
             Status s = mapError(job->error());
+            if (s == Status::NoBackend)
+              logNoBackendOnce(job->errorString());
             if (s == Status::Ok) {
               QByteArray d = job->binaryData();
               if (d.size() == int(key.size()))
@@ -149,6 +178,8 @@ void QtKeychainBackend::read(const QString &account, ReadDone done) {
 void QtKeychainBackend::write(const QString &account, const Key &key,
                               WriteDone done) {
   if (!keyringReachable()) {
+    logNoBackendOnce(
+        QStringLiteral("no Secret Service or KWallet on the session bus"));
     QTimer::singleShot(0, this, [done] { done(Status::NoBackend); });
     return;
   }
@@ -165,7 +196,10 @@ void QtKeychainBackend::write(const QString &account, const Key &key,
             if (once->answered)
               return;
             once->answered = true;
-            done(mapError(job->error()));
+            const Status ws = mapError(job->error());
+            if (ws == Status::NoBackend)
+              logNoBackendOnce(job->errorString());
+            done(ws);
           });
   QTimer::singleShot(m_timeoutMs, this, [once, done] {
     if (once->answered)
@@ -178,6 +212,8 @@ void QtKeychainBackend::write(const QString &account, const Key &key,
 
 void QtKeychainBackend::remove(const QString &account, WriteDone done) {
   if (!keyringReachable()) {
+    logNoBackendOnce(
+        QStringLiteral("no Secret Service or KWallet on the session bus"));
     QTimer::singleShot(0, this, [done] { done(Status::NoBackend); });
     return;
   }
@@ -191,6 +227,8 @@ void QtKeychainBackend::remove(const QString &account, WriteDone done) {
               return;
             once->answered = true;
             const Status s = mapError(job->error());
+            if (s == Status::NoBackend)
+              logNoBackendOnce(job->errorString());
             done(s == Status::NotFound ? Status::Ok : s);
           });
   QTimer::singleShot(m_timeoutMs, this, [once, done] {
