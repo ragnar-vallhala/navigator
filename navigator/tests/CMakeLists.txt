@@ -73,6 +73,36 @@ navigator_test(tst_preflight tst_preflight.cpp)
 target_include_directories(tst_preflight PRIVATE ${SRC}/core)
 target_link_libraries(tst_preflight PRIVATE navlink_codec)
 
+# ---- Firmware uploader: loader frames, upload faults, signed-image checks ----
+navigator_test(tst_boot_uploader
+    tst_boot_uploader.cpp
+    ${SRC}/core/BootFrame.cpp
+    ${SRC}/core/BootUploader.cpp
+    ${SRC}/core/FwImage.cpp
+    ${SRC}/core/crc.cpp)
+if(NAVIGATOR_HAS_OPENSSL)
+  target_compile_definitions(tst_boot_uploader PRIVATE NAVIGATOR_HAS_OPENSSL)
+  target_link_libraries(tst_boot_uploader PRIVATE OpenSSL::Crypto)
+endif()
+
+# ---- Firmware page: board card, checks, flash, resume, refusals ----------
+navigator_test(tst_firmware_widget
+    tst_firmware_widget.cpp
+    ${SRC}/ui/widgets/FirmwareWidget.cpp
+    ${SRC}/core/FirmwareWorker.cpp
+    ${SRC}/core/BootFrame.cpp
+    ${SRC}/core/BootUploader.cpp
+    ${SRC}/core/FwImage.cpp
+    ${SRC}/comm/PortArbiter.cpp
+    ${SRC}/comm/SerialBootTransport.cpp
+    ${SRC}/core/Theme.cpp
+    ${SRC}/core/crc.cpp)
+target_include_directories(tst_firmware_widget PRIVATE ${SRC}/ui/widgets)
+if(NAVIGATOR_HAS_OPENSSL)
+  target_compile_definitions(tst_firmware_widget PRIVATE NAVIGATOR_HAS_OPENSSL)
+  target_link_libraries(tst_firmware_widget PRIVATE OpenSSL::Crypto)
+endif()
+
 # ---- Battery calibration: fit, band, 16-byte file, dialog ------------------
 navigator_test(tst_battery_calib
     tst_battery_calib.cpp

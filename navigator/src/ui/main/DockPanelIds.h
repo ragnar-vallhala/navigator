@@ -36,4 +36,5 @@ inline constexpr const char *kFailsafes = "failsafes"; // failsafe actions
 inline constexpr const char *kSim = "sim"; // the whole simulator page
 inline constexpr const char *kParams = "params";
 inline constexpr const char *kSettings = "settings";
+inline constexpr const char *kFirmware = "firmware"; // signed firmware update
 } // namespace dockpanel
