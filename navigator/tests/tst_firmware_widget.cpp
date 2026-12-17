@@ -230,7 +230,7 @@ private slots:
       r.w->resize(1280, 860);
       r.w->show();
       r.w->setKeySource(
-          std::make_shared<fwimage::FixedKey>(k.pub, "development key"));
+          std::make_shared<fwimage::FixedKey>(k.pub, "file navix-sm.pub"));
       shot(*r.w, "empty");
       r.w->loadImageFile(
           r.write(signedImage(k, 13, 60000), "navix-sm-app-13.img"));
@@ -251,7 +251,7 @@ private slots:
       r.w->resize(1280, 860);
       r.w->show();
       r.w->setKeySource(
-          std::make_shared<fwimage::FixedKey>(k.pub, "development key"));
+          std::make_shared<fwimage::FixedKey>(k.pub, "file navix-sm.pub"));
       r.w->loadImageFile(
           r.write(signedImage(k, 13, 60000), "navix-sm-app-13.img"));
       r.read();
@@ -268,7 +268,7 @@ private slots:
       r.w->resize(1280, 860);
       r.w->show();
       r.w->setKeySource(
-          std::make_shared<fwimage::FixedKey>(k.pub, "development key"));
+          std::make_shared<fwimage::FixedKey>(k.pub, "file navix-sm.pub"));
       r.w->loadImageFile(
           r.write(signedImage(k, 10, 60000), "navix-sm-app-10.img"));
       r.read();

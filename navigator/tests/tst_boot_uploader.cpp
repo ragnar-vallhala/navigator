@@ -282,6 +282,36 @@ private slots:
     QVERIFY2(o.ok, qPrintable(o.message));
     QCOMPARE(l.flash, img); // chunk 2 was written once, not twice
   }
+  void v2LostReplyOnThePaddedFinalChunkIsRecovered() {
+    FakeLoader l;
+    l.v2 = true;
+    l.infoProtocol = 2;
+    l.dropReplyAtWrite =
+        4; // 770 bytes: chunks of 256, 256, 256 and 2 (padded to 4)
+    DialectAuto d;
+    BootUploader u(l, d, quick());
+    QVERIFY(u.probe().ok);
+    const QByteArray img = patterned(770);
+    const Outcome o = u.flash(img, nullptr, nullptr);
+    QVERIFY2(o.ok, qPrintable(o.message));
+    QCOMPARE(l.flash.size(), 772);
+    QCOMPARE(l.flash.left(770), img);
+    QCOMPARE(l.writes, 4); // the final chunk was written once
+  }
+  void v2ResumeWhenOnlyThePaddingIsLeft() {
+    FakeLoader l;
+    l.v2 = true;
+    l.infoProtocol = 2;
+    DialectAuto d;
+    BootUploader u(l, d, quick());
+    QVERIFY(u.probe().ok);
+    const QByteArray img = patterned(770);
+    QVERIFY(u.erase().ok);
+    QVERIFY(u.write(img, 0, nullptr, nullptr).ok);     // all of it landed
+    const Outcome r = u.resume(img, nullptr, nullptr); // nothing left to send
+    QVERIFY2(r.ok, qPrintable(r.message));
+    QCOMPARE(l.flash.size(), 772);
+  }
   void v2ResumeAfterALinkDrop() {
     FakeLoader l;
     l.v2 = true;

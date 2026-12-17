@@ -535,8 +535,10 @@ void FirmwareWidget::onChooseKey() {
     return;
   }
   clearBanner();
-  setKeySource(
-      std::make_shared<fwimage::FixedKey>(b, QFileInfo(path).fileName()));
+  // Labelled by the file it came from: nothing here is a "development key"
+  // until one is bundled.
+  setKeySource(std::make_shared<fwimage::FixedKey>(
+      b, tr("file %1").arg(QFileInfo(path).fileName())));
 }
 
 void FirmwareWidget::loadImageFile(const QString &path) {

@@ -21,6 +21,19 @@
 
 namespace bootproto {
 
+namespace {
+// Flash is programmed a word at a time, so the image goes out padded with
+// erased bytes to a whole word. The board's next_off and running CRC count the
+// padding, so every comparison is made on the padded image. Anything past the
+// header's length is not signed.
+QByteArray padded(const QByteArray &image) {
+  QByteArray p = image;
+  while (p.size() % 4)
+    p.append(char(0xFF));
+  return p;
+}
+} // namespace
+
 BootUploader::Exchange
 BootUploader::exchange(uint8_t cmd, const QByteArray &payload, int timeoutMs) {
   Exchange e;
@@ -130,14 +143,16 @@ bool BootUploader::findPosition(const QByteArray &image, quint32 *off,
     return false;
   }
   if (st.state != 2 || st.nextOff == 0 ||
-      st.nextOff > quint32(image.size()) + 3) {
+      st.nextOff > quint32(padded(image).size())) {
     *why = QStringLiteral("the board does not hold a part-written image");
     return false;
   }
-  QByteArray prefix = image.left(int(st.nextOff));
-  while (quint32(prefix.size()) < st.nextOff)
-    prefix.append(char(0xFF));
-  if (crc32(prefix) != st.crc) {
+  const QByteArray whole = padded(image);
+  if (st.nextOff > quint32(whole.size())) {
+    *why = QStringLiteral("the board holds more than this image");
+    return false;
+  }
+  if (crc32(whole.left(int(st.nextOff))) != st.crc) {
     *why =
         QStringLiteral("what the board holds is not the start of this image");
     return false;
@@ -156,9 +171,10 @@ Outcome BootUploader::erase() {
   return o;
 }
 
-Outcome BootUploader::write(const QByteArray &image, quint32 startOffset,
+Outcome BootUploader::write(const QByteArray &rawImage, quint32 startOffset,
                             const ProgressFn &progress,
                             const CancelFn &cancel) {
+  const QByteArray image = padded(rawImage);
   const quint32 total = quint32(image.size());
   quint32 off = startOffset;
   int recoveries = 0;
@@ -169,11 +185,7 @@ Outcome BootUploader::write(const QByteArray &image, quint32 startOffset,
       o.message = QStringLiteral("Cancelled");
       return o;
     }
-    QByteArray chunk = image.mid(int(off), kMaxChunk);
-    // Flash is programmed a word at a time, so a short final chunk is padded
-    // with erased bytes. Anything past the header's length is not signed.
-    while (chunk.size() % 4)
-      chunk.append(char(0xFF));
+    const QByteArray chunk = image.mid(int(off), kMaxChunk);
 
     QByteArray payload;
     for (int i = 0; i < 4; ++i)
@@ -234,7 +246,7 @@ Outcome BootUploader::write(const QByteArray &image, quint32 startOffset,
       }
       return o;
     }
-    off = acceptedEnd > total ? total : acceptedEnd;
+    off = acceptedEnd;
     if (progress)
       progress(Step::Write, off, total);
     continue;
