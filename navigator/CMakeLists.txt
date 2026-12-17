@@ -108,6 +108,16 @@ find_package(Qt6 REQUIRED COMPONENTS
     Concurrent
 )
 find_package(ZLIB REQUIRED)  # PMTiles directories are gzip
+# Ed25519 for checking a signed firmware image on this computer. Optional: with
+# no OpenSSL the Firmware page says the board will check it instead.
+find_package(OpenSSL QUIET)
+if(OpenSSL_FOUND)
+  set(NAVIGATOR_HAS_OPENSSL ON)
+  message(STATUS "OpenSSL found: firmware signatures are checked on this computer")
+else()
+  set(NAVIGATOR_HAS_OPENSSL OFF)
+  message(STATUS "OpenSSL not found: firmware signatures are left to the board")
+endif()
 
 # -------------------------------------------------------
 # Sources
