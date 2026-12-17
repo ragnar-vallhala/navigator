@@ -17,6 +17,7 @@
 // RcBridge's UART reader end to end over a pty standing in for the Arduino
 // bridge: a corrupt line must never become a stick movement, and the raw-line
 // log must show what arrived. POSIX only (needs a pty).
+#include <QElapsedTimer>
 #include <QtTest>
 
 #ifndef _WIN32
@@ -36,6 +37,23 @@ class TstRcUartBridge : public QObject {
   void send(const char *s) {
     const ssize_t w = ::write(master_, s, strlen(s));
     QVERIFY2(w == (ssize_t)strlen(s), "pty write");
+  }
+
+  // Keep feeding good frames until `done` holds or the deadline passes. The
+  // bridge reads on its own thread and its signals arrive through this event
+  // loop, so how many frames it has seen by a given time depends on the
+  // machine: wait on the count, never on the clock alone.
+  template <typename Done>
+  bool feedUntil(const char *good, Done done, int deadlineMs = 20000) {
+    QElapsedTimer t;
+    t.start();
+    while (!done()) {
+      if (t.elapsed() > deadlineMs)
+        return false;
+      send(good);
+      QTest::qWait(20);
+    }
+    return true;
   }
 
 private slots:
@@ -81,15 +99,15 @@ private slots:
       b.setUartLog(true);
       b.setUartConnected(true);
       b.start();
+      QElapsedTimer sinceStart;
+      sinceStart.start();
 
       const char *good = "1500,1500,1000,1500,2000,1000\n"; // armed, throttle min
       // Warm up until the armed frame is live.
-      for (int i = 0; i < 40; ++i) {
-        send(good);
-        QTest::qWait(20);
-      }
-      QVERIFY(!seen.isEmpty());
-      QCOMPARE(seen.last()[4], 2000);
+      QVERIFY2(
+          feedUntil(good,
+                    [&] { return !seen.isEmpty() && seen.last()[4] == 2000; }),
+          "armed frame never arrived");
 
       // Each of these used to be clamped into a real command (arm or throttle
       // forced to 1000, or a frame mixing old and new channels).
@@ -110,11 +128,23 @@ private slots:
         }
       // Over-long junk, then good frames resume.
       send(QByteArray(300, '7').append('\n').constData());
-      for (int i = 0; i < 15; ++i) {
-        send(good);
-        QTest::qWait(20);
-      }
-      QVERIFY(seen.size() > 20);
+      // The stream is read in order, so a frame with a marker value (channel 6
+      // = 1100) arriving means everything sent before it, the junk included,
+      // has been handled. Then the periodic STAT line needs the bridge's own
+      // clock to pass a second: wait on the elapsed time since start, which
+      // can only run long on a slow machine, never short.
+      const char *marker = "1500,1500,1000,1500,2000,1100\n";
+      QVERIFY2(
+          feedUntil(marker,
+                    [&] { return !seen.isEmpty() && seen.last()[5] == 1100; }),
+          "frame after the junk never arrived");
+      QVERIFY2(feedUntil(good,
+                         [&] {
+                           return seen.size() > 20 &&
+                                  sinceStart.elapsed() > 1600;
+                         }),
+               qPrintable(QStringLiteral("only %1 frames after the junk")
+                              .arg(seen.size())));
       for (const auto &c : std::as_const(seen)) {
         QCOMPARE(c[2], 1000); // throttle never left min
         QCOMPARE(c[4], 2000); // arm never dropped or glitched
