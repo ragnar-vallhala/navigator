@@ -325,13 +325,14 @@ private slots:
     }
   }
 
-  // Ctrl+1..9 number the built-in workspaces in menu order, so the status
-  // bar's "Ctrl+1-9 navigate" holds and the menu reads 1 to 9 top down.
+  // Ctrl+1..9 number the first nine built-in workspaces in menu order, so the
+  // status bar's "Ctrl+1-9 navigate" holds and the menu reads 1 to 9 top down.
+  // Workspaces after the ninth (Firmware) have no key: there is no Ctrl+10.
   void shortcutsNumberTheMenuTopDown() {
     const auto &map = DockShell::workspaceShortcuts();
     const auto builtins = DockShell::builtins();
-    QCOMPARE(int(builtins.size()), 9);
-    QCOMPARE(map.size(), builtins.size());
+    QCOMPARE(int(map.size()), 9);
+    QVERIFY(builtins.size() >= map.size());
     QStringList order, keys;
     for (size_t i = 0; i < map.size(); ++i) {
       QCOMPARE(map[i].workspace, builtins[i].name);
