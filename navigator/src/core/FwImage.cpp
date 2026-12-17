@@ -25,6 +25,9 @@
 namespace fwimage {
 
 namespace {
+uint32_t le16(const QByteArray &b, int off) {
+  return uint32_t(uint8_t(b[off])) | (uint32_t(uint8_t(b[off + 1])) << 8);
+}
 uint32_t le32(const QByteArray &b, int off) {
   return uint32_t(uint8_t(b[off])) | (uint32_t(uint8_t(b[off + 1])) << 8) |
          (uint32_t(uint8_t(b[off + 2])) << 16) |
@@ -34,12 +37,16 @@ uint32_t le32(const QByteArray &b, int off) {
 
 Header parseHeader(const QByteArray &image) {
   Header h;
+  if (image.size() >= 4 && le32(image, 0) == kMagicV1)
+    h.oldFormat = true;
   if (image.size() < kHeaderSize || le32(image, 0) != kMagic)
     return h;
   h.version = le32(image, 4);
   h.length = le32(image, 8);
-  h.digest = image.mid(0x0C, 32);
-  h.signature = image.mid(0x2C, 64);
+  h.imageType = int(le16(image, 0x0C));
+  h.boardId = int(le16(image, 0x0E));
+  h.digest = image.mid(0x10, 32);
+  h.signature = image.mid(0x30, 64);
   h.ok = true;
   return h;
 }
@@ -51,6 +58,28 @@ QByteArray computeDigest(const QByteArray &image, const Header &h) {
   sha.addData(QByteArrayView(image.constData(), kSignedPrefix));
   sha.addData(QByteArrayView(image.constData() + kHeaderSize, h.length));
   return sha.result();
+}
+
+QString boardName(int id) {
+  switch (id) {
+  case 1:
+    return QStringLiteral("Nucleo F401RE");
+  case 2:
+    return QStringLiteral("Navix SM");
+  default:
+    return QStringLiteral("board %1").arg(id);
+  }
+}
+
+QString imageTypeName(int type) {
+  switch (type) {
+  case kTypeStage2:
+    return QStringLiteral("loader stage 2");
+  case kTypeApp:
+    return QStringLiteral("application");
+  default:
+    return QStringLiteral("unknown type %1").arg(type);
+  }
 }
 
 QByteArray keyFingerprint(const QByteArray &publicKey) {
@@ -108,7 +137,11 @@ Result checkImage(const QByteArray &image, const KeySource *key,
 
   if (!r.header.ok) {
     add(kStructure, Level::Fail,
-        image.size() < kHeaderSize
+        r.header.oldFormat
+            ? QStringLiteral("an old-format image (v1 header); the current "
+                             "loader refuses it, so build it again with the "
+                             "current signer")
+        : image.size() < kHeaderSize
             ? QStringLiteral("shorter than the 512-byte header")
             : QStringLiteral("not a NavHAL image (wrong magic)"));
     return r;
@@ -164,6 +197,33 @@ Result checkImage(const QByteArray &image, const KeySource *key,
     add(QStringLiteral("Matches this board"), Level::Info,
         QStringLiteral("no board has answered yet"));
     return r;
+  }
+
+  // What the image is, against what this loader writes: stage 1 writes
+  // stage-2, stage 2 writes the application. The device reports a mismatch only
+  // as "does not verify", so say it here, in words.
+  if (board.stage) {
+    const int want = board.stage == 1 ? kTypeStage2 : kTypeApp;
+    if (r.header.imageType == want)
+      add(QStringLiteral("Image type"), Level::Pass,
+          QStringLiteral("%1, which loader %2 writes")
+              .arg(imageTypeName(want))
+              .arg(board.stage));
+    else
+      add(QStringLiteral("Image type"), Level::Fail,
+          QStringLiteral("this is a %1, but loader %2 writes the %3")
+              .arg(imageTypeName(r.header.imageType))
+              .arg(board.stage)
+              .arg(imageTypeName(want)));
+  }
+  if (board.boardId) {
+    if (r.header.boardId == board.boardId)
+      add(QStringLiteral("For this board"), Level::Pass,
+          boardName(board.boardId));
+    else
+      add(QStringLiteral("For this board"), Level::Fail,
+          QStringLiteral("built for %1, but this board is %2")
+              .arg(boardName(r.header.boardId), boardName(board.boardId)));
   }
 
   if (!board.keyFp.isEmpty() && !pub.isEmpty()) {

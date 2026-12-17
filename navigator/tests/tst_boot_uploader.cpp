@@ -26,228 +26,15 @@
 // each run. It is not a NAVRobotec key and signs nothing but test data.
 #include "BootFrame.h"
 #include "BootUploader.h"
+#include "FakeBootLoader.h"
 #include "FwImage.h"
 
-#include <QCryptographicHash>
 #include <QtTest>
 
-#ifdef NAVIGATOR_HAS_OPENSSL
-#include <openssl/evp.h>
-#endif
-
 using namespace bootproto;
+using namespace fakeboot;
 
 namespace {
-
-// A loader as updater.h describes version 1: one frame in, a two-byte reply out.
-class FakeLoader : public BootTransport {
-public:
-  QByteArray flash;
-  bool erased = false;
-  bool running = false;
-  int writes = 0;
-  int dropReplyAtWrite = -1; // the Nth W is accepted but its reply is lost
-  int corruptWriteNo = -1;   // the Nth W arrives with one byte damaged
-  int verifyResult = 0;      // NAK code to give V, 0 for ACK
-  int infoProtocol = 1;
-  bool v2 = false; // answer with framed replies and the 40-byte INFO
-  int writing = 0; // v2 session state: 0 idle, 1 erased, 2 writing
-  void powerCycle() {
-    writing = 0;
-    flash.clear();
-    erased = false;
-  }
-
-  bool write(const QByteArray &bytes) override {
-    QByteArray b = bytes;
-    if (b.size() > 3 && b[2] == char(kCmdWrite) && ++m_wSeen == corruptWriteNo)
-      b[b.size() - 6] = char(b[b.size() - 6] ^ 0x40);
-    m_in.append(b);
-    pump();
-    return true;
-  }
-  QByteArray readSome(int) override {
-    QByteArray out = m_out;
-    m_out.clear();
-    return out;
-  }
-  void discardInput() override { m_out.clear(); }
-
-private:
-  void reply(bool ack, int code, uint8_t cmd = 0, const QByteArray &data = {}) {
-    if (m_replyMuted) {
-      m_replyMuted = false;
-      return;
-    }
-    if (v2) {
-      m_out.append(encodeReplyV2(ack ? kAck : kNak, uint8_t(code), cmd, data));
-      return;
-    }
-    m_out.append(char(ack ? kAck : kNak));
-    m_out.append(char(code));
-  }
-  static QByteArray le(uint32_t v, int n) {
-    QByteArray b;
-    for (int i = 0; i < n; ++i)
-      b.append(char((v >> (8 * i)) & 0xFF));
-    return b;
-  }
-  void pump() {
-    for (;;) {
-      const int s = m_in.indexOf("NH");
-      if (s < 0) {
-        m_in.clear();
-        return;
-      }
-      m_in.remove(0, s);
-      if (m_in.size() < 5)
-        return;
-      const int len = uint8_t(m_in[3]) | (uint8_t(m_in[4]) << 8);
-      if (m_in.size() < 5 + len + 4)
-        return;
-      const QByteArray body = m_in.mid(2, 3 + len);
-      uint32_t got = 0;
-      for (int i = 0; i < 4; ++i)
-        got |= uint32_t(uint8_t(m_in[5 + len + i])) << (8 * i);
-      m_in.remove(0, 5 + len + 4);
-      if (got != crc32(body)) {
-        reply(false, kErrCrc, uint8_t(body[0]));
-        continue;
-      }
-      handle(uint8_t(body[0]), body.mid(3));
-    }
-  }
-  void handle(uint8_t cmd, const QByteArray &p) {
-    switch (cmd) {
-    case kCmdInfo: {
-      QByteArray d;
-      if (v2) {
-        d.append(char(2));           // stage
-        d.append(char(1));           // image state: valid
-        d.append(le(4, 2));          // board id
-        d.append(le(0x08020000, 4)); // target base
-        d.append(le(0x60000, 4));    // target size
-        d.append(le(0x5FE00, 4));    // max body
-        d.append(le(5, 4));          // loader version
-        d.append(le(11, 4));         // installed
-        d.append(le(12, 4));         // floor
-        d.append(QByteArray::fromHex("9f3a51c277d0e418"));
-        d.append(le(256, 2));
-        d.append(le(0, 2));
-      }
-      reply(true, infoProtocol, cmd, d);
-      break;
-    }
-    case kCmdStatus: {
-      QByteArray d = le(uint32_t(writing), 4); // state + 3 zero bytes
-      d.append(le(uint32_t(flash.size()), 4));
-      d.append(le(crc32(flash), 4));
-      reply(true, 0, cmd, d);
-      break;
-    }
-    case kCmdErase:
-      flash.clear();
-      erased = true;
-      writing = 1;
-      reply(true, 0, cmd);
-      break;
-    case kCmdWrite: {
-      ++writes;
-      if (!erased) {
-        reply(false, kErrNotErased, cmd);
-        break;
-      }
-      const uint32_t off = uint8_t(p[0]) | (uint8_t(p[1]) << 8) |
-                           (uint8_t(p[2]) << 16) |
-                           (uint32_t(uint8_t(p[3])) << 24);
-      if (off != uint32_t(flash.size())) {
-        reply(false, v2 ? kErrOrder : kErrRange, cmd);
-        break;
-      }
-      flash.append(p.mid(4));
-      writing = 2;
-      if (writes == dropReplyAtWrite)
-        m_replyMuted = true;
-      reply(true, 0, cmd, le(uint32_t(flash.size()), 4));
-      break;
-    }
-    case kCmdVerify:
-      reply(verifyResult == 0, verifyResult, cmd);
-      break;
-    case kCmdRun:
-      running = true;
-      reply(true, 0, cmd);
-      break;
-    default:
-      reply(false, kErrCmd, cmd);
-    }
-  }
-
-  QByteArray m_in, m_out;
-  int m_wSeen = 0;
-  bool m_replyMuted = false;
-};
-
-QByteArray patterned(int n) {
-  QByteArray b;
-  for (int i = 0; i < n; ++i)
-    b.append(char((i * 7 + 3) & 0xFF));
-  return b;
-}
-
-Timeouts quick() {
-  Timeouts t;
-  t.info = t.erase = t.write = t.verify = t.run = 30;
-  return t;
-}
-
-void put32(QByteArray &b, int off, uint32_t v) {
-  for (int i = 0; i < 4; ++i)
-    b[off + i] = char((v >> (8 * i)) & 0xFF);
-}
-
-#ifdef NAVIGATOR_HAS_OPENSSL
-struct Throwaway {
-  QByteArray pub;
-  EVP_PKEY *key = nullptr;
-  Throwaway() {
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr);
-    EVP_PKEY_keygen_init(c);
-    EVP_PKEY_keygen(c, &key);
-    EVP_PKEY_CTX_free(c);
-    size_t n = 32;
-    pub.resize(32);
-    EVP_PKEY_get_raw_public_key(
-        key, reinterpret_cast<unsigned char *>(pub.data()), &n);
-  }
-  ~Throwaway() { EVP_PKEY_free(key); }
-  QByteArray sign(const QByteArray &digest) const {
-    EVP_MD_CTX *m = EVP_MD_CTX_new();
-    EVP_DigestSignInit(m, nullptr, nullptr, nullptr, key);
-    size_t n = 64;
-    QByteArray s(64, 0);
-    EVP_DigestSign(m, reinterpret_cast<unsigned char *>(s.data()), &n,
-                   reinterpret_cast<const unsigned char *>(digest.constData()),
-                   size_t(digest.size()));
-    EVP_MD_CTX_free(m);
-    return s;
-  }
-};
-
-// A v1 image: header, then `bodyLen` bytes of body, signed with `k`.
-QByteArray signedImage(const Throwaway &k, uint32_t version, int bodyLen) {
-  QByteArray img(fwimage::kHeaderSize, 0);
-  put32(img, 0, fwimage::kMagic);
-  put32(img, 4, version);
-  put32(img, 8, uint32_t(bodyLen));
-  img.append(patterned(bodyLen));
-  const fwimage::Header h = fwimage::parseHeader(img);
-  const QByteArray digest = fwimage::computeDigest(img, h);
-  img.replace(0x0C, 32, digest);
-  img.replace(0x2C, 64, k.sign(digest));
-  return img;
-}
-#endif
 
 const fwimage::Check *find(const fwimage::Result &r, const QString &title) {
   for (const auto &c : r.checks)
@@ -451,7 +238,7 @@ private slots:
     QCOMPARE(i.protocol, 2);
     QCOMPARE(i.stage, 2);
     QCOMPARE(i.imageState, 1);
-    QCOMPARE(i.boardId, 4);
+    QCOMPARE(i.boardId, 2);
     QCOMPARE(i.targetBase, 0x08020000u);
     QCOMPARE(i.targetSize, 0x60000u);
     QCOMPARE(i.maxBody, 0x5FE00u);
@@ -605,11 +392,13 @@ private slots:
     b.floor = 12;
     b.installed = 11;
     b.keyFp = fwimage::keyFingerprint(k.pub);
+    b.stage = 2;
+    b.boardId = 2;
     const auto r = fwimage::checkImage(img, &key, b);
     QVERIFY(r.canFlash);
     for (const auto &c : r.checks)
       QCOMPARE(int(c.level), int(fwimage::Level::Pass));
-    QCOMPARE(r.checks.size(), 5);
+    QCOMPARE(r.checks.size(), 7);
 #else
     QSKIP("no OpenSSL in this build");
 #endif
@@ -693,6 +482,74 @@ private slots:
     const auto r = fwimage::checkImage(signedImage(k, 1, 2000), nullptr, b);
     QVERIFY(!r.canFlash);
     QVERIFY(r.checks[0].detail.contains("will not fit"));
+#else
+    QSKIP("no OpenSSL in this build");
+#endif
+  }
+  void anOldFormatImageIsRefusedWithWords() {
+    QByteArray img(1000, 0);
+    put32(img, 0, fwimage::kMagicV1);
+    const auto r = fwimage::checkImage(img, nullptr, {});
+    QVERIFY(!r.canFlash);
+    QVERIFY(r.checks[0].detail.contains("old-format"));
+  }
+  void headerV2FieldsAreReadByOffset() {
+#ifdef NAVIGATOR_HAS_OPENSSL
+    Throwaway k;
+    const QByteArray img =
+        signedImage(k, 0x01020304, 100, fwimage::kTypeStage2, 1);
+    const auto h = fwimage::parseHeader(img);
+    QVERIFY(h.ok);
+    QCOMPARE(h.version, 0x01020304u);
+    QCOMPARE(h.length, 100u);
+    QCOMPARE(h.imageType, 1);
+    QCOMPARE(h.boardId, 1);
+    QCOMPARE(img.left(4).toHex(), QByteArray("4e484932")); // "NHI2"
+    QCOMPARE(h.digest, img.mid(0x10, 32));
+    QCOMPARE(h.signature, img.mid(0x30, 64));
+#else
+    QSKIP("no OpenSSL in this build");
+#endif
+  }
+  void anAppImageIsNotWrittenByLoader1() {
+#ifdef NAVIGATOR_HAS_OPENSSL
+    Throwaway k;
+    fwimage::BoardFacts b;
+    b.known = true;
+    b.stage = 1; // loader 1 writes stage-2
+    const auto r = fwimage::checkImage(signedImage(k, 3, 300), nullptr, b);
+    QVERIFY(!r.canFlash);
+    QVERIFY(find(r, "Image type")
+                ->detail.contains("loader 1 writes the loader stage 2"));
+#else
+    QSKIP("no OpenSSL in this build");
+#endif
+  }
+  void anImageForAnotherBoardIsRefused() {
+#ifdef NAVIGATOR_HAS_OPENSSL
+    Throwaway k;
+    fwimage::BoardFacts b;
+    b.known = true;
+    b.boardId = 2; // Navix SM
+    const auto r = fwimage::checkImage(
+        signedImage(k, 3, 300, fwimage::kTypeApp, 1), nullptr, b);
+    QVERIFY(!r.canFlash);
+    QVERIFY(
+        find(r, "For this board")->detail.contains("built for Nucleo F401RE"));
+#else
+    QSKIP("no OpenSSL in this build");
+#endif
+  }
+  void aBoardThatDoesNotEnforceAnIdAcceptsAny() {
+#ifdef NAVIGATOR_HAS_OPENSSL
+    Throwaway k;
+    fwimage::BoardFacts b;
+    b.known = true;
+    b.boardId = 0;
+    const auto r = fwimage::checkImage(
+        signedImage(k, 3, 300, fwimage::kTypeApp, 1), nullptr, b);
+    QVERIFY(r.canFlash);
+    QVERIFY(!find(r, "For this board"));
 #else
     QSKIP("no OpenSSL in this build");
 #endif

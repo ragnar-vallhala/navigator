@@ -25,30 +25,38 @@
 // a board. The board's own verify stays the last word; this is what lets the
 // Firmware page say why an image will be refused before 384 KiB goes over a UART.
 //
-// Header (hal_bootmap.h, 512 bytes at the partition base):
-//   +0x00 magic    u32  0x4D49484E   +0x04 version u32   +0x08 length u32
-//   +0x0C digest   u8[32]  SHA-256( header[0..12) || body )
-//   +0x2C sig      u8[64]  Ed25519( digest )
-//   +0x200 body (length bytes)
-// The spec proposes a v2 header with image type and board id; its layout is not
-// fixed yet, so only the v1 header is read here.
+// Header v2 (NavHAL PR 145, 512 bytes at the partition base, little-endian):
+//   +0x00 magic    u32  0x3249484E ("NHI2")   +0x04 version u32
+//   +0x08 length   u32  body bytes            +0x0C image_type u16 (1 stage-2, 2 app)
+//   +0x0E board_id u16  (1 nucleo_f401re, 2 navixsm_f401re)
+//   +0x10 digest   u8[32]  SHA-256( header[0..16) || body )
+//   +0x30 sig      u8[64]  Ed25519( digest )
+//   +0x70 padding 0xFF to 0x200, body at +0x200
+// The old v1 header (magic "NHIM") is refused by a v2 loader, so it is refused
+// here too.
 namespace fwimage {
 
-constexpr uint32_t kMagic = 0x4D49484EU;
+constexpr uint32_t kMagic = 0x3249484EU;   // "NHI2"
+constexpr uint32_t kMagicV1 = 0x4D49484EU; // "NHIM": no longer accepted
 constexpr int kHeaderSize = 512;
-constexpr int kSignedPrefix = 12;
+constexpr int kSignedPrefix = 16;
+constexpr int kTypeStage2 = 1;
+constexpr int kTypeApp = 2;
 
 struct Header {
-  bool ok = false; // magic matched and the file holds a whole header
+  bool ok = false;        // magic matched and the file holds a whole header
+  bool oldFormat = false; // a v1 header: recognised, but not accepted
   uint32_t version = 0;
-  uint32_t length = 0;  // body bytes the header claims
+  uint32_t length = 0; // body bytes the header claims
+  int imageType = 0;   // kTypeStage2 or kTypeApp
+  int boardId = 0;
   QByteArray digest;    // 32 bytes
   QByteArray signature; // 64 bytes
 };
 
 Header parseHeader(const QByteArray &image);
 
-// SHA-256 over the first 12 header bytes then `length` bytes of body. Empty if
+// SHA-256 over the first 16 header bytes then `length` bytes of body. Empty if
 // the image is shorter than its header says.
 QByteArray computeDigest(const QByteArray &image, const Header &h);
 
@@ -90,6 +98,8 @@ struct BoardFacts {
   uint32_t floor = 0;
   uint32_t installed = 0; // 0 when none
   uint32_t maxBody = 0;   // 0 when unknown
+  int stage = 0;          // 1 or 2: the loader that answered; 0 unknown
+  int boardId = 0;        // 0: unknown or not enforced
   QByteArray keyFp;       // 8 bytes, empty when unknown
 };
 
@@ -106,6 +116,16 @@ struct Result {
   QList<Check> checks;
   bool canFlash = true; // false when any check failed
 };
+
+// A board id in words ("Navix SM"), or "board 7" for one this build has not
+// heard of.
+QString boardName(int boardId);
+QString imageTypeName(int type);
+
+// A board id in words ("Navix SM"), or "board 7" for one this build has not
+// heard of.
+QString boardName(int boardId);
+QString imageTypeName(int type);
 
 // Run every check. `key` may be null (signature then reads "not checked").
 Result checkImage(const QByteArray &image, const KeySource *key,

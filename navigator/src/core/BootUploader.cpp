@@ -214,10 +214,14 @@ Outcome BootUploader::write(const QByteArray &image, quint32 startOffset,
       o.step = Step::Write;
       o.needErase = true;
       o.timedOut = !e.gotReply;
-      o.message =
-          QStringLiteral("Writing at byte %1 failed and cannot continue: %2")
-              .arg(off)
-              .arg(why);
+      o.message = why.contains(QStringLiteral("did not answer"))
+                      ? QStringLiteral(
+                            "Writing at byte %1: the board stopped answering")
+                            .arg(off)
+                      : QStringLiteral(
+                            "Writing at byte %1 failed and cannot continue: %2")
+                            .arg(off)
+                            .arg(why);
       return o;
     }
     if (!landed) {
