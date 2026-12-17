@@ -50,6 +50,13 @@ public:
   int corruptWriteNo = -1;   // the Nth W arrives with one byte damaged
   int verifyResult = 0;      // NAK code to give V, 0 for ACK
   int infoProtocol = 1;
+  bool v2 = false; // answer with framed replies and the 40-byte INFO
+  int writing = 0; // v2 session state: 0 idle, 1 erased, 2 writing
+  void powerCycle() {
+    writing = 0;
+    flash.clear();
+    erased = false;
+  }
 
   bool write(const QByteArray &bytes) override {
     QByteArray b = bytes;
@@ -67,13 +74,23 @@ public:
   void discardInput() override { m_out.clear(); }
 
 private:
-  void reply(bool ack, int code) {
+  void reply(bool ack, int code, uint8_t cmd = 0, const QByteArray &data = {}) {
     if (m_replyMuted) {
       m_replyMuted = false;
       return;
     }
+    if (v2) {
+      m_out.append(encodeReplyV2(ack ? kAck : kNak, uint8_t(code), cmd, data));
+      return;
+    }
     m_out.append(char(ack ? kAck : kNak));
     m_out.append(char(code));
+  }
+  static QByteArray le(uint32_t v, int n) {
+    QByteArray b;
+    for (int i = 0; i < n; ++i)
+      b.append(char((v >> (8 * i)) & 0xFF));
+    return b;
   }
   void pump() {
     for (;;) {
@@ -94,7 +111,7 @@ private:
         got |= uint32_t(uint8_t(m_in[5 + len + i])) << (8 * i);
       m_in.remove(0, 5 + len + 4);
       if (got != crc32(body)) {
-        reply(false, kErrCrc);
+        reply(false, kErrCrc, uint8_t(body[0]));
         continue;
       }
       handle(uint8_t(body[0]), body.mid(3));
@@ -102,42 +119,67 @@ private:
   }
   void handle(uint8_t cmd, const QByteArray &p) {
     switch (cmd) {
-    case kCmdInfo:
-      reply(true, infoProtocol);
+    case kCmdInfo: {
+      QByteArray d;
+      if (v2) {
+        d.append(char(2));           // stage
+        d.append(char(1));           // image state: valid
+        d.append(le(4, 2));          // board id
+        d.append(le(0x08020000, 4)); // target base
+        d.append(le(0x60000, 4));    // target size
+        d.append(le(0x5FE00, 4));    // max body
+        d.append(le(5, 4));          // loader version
+        d.append(le(11, 4));         // installed
+        d.append(le(12, 4));         // floor
+        d.append(QByteArray::fromHex("9f3a51c277d0e418"));
+        d.append(le(256, 2));
+        d.append(le(0, 2));
+      }
+      reply(true, infoProtocol, cmd, d);
       break;
+    }
+    case kCmdStatus: {
+      QByteArray d = le(uint32_t(writing), 4); // state + 3 zero bytes
+      d.append(le(uint32_t(flash.size()), 4));
+      d.append(le(crc32(flash), 4));
+      reply(true, 0, cmd, d);
+      break;
+    }
     case kCmdErase:
       flash.clear();
       erased = true;
-      reply(true, 0);
+      writing = 1;
+      reply(true, 0, cmd);
       break;
     case kCmdWrite: {
       ++writes;
       if (!erased) {
-        reply(false, kErrNotErased);
+        reply(false, kErrNotErased, cmd);
         break;
       }
       const uint32_t off = uint8_t(p[0]) | (uint8_t(p[1]) << 8) |
                            (uint8_t(p[2]) << 16) |
                            (uint32_t(uint8_t(p[3])) << 24);
       if (off != uint32_t(flash.size())) {
-        reply(false, kErrRange);
+        reply(false, v2 ? kErrOrder : kErrRange, cmd);
         break;
       }
       flash.append(p.mid(4));
+      writing = 2;
       if (writes == dropReplyAtWrite)
         m_replyMuted = true;
-      reply(true, 0);
+      reply(true, 0, cmd, le(uint32_t(flash.size()), 4));
       break;
     }
     case kCmdVerify:
-      reply(verifyResult == 0, verifyResult);
+      reply(verifyResult == 0, verifyResult, cmd);
       break;
     case kCmdRun:
       running = true;
-      reply(true, 0);
+      reply(true, 0, cmd);
       break;
     default:
-      reply(false, kErrCmd);
+      reply(false, kErrCmd, cmd);
     }
   }
 
@@ -237,7 +279,7 @@ private slots:
                                                            "137fc708"));
   }
   void v1ReplyParsing() {
-    DialectV1 d;
+    DialectAuto d;
     Reply r;
     QVERIFY(d.parseReply(QByteArray("K\x01", 2), &r));
     QVERIFY(r.ack);
@@ -251,7 +293,7 @@ private slots:
   }
   void probeReadsProtocol() {
     FakeLoader l;
-    DialectV1 d;
+    DialectAuto d;
     BootUploader u(l, d, quick());
     BoardInfo info;
     QVERIFY(u.probe(&info).ok);
@@ -264,7 +306,7 @@ private slots:
       QByteArray readSome(int) override { return {}; }
       void discardInput() override {}
     } deaf;
-    DialectV1 d;
+    DialectAuto d;
     BootUploader u(deaf, d, quick());
     const Outcome o = u.probe();
     QVERIFY(!o.ok);
@@ -273,7 +315,7 @@ private slots:
   }
   void uploadEndToEnd() {
     FakeLoader l;
-    DialectV1 d;
+    DialectAuto d;
     BootUploader u(l, d, quick());
     const QByteArray img =
         patterned(1000); // not a multiple of 256 or of 4... of 4 yes
@@ -298,7 +340,7 @@ private slots:
   }
   void shortTailIsPaddedToAWord() {
     FakeLoader l;
-    DialectV1 d;
+    DialectAuto d;
     BootUploader u(l, d, quick());
     const QByteArray img = patterned(258); // tail of 2 bytes
     QVERIFY(u.flash(img, nullptr, nullptr).ok);
@@ -310,7 +352,7 @@ private slots:
   void damagedFrameIsSentAgain() {
     FakeLoader l;
     l.corruptWriteNo = 2;
-    DialectV1 d;
+    DialectAuto d;
     BootUploader u(l, d, quick());
     const QByteArray img = patterned(768);
     const Outcome o = u.flash(img, nullptr, nullptr);
@@ -320,7 +362,7 @@ private slots:
   void lostReplyOnAWriteStopsAndSaysStartAgain() {
     FakeLoader l;
     l.dropReplyAtWrite = 2;
-    DialectV1 d;
+    DialectAuto d;
     BootUploader u(l, d, quick());
     const Outcome o = u.flash(patterned(768), nullptr, nullptr);
     QVERIFY(!o.ok);
@@ -330,7 +372,7 @@ private slots:
   }
   void writeBeforeEraseIsRefused() {
     FakeLoader l;
-    DialectV1 d;
+    DialectAuto d;
     BootUploader u(l, d, quick());
     const Outcome o = u.write(patterned(256), 0, nullptr, nullptr);
     QVERIFY(!o.ok);
@@ -339,7 +381,7 @@ private slots:
   }
   void cancelStopsBetweenChunks() {
     FakeLoader l;
-    DialectV1 d;
+    DialectAuto d;
     BootUploader u(l, d, quick());
     int seen = 0;
     const Outcome o = u.flash(
@@ -356,13 +398,176 @@ private slots:
   void boardsVerifyIsTheLastWord() {
     FakeLoader l;
     l.verifyResult = kErrVerify;
-    DialectV1 d;
+    DialectAuto d;
     BootUploader u(l, d, quick());
     const Outcome o = u.flash(patterned(512), nullptr, nullptr);
     QVERIFY(!o.ok);
     QCOMPARE(int(o.step), int(Step::Verify));
     QCOMPARE(o.code, int(kErrVerify));
     QVERIFY(!l.running);
+  }
+  // ---- protocol v2 ----
+  void statusFrameBytes() {
+    QCOMPARE(encodeFrame(kCmdStatus).toHex(), QByteArray("4e4853"
+                                                         "0000"
+                                                         "3961acde"));
+  }
+  void v2ReplyFraming() {
+    DialectAuto d;
+    Reply r;
+    const QByteArray wire =
+        encodeReplyV2(kAck, 2, kCmdInfo, QByteArray::fromHex("0102"));
+    QCOMPARE(wire.left(9).toHex(), QByteArray("4e48"
+                                              "4b"
+                                              "02"
+                                              "49"
+                                              "0200"
+                                              "0102"));
+    QCOMPARE(d.replyBytesNeeded(wire.left(1)), 1);
+    QCOMPARE(d.replyBytesNeeded(wire.left(5)), 2);
+    QCOMPARE(d.replyBytesNeeded(wire.left(8)), wire.size() - 8);
+    QCOMPARE(d.replyBytesNeeded(wire), 0);
+    QVERIFY(d.parseReply(wire, &r));
+    QVERIFY(r.ack && r.framed);
+    QCOMPARE(int(r.code), 2);
+    QCOMPARE(int(r.cmd), int(kCmdInfo));
+    QCOMPARE(r.data.toHex(), QByteArray("0102"));
+    QByteArray bad = wire;
+    bad[bad.size() - 1] = char(bad[bad.size() - 1] ^ 1);
+    QVERIFY(!d.parseReply(bad, &r));
+    // A v1 reply is still read by the same dialect.
+    QVERIFY(d.parseReply(QByteArray("N\x06", 2), &r));
+    QVERIFY(!r.framed && !r.ack && r.code == 6);
+  }
+  void v2InfoReadByOffsets() {
+    FakeLoader l;
+    l.v2 = true;
+    l.infoProtocol = 2;
+    DialectAuto d;
+    BootUploader u(l, d, quick());
+    BoardInfo i;
+    QVERIFY(u.probe(&i).ok);
+    QVERIFY(i.detailed);
+    QCOMPARE(i.protocol, 2);
+    QCOMPARE(i.stage, 2);
+    QCOMPARE(i.imageState, 1);
+    QCOMPARE(i.boardId, 4);
+    QCOMPARE(i.targetBase, 0x08020000u);
+    QCOMPARE(i.targetSize, 0x60000u);
+    QCOMPARE(i.maxBody, 0x5FE00u);
+    QCOMPARE(i.loaderVersion, 5u);
+    QCOMPARE(i.installed, 11u);
+    QCOMPARE(i.floor, 12u);
+    QCOMPARE(i.keyFp.toHex(), QByteArray("9f3a51c277d0e418"));
+    QCOMPARE(i.maxChunk, 256);
+  }
+  void v1InfoIsNotDetailed() {
+    FakeLoader l;
+    DialectAuto d;
+    BootUploader u(l, d, quick());
+    BoardInfo i;
+    QVERIFY(u.probe(&i).ok);
+    QVERIFY(!i.detailed);
+    QCOMPARE(i.protocol, 1);
+  }
+  void v2UploadEndToEnd() {
+    FakeLoader l;
+    l.v2 = true;
+    l.infoProtocol = 2;
+    DialectAuto d;
+    BootUploader u(l, d, quick());
+    QVERIFY(u.probe().ok);
+    const QByteArray img = patterned(1000);
+    const Outcome o = u.flash(img, nullptr, nullptr);
+    QVERIFY2(o.ok, qPrintable(o.message));
+    QCOMPARE(l.flash, img);
+  }
+  void v2LostReplyIsRecovered() {
+    FakeLoader l;
+    l.v2 = true;
+    l.infoProtocol = 2;
+    l.dropReplyAtWrite = 2;
+    DialectAuto d;
+    BootUploader u(l, d, quick());
+    QVERIFY(u.probe().ok);
+    const QByteArray img = patterned(1024);
+    const Outcome o = u.flash(img, nullptr, nullptr);
+    QVERIFY2(o.ok, qPrintable(o.message));
+    QCOMPARE(l.flash, img); // chunk 2 was written once, not twice
+  }
+  void v2ResumeAfterALinkDrop() {
+    FakeLoader l;
+    l.v2 = true;
+    l.infoProtocol = 2;
+    DialectAuto d;
+    const QByteArray img = patterned(2048);
+    {
+      BootUploader u(l, d, quick());
+      QVERIFY(u.probe().ok);
+      int seen = 0;
+      const Outcome o = u.flash(
+          img,
+          [&](Step s, quint32, quint32) {
+            if (s == Step::Write)
+              ++seen;
+          },
+          [&] { return seen >= 3; });
+      QVERIFY(!o.ok);
+      QCOMPARE(l.flash.size(), 768);
+    }
+    BootUploader again(l, d, quick()); // a new session on the same loader
+    QVERIFY(again.probe().ok);
+    quint32 firstAfterResume = 0;
+    const Outcome r = again.resume(
+        img,
+        [&](Step s, quint32 done, quint32) {
+          if (s == Step::Write && !firstAfterResume)
+            firstAfterResume = done;
+        },
+        nullptr);
+    QVERIFY2(r.ok, qPrintable(r.message));
+    QCOMPARE(firstAfterResume, 1024u); // continued from 768, not from 0
+    QCOMPARE(l.flash, img);
+  }
+  void v2ResumeRefusedWhenThePrefixDiffers() {
+    FakeLoader l;
+    l.v2 = true;
+    l.infoProtocol = 2;
+    DialectAuto d;
+    const QByteArray img = patterned(2048);
+    BootUploader u(l, d, quick());
+    QVERIFY(u.probe().ok);
+    QVERIFY(u.erase().ok);
+    QVERIFY(u.write(img.left(512), 0, nullptr, nullptr).ok);
+    QByteArray other = img;
+    other[10] = char(other[10] ^ 0x55);
+    const Outcome r = u.resume(other, nullptr, nullptr);
+    QVERIFY(!r.ok);
+    QVERIFY(r.needErase);
+    QVERIFY(r.message.contains("not the start of this image"));
+  }
+  void v2ResumeRefusedAfterAPowerCycle() {
+    FakeLoader l;
+    l.v2 = true;
+    l.infoProtocol = 2;
+    DialectAuto d;
+    BootUploader u(l, d, quick());
+    QVERIFY(u.probe().ok);
+    QVERIFY(u.erase().ok);
+    QVERIFY(u.write(patterned(512), 0, nullptr, nullptr).ok);
+    l.powerCycle();
+    const Outcome r = u.resume(patterned(2048), nullptr, nullptr);
+    QVERIFY(!r.ok);
+    QVERIFY(r.needErase);
+  }
+  void v1CannotResume() {
+    FakeLoader l;
+    DialectAuto d;
+    BootUploader u(l, d, quick());
+    QVERIFY(u.probe().ok);
+    const Outcome r = u.resume(patterned(512), nullptr, nullptr);
+    QVERIFY(!r.ok);
+    QVERIFY(r.needErase);
   }
   void everyNakCodeHasWords() {
     for (int c = 0; c <= 0x0B; ++c)

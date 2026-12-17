@@ -38,6 +38,10 @@ BootUploader::exchange(uint8_t cmd, const QByteArray &payload, int timeoutMs) {
     buf.append(m_t.readSome(int(left)));
   }
   e.gotReply = m_d.parseReply(buf, &e.reply);
+  // A framed reply names the command it answers; one for another command is a
+  // stale reply from before a resync, not the answer to this frame.
+  if (e.gotReply && e.reply.framed && e.reply.cmd != cmd)
+    e.gotReply = false;
   return e;
 }
 
@@ -63,12 +67,83 @@ Outcome BootUploader::probe(BoardInfo *info) {
     e = exchange(kCmdInfo, {}, m_to.info);
   if (!e.gotReply || !e.reply.ack)
     return fail(Step::Probe, e, QStringLiteral("Reading the board"));
-  if (info)
+  m_protocol = e.reply.code;
+  if (info) {
+    *info = BoardInfo();
     info->protocol = e.reply.code;
+    const QByteArray &d = e.reply.data;
+    auto le = [&d](int off, int n) {
+      quint32 v = 0;
+      for (int i = 0; i < n; ++i)
+        v |= quint32(uint8_t(d[off + i])) << (8 * i);
+      return v;
+    };
+    if (e.reply.framed && d.size() >= 38) {
+      info->detailed = true;
+      info->stage = uint8_t(d[0]);
+      info->imageState = uint8_t(d[1]);
+      info->boardId = int(le(2, 2));
+      info->targetBase = le(4, 4);
+      info->targetSize = le(8, 4);
+      info->maxBody = le(12, 4);
+      info->loaderVersion = le(16, 4);
+      info->installed = le(20, 4);
+      info->floor = le(24, 4);
+      info->keyFp = d.mid(28, 8);
+      info->maxChunk = int(le(36, 2));
+    }
+  }
   Outcome o;
   o.ok = true;
   o.step = Step::Probe;
   return o;
+}
+
+Outcome BootUploader::status(LoaderStatus *out) {
+  const Exchange e = exchange(kCmdStatus, {}, m_to.info);
+  if (!e.gotReply || !e.reply.ack || e.reply.data.size() < 12)
+    return fail(Step::Write, e, QStringLiteral("Asking the board where it is"));
+  const QByteArray &d = e.reply.data;
+  auto le = [&d](int off) {
+    quint32 v = 0;
+    for (int i = 0; i < 4; ++i)
+      v |= quint32(uint8_t(d[off + i])) << (8 * i);
+    return v;
+  };
+  if (out) {
+    out->state = uint8_t(d[0]);
+    out->nextOff = le(4);
+    out->crc = le(8);
+  }
+  Outcome o;
+  o.ok = true;
+  o.step = Step::Write;
+  return o;
+}
+
+bool BootUploader::findPosition(const QByteArray &image, quint32 *off,
+                                QString *why) {
+  LoaderStatus st;
+  const Outcome o = status(&st);
+  if (!o.ok) {
+    *why = o.message;
+    return false;
+  }
+  if (st.state != 2 || st.nextOff == 0 ||
+      st.nextOff > quint32(image.size()) + 3) {
+    *why = QStringLiteral("the board does not hold a part-written image");
+    return false;
+  }
+  QByteArray prefix = image.left(int(st.nextOff));
+  while (quint32(prefix.size()) < st.nextOff)
+    prefix.append(char(0xFF));
+  if (crc32(prefix) != st.crc) {
+    *why =
+        QStringLiteral("what the board holds is not the start of this image");
+    return false;
+  }
+  *off = st.nextOff;
+  return true;
 }
 
 Outcome BootUploader::erase() {
@@ -86,6 +161,7 @@ Outcome BootUploader::write(const QByteArray &image, quint32 startOffset,
                             const CancelFn &cancel) {
   const quint32 total = quint32(image.size());
   quint32 off = startOffset;
+  int recoveries = 0;
   while (off < total) {
     if (cancel && cancel()) {
       Outcome o;
@@ -94,7 +170,6 @@ Outcome BootUploader::write(const QByteArray &image, quint32 startOffset,
       return o;
     }
     QByteArray chunk = image.mid(int(off), kMaxChunk);
-    const quint32 n = quint32(chunk.size());
     // Flash is programmed a word at a time, so a short final chunk is padded
     // with erased bytes. Anything past the header's length is not signed.
     while (chunk.size() % 4)
@@ -108,28 +183,85 @@ Outcome BootUploader::write(const QByteArray &image, quint32 startOffset,
     Exchange e = exchange(kCmdWrite, payload, m_to.write);
     // A frame the board saw damaged was not written, so it is safe to send it
     // again. Silence is not: the board may have written it, and a second write
-    // of the same offset fails. Only a loader that reports its place (v2) can
-    // recover from that, and the caller does it from the start.
+    // of the same offset fails.
     for (int tries = 0;
          tries < 3 && e.gotReply && !e.reply.ack && e.reply.code == kErrCrc;
          ++tries)
       e = exchange(kCmdWrite, payload, m_to.write);
-    if (!e.gotReply || !e.reply.ack) {
-      Outcome o =
-          fail(Step::Write, e, QStringLiteral("Writing at byte %1").arg(off));
-      if (o.timedOut)
-        o.message +=
-            QStringLiteral("; how far it got is unknown, so start again");
+
+    const quint32 acceptedEnd = off + quint32(chunk.size());
+    bool landed = e.gotReply && e.reply.ack;
+    if (landed && m_protocol >= 2 && e.reply.data.size() >= 4) {
+      quint32 next = 0;
+      for (int i = 0; i < 4; ++i)
+        next |= quint32(uint8_t(e.reply.data[i])) << (8 * i);
+      landed = next == acceptedEnd;
+    }
+    if (!landed && m_protocol >= 2 && recoveries < 3 &&
+        (!e.gotReply || e.reply.code == kErrOrder || e.reply.ack)) {
+      // A v2 loader can say where it got to, so a lost reply or a reply that
+      // does not add up is recovered from, not given up on.
+      ++recoveries;
+      quint32 at = 0;
+      QString why;
+      if (findPosition(image, &at, &why)) {
+        off = at;
+        if (progress)
+          progress(Step::Write, off, total);
+        continue;
+      }
+      Outcome o;
+      o.step = Step::Write;
+      o.needErase = true;
+      o.timedOut = !e.gotReply;
+      o.message =
+          QStringLiteral("Writing at byte %1 failed and cannot continue: %2")
+              .arg(off)
+              .arg(why);
       return o;
     }
-    off += n;
+    if (!landed) {
+      Outcome o =
+          fail(Step::Write, e, QStringLiteral("Writing at byte %1").arg(off));
+      if (o.timedOut) {
+        o.needErase = true;
+        o.message +=
+            QStringLiteral("; how far it got is unknown, so start again");
+      }
+      return o;
+    }
+    off = acceptedEnd > total ? total : acceptedEnd;
     if (progress)
       progress(Step::Write, off, total);
+    continue;
   }
   Outcome o;
   o.ok = true;
   o.step = Step::Write;
   return o;
+}
+
+Outcome BootUploader::resume(const QByteArray &image,
+                             const ProgressFn &progress,
+                             const CancelFn &cancel) {
+  if (m_protocol < 2) {
+    Outcome o;
+    o.step = Step::Write;
+    o.needErase = true;
+    o.message =
+        QStringLiteral("This loader cannot say how far it got, so start again");
+    return o;
+  }
+  quint32 at = 0;
+  QString why;
+  if (!findPosition(image, &at, &why)) {
+    Outcome o;
+    o.step = Step::Write;
+    o.needErase = true;
+    o.message = QStringLiteral("Cannot continue: ") + why;
+    return o;
+  }
+  return write(image, at, progress, cancel);
 }
 
 Outcome BootUploader::verify() {

@@ -75,6 +75,65 @@ QString errorText(uint8_t code) {
   }
 }
 
+QByteArray encodeReplyV2(uint8_t status, uint8_t code, uint8_t cmd,
+                         const QByteArray &data) {
+  QByteArray body;
+  body.append(char(status));
+  body.append(char(code));
+  body.append(char(cmd));
+  body.append(char(data.size() & 0xFF));
+  body.append(char((data.size() >> 8) & 0xFF));
+  body.append(data);
+  const uint32_t crc = crc32(body);
+  QByteArray f("NH");
+  f.append(body);
+  for (int i = 0; i < 4; ++i)
+    f.append(char((crc >> (8 * i)) & 0xFF));
+  return f;
+}
+
+namespace {
+constexpr int kV2Head = 7; // 'N' 'H' status code cmd len_lo len_hi
+}
+
+int DialectAuto::replyBytesNeeded(const QByteArray &b) const {
+  if (b.size() < 2)
+    return 2 - int(b.size());
+  if (b[0] != 'N' || b[1] != 'H')
+    return 0; // a v1 reply: status and code are all there is
+  if (b.size() < kV2Head)
+    return kV2Head - int(b.size());
+  const int len = uint8_t(b[5]) | (uint8_t(b[6]) << 8);
+  const int total = kV2Head + len + 4;
+  return b.size() >= total ? 0 : total - int(b.size());
+}
+
+bool DialectAuto::parseReply(const QByteArray &w, Reply *out) const {
+  if (w.size() < 2)
+    return false;
+  if (w[0] != 'N' || w[1] != 'H')
+    return DialectV1().parseReply(w, out);
+  if (w.size() < kV2Head + 4)
+    return false;
+  const int len = uint8_t(w[5]) | (uint8_t(w[6]) << 8);
+  if (w.size() != kV2Head + len + 4)
+    return false;
+  const uint8_t status = uint8_t(w[2]);
+  if (status != kAck && status != kNak)
+    return false;
+  uint32_t got = 0;
+  for (int i = 0; i < 4; ++i)
+    got |= uint32_t(uint8_t(w[kV2Head + len + i])) << (8 * i);
+  if (got != crc32(w.mid(2, 5 + len)))
+    return false;
+  out->ack = status == kAck;
+  out->code = uint8_t(w[3]);
+  out->cmd = uint8_t(w[4]);
+  out->framed = true;
+  out->data = w.mid(kV2Head, len);
+  return true;
+}
+
 int DialectV1::replyBytesNeeded(const QByteArray &buffered) const {
   return buffered.size() >= 2 ? 0 : 2 - int(buffered.size());
 }
@@ -88,6 +147,8 @@ bool DialectV1::parseReply(const QByteArray &whole, Reply *out) const {
   out->ack = status == kAck;
   out->code = uint8_t(whole[1]);
   out->data.clear();
+  out->framed = false;
+  out->cmd = 0;
   return true;
 }
 

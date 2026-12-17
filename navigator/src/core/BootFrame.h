@@ -61,7 +61,9 @@ constexpr int kMaxChunk = 256; // data bytes in one write
 struct Reply {
   bool ack = false;
   uint8_t code = 0; // protocol version for an INFO ack, error code for a NAK
-  QByteArray data;  // anything after the two status bytes (v2)
+  QByteArray data;  // payload of a v2 ACK (INFO block, STATUS block, next_off)
+  bool framed = false; // true for a v2 reply ('N' 'H' ... crc32)
+  uint8_t cmd = 0;     // v2: the command being answered, 0 for a v1 reply
 };
 
 // STM32 hardware CRC-32, as the loader computes it. Not zlib's crc32.
@@ -73,10 +75,17 @@ QByteArray encodeFrame(uint8_t cmd, const QByteArray &payload = {});
 // A plain-words reason for a NAK code, for the page and the log.
 QString errorText(uint8_t code);
 
-// The reply layout of one protocol version. Version 1 is a bare two-byte
-// status and code. Version 2 adds data; its framing is still to be fixed by the
-// NavHAL spec, so it is not implemented here yet and the uploader refuses a v2
-// loader with a clear message rather than guess.
+// One v2 reply, as a loader sends it:
+//   'N' 'H' | status | code | cmd | len u16le | data[len] | crc32 u32le
+// The CRC is CRC-32/MPEG-2 over status, code, cmd, len and data. Data is only
+// present on an ACK. `cmd` echoes the command answered, which with the next_off
+// a write ACK carries is what catches a stale reply.
+QByteArray encodeReplyV2(uint8_t status, uint8_t code, uint8_t cmd,
+                         const QByteArray &data = {});
+
+// The reply layout of a loader. Version 1 is a bare two-byte status and code.
+// Version 2 is the framed reply above. A v1 NAK code is never 'H', so the first
+// two bytes tell them apart.
 class Dialect {
 public:
   virtual ~Dialect() = default;
@@ -94,6 +103,18 @@ public:
   bool parseReply(const QByteArray &whole, Reply *out) const override;
   bool canResume() const override { return false; }
   int protocol() const override { return 1; }
+};
+
+// Reads whichever of the two a loader answers with. The uploader uses this one,
+// since it does not know the loader's protocol until INFO has been answered.
+class DialectAuto : public Dialect {
+public:
+  int replyBytesNeeded(const QByteArray &buffered) const override;
+  bool parseReply(const QByteArray &whole, Reply *out) const override;
+  bool canResume() const override {
+    return true;
+  } // v2 loaders; v1 ones say so in INFO
+  int protocol() const override { return 2; }
 };
 
 } // namespace bootproto
