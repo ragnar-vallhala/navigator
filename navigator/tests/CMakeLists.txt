@@ -85,6 +85,20 @@ if(NAVIGATOR_HAS_OPENSSL)
   target_link_libraries(tst_boot_uploader PRIVATE OpenSSL::Crypto)
 endif()
 
+# ---- NavHAL's shared boot vectors through our frames, readers and checks ----
+navigator_test(tst_boot_vectors
+    tst_boot_vectors.cpp
+    ${SRC}/core/BootFrame.cpp
+    ${SRC}/core/BootUploader.cpp
+    ${SRC}/core/FwImage.cpp
+    ${SRC}/core/crc.cpp)
+target_compile_definitions(tst_boot_vectors PRIVATE
+    BOOT_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/boot")
+if(NAVIGATOR_HAS_OPENSSL)
+  target_compile_definitions(tst_boot_vectors PRIVATE NAVIGATOR_HAS_OPENSSL)
+  target_link_libraries(tst_boot_vectors PRIVATE OpenSSL::Crypto)
+endif()
+
 # ---- Firmware page: board card, checks, flash, resume, refusals ----------
 navigator_test(tst_firmware_widget
     tst_firmware_widget.cpp
