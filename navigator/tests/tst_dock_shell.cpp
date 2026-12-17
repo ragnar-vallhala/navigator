@@ -325,41 +325,20 @@ private slots:
     }
   }
 
-  // Ctrl+1..6, 8 of the old View menu: each key is a built-in workspace, the
-  // Workspaces menu hosts the shortcut, and pressing the key switches to it.
-  // The status bar says "Ctrl+1-9 navigate": the workspace keys and the two
-  // Tools entries MainWindow binds (Ctrl+7 Calibration, Ctrl+9 Gyro Notch)
-  // must cover all nine, with no key used twice.
-  void theStatusBarHintMatchesTheBoundKeys() {
-    QSet<int> digits = {7, 9}; // MainWindow's Calibration and Gyro Notch
-    for (const auto &w : DockShell::workspaceShortcuts()) {
-      QVERIFY(w.key.startsWith(QLatin1String("Ctrl+")));
-      bool ok = false;
-      const int d = w.key.mid(5).toInt(&ok);
-      QVERIFY2(ok, qPrintable(w.key));
-      QVERIFY2(!digits.contains(d), qPrintable(w.key)); // not twice
-      digits.insert(d);
-    }
-    QSet<int> all;
-    for (int d = 1; d <= 9; ++d)
-      all.insert(d);
-    QCOMPARE(digits, all);
-  }
-
-  void shortcutsMapToTheOldViewOrder() {
-    const QStringList order = {"Fly", "RC channels", "Motors", "Control loop",
-                               "Packets", "Sim", "Kernel perf"};
-    const QStringList keys = {"Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4",
-                              "Ctrl+5", "Ctrl+6", "Ctrl+8"};
+  // Ctrl+1..9 number the first nine built-in workspaces in menu order, so the
+  // status bar's "Ctrl+1-9 navigate" holds and the menu reads 1 to 9 top down.
+  // Workspaces after the ninth (Firmware) have no key: there is no Ctrl+10.
+  void shortcutsNumberTheMenuTopDown() {
     const auto &map = DockShell::workspaceShortcuts();
-    QCOMPARE(int(map.size()), int(order.size()));
-    QStringList names;
-    for (const auto &w : DockShell::builtins())
-      names << w.name;
+    const auto builtins = DockShell::builtins();
+    QCOMPARE(int(map.size()), 9);
+    QVERIFY(builtins.size() >= map.size());
+    QStringList order, keys;
     for (size_t i = 0; i < map.size(); ++i) {
-      QCOMPARE(map[i].workspace, order[int(i)]);
-      QCOMPARE(map[i].key, keys[int(i)]);
-      QVERIFY(names.contains(map[i].workspace));
+      QCOMPARE(map[i].workspace, builtins[i].name);
+      QCOMPARE(map[i].key, QStringLiteral("Ctrl+%1").arg(int(i) + 1));
+      order << map[i].workspace;
+      keys << map[i].key;
     }
 
     Fixture f;
@@ -383,9 +362,6 @@ private slots:
       QTest::keyClick(&f.win, QKeySequence(keys[i])[0].key(), Qt::ControlModifier);
       QCOMPARE(f.shell->workspaces()->currentName(), order[i]);
     }
-    // Ctrl+7 (Calibration) and Ctrl+9 stay outside the workspace keys.
-    for (QAction *c : ws->actions())
-      QVERIFY(c->shortcut() != QKeySequence("Ctrl+7") && c->shortcut() != QKeySequence("Ctrl+9"));
   }
 
   // Workspaces > Reset layout is the menu's only reset entry now; it must say
@@ -410,7 +386,7 @@ private slots:
     QCOMPARE(spy.count(), 1);
   }
 
-  // Without the simulator panel (no SITL build) Ctrl+6 is not bound.
+  // Without the simulator panel (no SITL build) Sim has no key.
   void simShortcutOnlyWithSimulatorPanel() {
     Fixture f(QStringList{"view3d", "logs", "rc"});
     auto *bar = new QMenuBar; // owned by the window

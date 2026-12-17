@@ -63,8 +63,7 @@ MainStatusBar::MainStatusBar(QWidget *parent) : QStatusBar(parent) {
 // ---------------------------------------------------------------------------
 
 QString MainStatusBar::infoText() {
-  // Ctrl+1 to 6 and 8 are the built-in workspaces (DockShell), 7 and 9 the
-  // Calibration and Gyro Notch panels (MainWindow): all nine keys are in use.
+  // Ctrl+1 to 9 are the built-in workspaces (DockShell).
   // The NavLink library release (navlink/nav.toml, set by CMake). The codec's
   // NAVLINK_VERSION is the wire protocol byte (2), not a release.
   return QStringLiteral("Navigator · NavLink v%1 · Ctrl+1‑9 navigate  ")

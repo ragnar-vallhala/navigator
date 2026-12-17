@@ -94,7 +94,7 @@ MainToolbar::MainToolbar(QWidget *parent) : QToolBar(parent) {
 void MainToolbar::buildContent() {
   // Mockup parity: the toolbar opens straight at the Link selector (no brand
   // label) and carries no page-shortcut buttons — navigation lives in the
-  // View/Tools menus and Ctrl+1‑8.
+  // View/Tools menus and Ctrl+1‑9.
 
   // Transport selector — explicit Serial vs UDP (WiFi bridge) so the right
   // inputs are shown for each, instead of overloading the Port field.

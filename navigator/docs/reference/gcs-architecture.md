@@ -213,15 +213,9 @@ recording and — because Replay is not `txAllowed()` — refuses all commands (
 
 ## 7. UI & autotune (inventory)
 
-`MainWindow` hosts a central `QStackedWidget`; pages map to `Ctrl+1..8`:
-
-| Ctrl | Page |
-|:----:|------|
-| 1 | Flight Dashboard (attitude ADI/3D, IMU, flight-mode + status, log) |
-| 2 | RC Channels · 3 Motors · 4 Control Loop |
-| 5 | Packet Analyzer |
-| 6 | Simulator (SITL — Vehicle/World/Tuning tabs, 3D, HUD) |
-| 7 | Calibration wizard · 8 Kernel Perf |
+`MainWindow` lays the pages out as dock panels (`DockShell`); the built-in
+workspaces are on `Ctrl+1..9`, numbered in Workspaces menu order: Fly, Tune,
+Debug link, Sim, RC channels, Motors, Control loop, Packets, Kernel perf.
 
 Plus `MainToolbar`, `MainStatusBar`, `ReplayBar`, `CommandPalette` (Ctrl+Shift+P),
 `RecentViewsOverlay` (MRU via `ViewHistory`), `ShortcutsEditorDialog`, `AboutDialog`.

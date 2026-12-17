@@ -236,7 +236,7 @@ functionality made usable.
 | FR-UX-05  | One canonical place to show connection state                                 | ✅     | Status-bar pill is canonical. The attitude-panel pill is now a firmware-state indicator only (idle "—" when no state packet has arrived). |
 | FR-UX-06  | Toast / inline notification for actionable events                            | 🟡     | `core/Notify.{h,cpp}` provides `Notify::ok/info/warn/error`; call-sites pending adoption. |
 | FR-UX-07  | Tooltips on every interactive toolbar / page control                         | ✅     | Toolbar + all per-page primary controls (back/launch/stop/start/cancel/sim/calib/refresh/filter pills) carry tooltips. |
-| FR-UX-08  | Keyboard shortcuts for navigation + critical actions                         | ✅     | `Ctrl+1..8` page jump, `Ctrl+K` connect, `Ctrl+L` clear log, `F11` fullscreen (in addition to `Ctrl+H`/`Ctrl+P`). |
+| FR-UX-08  | Keyboard shortcuts for navigation + critical actions                         | ✅     | `Ctrl+1..9` workspace jump, `Ctrl+K` connect, `Ctrl+L` clear log, `F11` fullscreen (in addition to `Ctrl+H`/`Ctrl+P`). |
 | FR-UX-09  | Persist window geometry + splitter positions                                 | ✅     | `closeEvent` saves `saveGeometry` + splitter `saveState`; ctor restores. |
 | FR-UX-10  | Persist last selected page                                                   | ✅     | `m_stackedWidget->currentIndex()` round-trips via `QSettings`. |
 | FR-UX-11  | Drop the `"  (SITL UART2)"` suffix hack from the port combo                  | ✅     | Port combo uses `userData` (`addItem(label, path)`); `onConnectClicked` reads `currentData()`. |

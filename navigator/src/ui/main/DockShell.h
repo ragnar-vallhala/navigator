@@ -67,7 +67,7 @@ public:
   // page: RC channels, Motors, Control loop, Packets, Kernel perf. (Fly is
   // the old Flight Dashboard page, Sim the old Simulator page.)
   static std::vector<ws::WorkspaceManager::Builtin> builtins();
-  // Ctrl+1..6 and Ctrl+8 -> built-in workspace, in the old View menu order.
+  // Ctrl+1..9 -> built-in workspace, numbered in Workspaces menu order.
   struct WorkspaceKey {
     QString workspace;
     QString key; // QKeySequence text
