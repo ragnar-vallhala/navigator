@@ -73,6 +73,13 @@ navigator_test(tst_preflight tst_preflight.cpp)
 target_include_directories(tst_preflight PRIVATE ${SRC}/core)
 target_link_libraries(tst_preflight PRIVATE navlink_codec)
 
+# ---- Barometer-loss countdown: status-text parser, tracker, banner ----------
+navigator_test(tst_baro_lost_alert
+    tst_baro_lost_alert.cpp
+    ${SRC}/ui/widgets/BaroLostBanner.cpp
+    ${SRC}/core/Theme.cpp)
+target_include_directories(tst_baro_lost_alert PRIVATE ${SRC}/ui/widgets)
+
 # ---- Battery calibration: fit, band, 16-byte file, dialog ------------------
 navigator_test(tst_battery_calib
     tst_battery_calib.cpp

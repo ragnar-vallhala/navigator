@@ -16,6 +16,7 @@
  */
 // STATUSTEXT through NavlinkRouter::feed: severity prefix and chunk
 // reassembly (order, duplicates, timeout, caps) with an injected clock.
+#include "BaroLostAlert.h"
 #include "NavlinkRouter.h"
 
 #include <QtTest>
@@ -104,6 +105,23 @@ private slots:
     g.send(3, "tail", 7, 1);
     QCOMPARE(g.lines,
              QStringList{QStringLiteral("[ERR] ") + kFull50 + "tail"});
+  }
+
+  // The barometer-loss line is longer than one chunk: it must arrive whole, and
+  // the countdown number must come out of what the router delivers.
+  void baroCountdownArrivesWholeAndParses() {
+    Rig g;
+    QString got;
+    g.r.onStatusText = [&](uint8_t, uint16_t, const QString &t) { got = t; };
+    const QByteArray full =
+        "BAROMETER LOST: landing in 7 s unless the height-hold "
+        "switch is moved out of HOLD";
+    QVERIFY(full.size() > 50);
+    g.send(4, full.left(50), 9, 0);
+    QVERIFY(got.isEmpty());
+    g.send(4, full.mid(50), 9, 1);
+    QCOMPARE(got, QString::fromLatin1(full));
+    QCOMPARE(alert::parseSeconds(got).value_or(-1), 7);
   }
 
   void twoChunksOutOfOrder() {

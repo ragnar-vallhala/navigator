@@ -196,6 +196,7 @@ set(GCS_SOURCES
     src/ui/widgets/FailsafePanel.cpp
     src/ui/widgets/MapWidget.cpp
     src/ui/widgets/PreflightWidget.cpp
+    src/ui/widgets/BaroLostBanner.cpp
     src/ui/widgets/CollapsibleSection.cpp
     src/ui/widgets/PerfWidget.cpp
     src/ui/widgets/ShortcutsEditorDialog.cpp
@@ -291,6 +292,8 @@ set(GCS_HEADERS
     src/ui/widgets/PreflightWidget.h
     src/ui/widgets/CollapsibleSection.h
     src/core/Preflight.h
+    src/core/BaroLostAlert.h
+    src/ui/widgets/BaroLostBanner.h
     src/ui/widgets/PerfWidget.h
     src/ui/widgets/ShortcutsEditorDialog.h
     src/ui/widgets/CommandPalette.h
