@@ -32,10 +32,14 @@ struct ChDef {
   const char *color;
 };
 const ChDef kChans[8] = {
-    {"Roll (Aileron)", "#3a5f8f"}, {"Pitch (Elevator)", "#3a5f8f"},
-    {"Throttle", "#7fae5a"},       {"Yaw (Rudder)", "#3a5f8f"},
-    {"AUX1 — Mode", "#5c6f99"},    {"AUX2 — Arm", "#5c6f99"},
-    {"AUX3", "#5c6f99"},           {"AUX4", "#5c6f99"},
+    {"Roll (Aileron)", "#3a5f8f"},
+    {"Pitch (Elevator)", "#3a5f8f"},
+    {"Throttle", "#7fae5a"},
+    {"Yaw (Rudder)", "#3a5f8f"},
+    {"CH5", "#5c6f99"},
+    {"CH6", "#5c6f99"},
+    {"CH7", "#5c6f99"},
+    {"CH8", "#5c6f99"},
 };
 
 // A "Link Health" field: key label + coloured value (mockup .field).
@@ -111,10 +115,11 @@ RcChannelsWidget::RcChannelsWidget(QWidget *parent) : QWidget(parent) {
   // Switches box (AUX segmented switches).
   auto *sw = new QGroupBox(tr("Switches"), this);
   auto *swv = new QVBoxLayout(sw);
-  m_aux[0] = new AuxSwitch("AUX1 · Mode", {"ANGLE", "HORIZON", "ACRO"}, this);
-  m_aux[1] = new AuxSwitch("AUX2 · Arm", {"SAFE", "ARM"}, this);
-  m_aux[2] = new AuxSwitch("AUX3 · Beeper", {"OFF", "ON"}, this);
-  m_aux[3] = new AuxSwitch("AUX4 · Turtle", {"OFF", "ON"}, this);
+  // The radio's switch assignments are not known here, so the channels are
+  // shown as they are (CH5..CH8) with the position they are in.
+  for (int i = 0; i < 4; ++i)
+    m_aux[i] = new AuxSwitch(QString("CH%1").arg(5 + i),
+                             {tr("LOW"), tr("MID"), tr("HIGH")}, this);
   for (auto *a : m_aux)
     swv->addWidget(a);
   swv->addStretch();
