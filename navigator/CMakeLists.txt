@@ -206,6 +206,7 @@ set(GCS_SOURCES
     src/ui/widgets/FailsafePanel.cpp
     src/ui/widgets/MapWidget.cpp
     src/ui/widgets/PreflightWidget.cpp
+    src/ui/widgets/BaroLostBanner.cpp
     src/ui/widgets/FirmwareWidget.cpp
     src/core/FirmwareWorker.cpp
     src/core/BootFrame.cpp
@@ -307,6 +308,8 @@ set(GCS_HEADERS
     src/ui/widgets/PreflightWidget.h
     src/ui/widgets/CollapsibleSection.h
     src/core/Preflight.h
+    src/core/BaroLostAlert.h
+    src/ui/widgets/BaroLostBanner.h
     src/ui/widgets/FirmwareWidget.h
     src/core/FirmwareWorker.h
     src/core/BootFrame.h

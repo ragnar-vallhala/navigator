@@ -81,6 +81,8 @@ signals:
   void hslStatusReceived(const HslStatusData &data);
   void flightModeReceived(quint8 mode, quint8 source);
   void logReceived(const QString &message);
+  // The whole text of one FC status message, after chunk reassembly.
+  void statusTextReceived(quint8 severity, const QString &text);
   void faultReceived(const FaultEvent &fault);
   void statusReceived(const QString &message);
   void calibrationUpdateReceived(const CalibrationUpdate &update);

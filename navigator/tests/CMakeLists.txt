@@ -73,6 +73,12 @@ navigator_test(tst_preflight tst_preflight.cpp)
 target_include_directories(tst_preflight PRIVATE ${SRC}/core)
 target_link_libraries(tst_preflight PRIVATE navlink_codec)
 
+# ---- Barometer-loss countdown: status-text parser, tracker, banner ----------
+navigator_test(tst_baro_lost_alert
+    tst_baro_lost_alert.cpp
+    ${SRC}/ui/widgets/BaroLostBanner.cpp
+    ${SRC}/core/Theme.cpp)
+target_include_directories(tst_baro_lost_alert PRIVATE ${SRC}/ui/widgets)
 # ---- Firmware uploader: loader frames, upload faults, signed-image checks ----
 navigator_test(tst_boot_uploader
     tst_boot_uploader.cpp
