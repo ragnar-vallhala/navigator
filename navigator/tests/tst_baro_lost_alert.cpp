@@ -47,6 +47,33 @@ private slots:
     QVERIFY(!parseSeconds("BAROMETER LOST: landing in many s").has_value());
   }
 
+  void readsTheLandingLine() {
+    QVERIFY(isLandingStarted("barometer lost in height hold: landing"));
+    QVERIFY(isLandingStarted("[WARN] Barometer lost in height-hold: LANDING"));
+    // The countdown line and unrelated lines are not it.
+    QVERIFY(!isLandingStarted("BAROMETER LOST: landing in 5 s unless the "
+                              "height-hold switch is moved out of HOLD"));
+    QVERIFY(!isLandingStarted("barometer lost in height hold"));
+    QVERIFY(!isLandingStarted("landing"));
+    QVERIFY(!isLandingStarted(""));
+    // And the landing line carries no countdown number.
+    QVERIFY(
+        !parseSeconds("barometer lost in height hold: landing").has_value());
+  }
+  void landingLineShowsLandingAtOnce() {
+    BaroLostTracker t;
+    t.update(6, 1000);
+    t.landingStarted(2000); // certain: no waiting for the messages to stop
+    QCOMPARE(int(t.view(2100).phase), int(BaroLostTracker::Phase::Landing));
+    QCOMPARE(int(t.view(1000 + BaroLostTracker::kLandingMs + 1500).phase),
+             int(BaroLostTracker::Phase::Idle));
+  }
+  void landingLineWithoutACountdownStillShows() {
+    BaroLostTracker t;
+    t.landingStarted(500);
+    QCOMPARE(int(t.view(600).phase), int(BaroLostTracker::Phase::Landing));
+  }
+
   void countingShowsTheLastNumber() {
     BaroLostTracker t;
     QCOMPARE(int(t.view(0).phase), int(BaroLostTracker::Phase::Idle));
@@ -123,6 +150,22 @@ private slots:
     b.setClock([&] { return now; });
     now = 1000;
     b.onStatusText("BAROMETER LOST: landing in 1 s unless x");
+    now = 4000;
+    b.tickAt(now);
+    QVERIFY(b.bannerVisible());
+    QVERIFY(b.text().contains("the aircraft is landing"));
+  }
+  void theBannerSaysLandingOnTheLandingLine() {
+    BaroLostBanner b;
+    qint64 now = 1000;
+    b.setClock([&] { return now; });
+    b.onStatusText("BAROMETER LOST: landing in 4 s unless x");
+    QVERIFY(b.text().contains("landing in 4 s"));
+    now = 1200; // well before the countdown could have run out
+    b.onStatusText("barometer lost in height hold: landing");
+    QVERIFY(b.bannerVisible());
+    QVERIFY(b.text().contains("the aircraft is landing"));
+    // It stays, even though no more countdown lines come.
     now = 4000;
     b.tickAt(now);
     QVERIFY(b.bannerVisible());

@@ -37,10 +37,14 @@ BaroLostBanner::BaroLostBanner(QWidget *parent) : QWidget(parent) {
 }
 
 void BaroLostBanner::onStatusText(const QString &text) {
-  const std::optional<int> s = alert::parseSeconds(text);
-  if (!s)
-    return;
-  m_tracker.update(*s, now());
+  if (alert::isLandingStarted(text)) {
+    m_tracker.landingStarted(now());
+  } else {
+    const std::optional<int> s = alert::parseSeconds(text);
+    if (!s)
+      return;
+    m_tracker.update(*s, now());
+  }
   refresh(now());
   if (!m_timer->isActive())
     m_timer->start();

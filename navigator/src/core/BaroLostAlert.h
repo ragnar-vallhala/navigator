@@ -51,6 +51,18 @@ inline std::optional<int> parseSeconds(const QString &text) {
   return n;
 }
 
+// True for the line the flight controller sends when the landing actually
+// starts: "barometer lost in height hold: landing". This is certain, where the
+// countdown running out is only inferred from the messages stopping. Like
+// parseSeconds, this is the one place that reads the wording.
+inline bool isLandingStarted(const QString &text) {
+  static const QRegularExpression re(
+      QStringLiteral(
+          "\\bbarometer\\s+lost\\s+in\\s+height[\\s-]*hold\\s*:\\s*landing\\b"),
+      QRegularExpression::CaseInsensitiveOption);
+  return re.match(text).hasMatch();
+}
+
 // What the banner should show. Pure state machine; time is passed in.
 //
 //  - Counting: a message arrived within kSilenceMs. Shows the last number.
@@ -76,6 +88,14 @@ public:
     m_lastMs = nowMs;
     m_active = true;
     m_landing = false;
+  }
+
+  // The flight controller said the landing has started: show it now, whether or
+  // not a countdown was seen first (the link may have come up mid-way).
+  void landingStarted(qint64 nowMs) {
+    m_active = true;
+    m_landing = true;
+    m_landingSince = nowMs;
   }
 
   // Call regularly (a few times a second) and on every update.
