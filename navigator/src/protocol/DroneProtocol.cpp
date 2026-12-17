@@ -107,6 +107,10 @@ DroneProtocol::DroneProtocol(QObject *parent) : QObject(parent) {
     emit paramValueReceived(m);
   };
   m_v2Router.onLog = [this](const QString &line) { emit logReceived(line); };
+  m_v2Router.onStatusText = [this](uint8_t severity, uint16_t,
+                                   const QString &text) {
+    emit statusTextReceived(severity, text);
+  };
   m_v2Router.onFault = [this](const FaultEvent &f) { emit faultReceived(f); };
   m_v2Router.onCalibration = [this](const CalibrationUpdate &u) {
     emit calibrationUpdateReceived(u);

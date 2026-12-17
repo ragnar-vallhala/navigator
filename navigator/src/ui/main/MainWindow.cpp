@@ -247,6 +247,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   // inside the engine and surfaced via snapshot() at the render rate — onUiTimer.
   DroneProtocol *proto = m_engine->protocol();
   connect(proto, &DroneProtocol::logReceived, this, &MainWindow::onLogReceived);
+  connect(proto, &DroneProtocol::statusTextReceived, this,
+          [this](quint8, const QString &text) {
+            m_baroBanner->onStatusText(text);
+          });
   connect(proto, &DroneProtocol::faultReceived, this,
           [this](const FaultEvent &f) { m_faultsPanel->model()->apply(f); });
   connect(proto, &DroneProtocol::unknownPacket, this,
@@ -378,6 +382,19 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   // serial/protocol side-effects.
   m_toolbar = new MainToolbar(this);
   addToolBar(m_toolbar);
+  // Barometer-loss countdown: its own row under the toolbar, shown only while
+  // the flight controller is counting down (or landing because it ran out).
+  m_baroBanner = new BaroLostBanner(this);
+  auto *baroBar = new QToolBar(tr("Alerts"), this);
+  baroBar->setObjectName(QStringLiteral("baroAlertBar"));
+  baroBar->setMovable(false);
+  baroBar->setFloatable(false);
+  baroBar->addWidget(m_baroBanner);
+  addToolBarBreak(Qt::TopToolBarArea);
+  addToolBar(Qt::TopToolBarArea, baroBar);
+  baroBar->hide();
+  connect(m_baroBanner, &BaroLostBanner::activeChanged, baroBar,
+          &QToolBar::setVisible);
   m_statusBar = new MainStatusBar(this);
   setStatusBar(m_statusBar);
 
@@ -1610,6 +1627,7 @@ void MainWindow::setConnected(bool on) {
   // `on` = the live transport is up/down (from connectionStateChanged). The FSM
   // (m_source) owns the mode; this drives the transport-tied UI side effects.
   m_linkLost = false; // reset the watchdog on any connect/disconnect edge
+  m_baroBanner->onLinkDown();
   CommandCodec::resetTarget(); // the next heartbeat picks the vehicle
   m_foreignSysid = -1;
   updateExportEnabled();
@@ -2072,6 +2090,9 @@ void MainWindow::updateLiveBlinker() {
       m_source.state() == SourceState::Fc && elapsed > m_linkLossTimeoutMs;
   if (lost != m_linkLost) {
     m_linkLost = lost;
+    if (lost)
+      m_baroBanner
+          ->onLinkDown(); // a countdown we can no longer see is not shown
     // While the link is lost the last-known state (armed, in flight, ...) is
     // stale and a command would go nowhere: disable ARM/DISARM and treat the
     // vehicle state as unknown for calibration until heartbeats resume.
