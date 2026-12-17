@@ -108,6 +108,16 @@ find_package(Qt6 REQUIRED COMPONENTS
     Concurrent
 )
 find_package(ZLIB REQUIRED)  # PMTiles directories are gzip
+# Ed25519 for checking a signed firmware image on this computer. Optional: with
+# no OpenSSL the Firmware page says the board will check it instead.
+find_package(OpenSSL QUIET)
+if(OpenSSL_FOUND)
+  set(NAVIGATOR_HAS_OPENSSL ON)
+  message(STATUS "OpenSSL found: firmware signatures are checked on this computer")
+else()
+  set(NAVIGATOR_HAS_OPENSSL OFF)
+  message(STATUS "OpenSSL not found: firmware signatures are left to the board")
+endif()
 
 # -------------------------------------------------------
 # Sources
@@ -197,6 +207,12 @@ set(GCS_SOURCES
     src/ui/widgets/MapWidget.cpp
     src/ui/widgets/PreflightWidget.cpp
     src/ui/widgets/BaroLostBanner.cpp
+    src/ui/widgets/FirmwareWidget.cpp
+    src/core/FirmwareWorker.cpp
+    src/core/BootFrame.cpp
+    src/core/BootUploader.cpp
+    src/core/FwImage.cpp
+    src/comm/SerialBootTransport.cpp
     src/ui/widgets/CollapsibleSection.cpp
     src/ui/widgets/PerfWidget.cpp
     src/ui/widgets/ShortcutsEditorDialog.cpp
@@ -294,6 +310,12 @@ set(GCS_HEADERS
     src/core/Preflight.h
     src/core/BaroLostAlert.h
     src/ui/widgets/BaroLostBanner.h
+    src/ui/widgets/FirmwareWidget.h
+    src/core/FirmwareWorker.h
+    src/core/BootFrame.h
+    src/core/BootUploader.h
+    src/core/FwImage.h
+    src/comm/SerialBootTransport.h
     src/ui/widgets/PerfWidget.h
     src/ui/widgets/ShortcutsEditorDialog.h
     src/ui/widgets/CommandPalette.h
@@ -521,6 +543,10 @@ target_include_directories(Navigator PRIVATE
                        # wire structs, and the world-mesh file format
 )
 
+if(NAVIGATOR_HAS_OPENSSL)
+  target_compile_definitions(Navigator PRIVATE NAVIGATOR_HAS_OPENSSL)
+  target_link_libraries(Navigator PRIVATE OpenSSL::Crypto)
+endif()
 target_link_libraries(Navigator PRIVATE
     ZLIB::ZLIB      # PMTiles directories are gzip
     Qt6::Core

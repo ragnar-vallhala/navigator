@@ -279,10 +279,10 @@ private slots:
 
   void panelIdsAreTheAgreedOnes() {
     const QStringList want = {
-        "view3d",    "imu",         "logs",         "rc",
-        "packets",   "calibration", "motors",       "map",
-        "preflight", "failsafes",   "control_loop", "gyro_notch",
-        "params",    "perf",        "sim",          "settings"};
+        "view3d",       "imu",        "logs",   "rc",        "packets",
+        "calibration",  "motors",     "map",    "preflight", "failsafes",
+        "control_loop", "gyro_notch", "params", "perf",      "sim",
+        "settings",     "firmware"};
     QCOMPARE(allIds(), want);
     QCOMPARE(QSet<QString>(want.begin(), want.end()).size(), want.size());
     for (const auto &p : DockShell::panelInfos())
@@ -295,8 +295,9 @@ private slots:
     for (const auto &w : b)
       names << w.name;
     // Fly = default; the rest after Sim are the old full-window pages.
-    QCOMPARE(names, (QStringList{"Fly", "Tune", "Debug link", "Sim", "RC channels",
-                                 "Motors", "Control loop", "Packets", "Kernel perf"}));
+    QCOMPARE(names, (QStringList{"Fly", "Tune", "Debug link", "Sim",
+                                 "RC channels", "Motors", "Control loop",
+                                 "Packets", "Kernel perf", "Firmware"}));
 
     const QStringList ids = allIds();
     QMap<QString, QStringList> want = {
@@ -309,7 +310,8 @@ private slots:
         {"Motors", {"motors"}},
         {"Control loop", {"control_loop"}},
         {"Packets", {"packets"}},
-        {"Kernel perf", {"perf"}}};
+        {"Kernel perf", {"perf"}},
+        {"Firmware", {"firmware"}}};
     for (const auto &w : b) {
       QStringList ref = DockShell::referencedIds(w.spec);
       for (const QString &id : ref)
@@ -646,7 +648,7 @@ private slots:
                           .join(", "),
         "&Debug: " + QStringList{t("logs"), t("packets"), t("perf")}.join(", "),
         "S&imulation: " + t("sim"),
-        "&App: " + t("settings"),
+        "&App: " + t("settings") + ", " + t("firmware"),
     };
     QCOMPARE(got, want);
   }

@@ -32,6 +32,7 @@
 #include "../widgets/MapWidget.h"
 #include "../widgets/FailsafePanel.h"
 #include "../widgets/BaroLostBanner.h"
+#include "../widgets/FirmwareWidget.h"
 #include "../widgets/PreflightWidget.h"
 #include "../widgets/PerfWidget.h"
 #include "AttitudeWidget.h"
@@ -241,6 +242,7 @@ private:
   MapWidget *m_mapWidget = nullptr;
   PreflightWidget *m_preflightWidget = nullptr;
   BaroLostBanner *m_baroBanner = nullptr;
+  FirmwareWidget *m_firmwareWidget = nullptr;
   ParamServiceFailsafeSource *m_fsSource =
       nullptr; // failsafe settings, read-only here
 #ifdef NAVIGATOR_HAS_SITL

@@ -61,6 +61,7 @@ const std::vector<DockShell::PanelInfo> &DockShell::panelInfos() {
       {dockpanel::kPerf, QObject::tr("Kernel perf"), "debug"},
       {dockpanel::kSim, QObject::tr("Simulator"), "simulation"},
       {dockpanel::kSettings, QObject::tr("Settings"), "app"},
+      {dockpanel::kFirmware, QObject::tr("Firmware"), "app"},
   };
   return kInfos;
 }
@@ -140,6 +141,7 @@ std::vector<WorkspaceManager::Builtin> DockShell::builtins() {
   b.push_back({"Control loop", {T({dockpanel::kControlLoop})}});
   b.push_back({"Packets", {T({dockpanel::kPackets})}});
   b.push_back({"Kernel perf", {T({dockpanel::kPerf})}});
+  b.push_back({"Firmware", {T({dockpanel::kFirmware})}});
   return b;
 }
 

@@ -443,6 +443,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   m_mapWidget = new MapWidget(this);
   m_preflightWidget = new PreflightWidget(this);
   m_preflightWidget->setParams(m_params);
+  m_firmwareWidget = new FirmwareWidget(this);
 
   // Build Kernel Observability (vaios perf telemetry)
   m_perfWidget = new PerfWidget(this);
@@ -689,6 +690,7 @@ void MainWindow::setupDockHost() {
   m_dock->addPanel(dockpanel::kPerf, m_perfWidget);
   m_dock->addPanel(dockpanel::kMap, m_mapWidget);
   m_dock->addPanel(dockpanel::kPreflight, m_preflightWidget);
+  m_dock->addPanel(dockpanel::kFirmware, m_firmwareWidget);
   m_fsSource = new ParamServiceFailsafeSource(m_params, this);
   m_dock->addPanel(dockpanel::kFailsafes, new FailsafePanel(m_fsSource, this));
   m_dock->addPanel(dockpanel::kParams, new params::ParamsPanel(m_params, this));
@@ -1918,6 +1920,7 @@ void MainWindow::onUiTimer() {
     const QString line = preflight::standingLine(fsFresh, linkLive, chkOff);
     m_preflightWidget->setDisabledLine(line);
     m_preflightWidget->setArmed(s.armed);
+    m_firmwareWidget->setArmed(s.armed);
     // Failsafe settings read from the vehicle that are less safe than the
     // default: a standing line (with the disabled checks) and a preflight warning.
     const QStringList lessSafe =
